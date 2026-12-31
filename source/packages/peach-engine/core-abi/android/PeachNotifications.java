@@ -389,9 +389,9 @@ public final class PeachNotifications extends BroadcastReceiver {
     int icon = context.getApplicationInfo().icon;
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channel)
         .setSmallIcon(icon == 0 ? android.R.drawable.ic_dialog_info : icon)
-        .setContentTitle(content.optString("title", ""))
-        .setContentText(content.optString("body", ""))
-        .setSubText(content.optString("subtitle", ""))
+        .setContentTitle(text(content, "title"))
+        .setContentText(text(content, "body"))
+        .setSubText(text(content, "subtitle"))
         .setSilent(!sound || !content.optBoolean("sound", true))
         .setAutoCancel(true)
         .setContentIntent(tap)
@@ -413,5 +413,10 @@ public final class PeachNotifications extends BroadcastReceiver {
     data.edit().remove(key).apply();
     response.remove("token");
     return response;
+  }
+
+  // optString reads a JSON null as the word "null"
+  private static String text(JSONObject content, String key) {
+    return content.isNull(key) ? null : content.optString(key);
   }
 }

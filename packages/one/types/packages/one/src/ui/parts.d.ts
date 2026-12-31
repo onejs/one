@@ -12,14 +12,24 @@ export declare const controlAttributes: {
     'data-one-ui-control': string;
 };
 type PartRender<State> = ReactElement<ElementProps> | ((props: ElementProps, state: State) => ReactElement);
-export type PartProps<State> = Omit<PartElementProps, 'style' | 'className'> & {
+interface Preventable {
+    preventOneHandler(): void;
+}
+export type PreventableEvent = SyntheticEvent & Preventable;
+type PartHandler<Handler> = Handler extends (event: infer Event) => void ? {
+    bivarianceHack(event: Event & Preventable): void;
+}['bivarianceHack'] | {
+    bivarianceHack<_>(event: Event): void;
+    bivarianceHack(event: Event): void;
+}['bivarianceHack'] : Handler;
+type PartEvents<Props> = {
+    [Name in keyof Props]: Name extends `on${string}` ? PartHandler<Props[Name]> : Props[Name];
+};
+export type PartProps<State> = PartEvents<Omit<PartElementProps, 'style' | 'className'>> & {
     style?: PartStyle<State>;
     className?: PartClassName<State>;
     render?: PartRender<State>;
     skin?: string;
-};
-export type PreventableEvent = SyntheticEvent & {
-    preventOneHandler: () => void;
 };
 export declare function useMergedRefs<T>(a: Ref<T> | undefined, b: Ref<T> | undefined): RefCallback<T>;
 export declare function mergeRefs<T>(...refs: (Ref<T> | undefined)[]): RefCallback<T>;

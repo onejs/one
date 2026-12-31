@@ -13,6 +13,8 @@ constexpr double kNoLineBreakLayoutWidth = 1e7;
 void clearTextWidthCache();
 void dropWidgetFontWidths(uintptr_t owner);
 double measureTextWidth(const std::u16string& text, const ShapeStyle& style);
+// one line in the iOS system font, tracking included
+double systemTextWidth(const std::u16string& text, double size, int weight, double scale);
 std::optional<TextTightening> tightenText(const std::u16string& text, double maxWidth,
                                         const ShapeStyle& style, double limit);
 struct TruncatingLine {

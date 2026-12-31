@@ -88,6 +88,7 @@ struct Rect {
 };
 
 Rect lastPaintClip(int id);
+void recordFullPaint(int id);
 bool presentationCovered(int id);
 sk_sp<SkImage> presentedBase(int id, SkSurface* surface);
 

@@ -2,6 +2,7 @@
 #define PEACH_CORE_INPUT_HIT_TEST_H_
 
 #include "../peach_core.h"
+#include "../../scene_table.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -166,7 +167,7 @@ struct Host {
   virtual const std::vector<int32_t>* hostedPortals(int host) = 0;
   // a hoisted member's parent origin below its stacking host's child origin
   virtual void entryOrigin(int host, int child, double& x, double& y) = 0;
-  virtual double stickyTranslateY(int slot) = 0;
+  virtual peach_scene::ScreenPoint stickyTranslate(int slot) = 0;
   // the local transform on screen at the layout box, where the matrix lane
   // holds an animation's end or a presented box's size; false for none
   virtual bool presentedMatrix(int slot, double out[9]) = 0;

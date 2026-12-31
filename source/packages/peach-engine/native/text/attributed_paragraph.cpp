@@ -152,6 +152,7 @@ void AttributedParagraph::layout(double width) {
   const bool rtl = style_.getTextDirection() == para::TextDirection::kRtl;
   uint32_t start = 0;
   size_t runIndex = 0;
+  double spacingAfter = 0;
   do {
     uint32_t end = start;
     while (end < text_.size() && text_[end] != '\r' && text_[end] != '\n' && text_[end] != 0x2029) ++end;
@@ -160,6 +161,10 @@ void AttributedParagraph::layout(double width) {
     while (runIndex + 1 < runs_.size() && runs_[runIndex].end <= start) ++runIndex;
     const auto attributes = start == text_.size() ? emptyStyle_ : runs_.empty() ? ParagraphAttributes{} : runs_[runIndex].paragraph;
     const auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
+    // CR-0a80ea1c. line spacing sits above every line but the text's first. an empty paragraph's
+    // line is taller by it instead
+    const bool trailing = start > 0 && start == text_.size(), blank = start == end && !trailing;
+    const double right = attributes.tailIndent > 0 ? std::min(width, attributes.tailIndent) : width + attributes.tailIndent;
     uint32_t fragmentStart = start;
     bool first = true;
     std::vector<uint32_t> plannedEnds;
@@ -168,7 +173,7 @@ void AttributedParagraph::layout(double width) {
       double x = first ? attributes.firstIndent : attributes.headIndent;
       const double remaining = limit - lines_.size();
       if (remaining <= 0) { exceeded_ = true; return; }
-      const double available = std::max(0.0, width - x);
+      const double available = std::max(0.0, right - x);
       const bool unwrapped = ellipsize_ == "clip" && remaining == 1;
       std::optional<uint32_t> planned;
       if (remaining > 1 && plannedIndex < plannedEnds.size()) planned = plannedEnds[plannedIndex++];
@@ -183,13 +188,14 @@ void AttributedParagraph::layout(double width) {
         if (rtl || paragraph->getLongestLine() <= available)
           x += singleLineClipOffset(static_cast<int>(align), rtl, available, paragraph->getLongestLine());
       }
-      if (first) intrinsicWidth_ = std::max(intrinsicWidth_, x + paragraph->getMaxIntrinsicWidth());
+      if (first) intrinsicWidth_ = std::max(intrinsicWidth_, x + paragraph->getMaxIntrinsicWidth() + std::max(0.0, -attributes.tailIndent));
       uint32_t fragmentEnd = planned.value_or(end);
       std::optional<TextCut> cut;
       bool truncated = false;
       std::vector<para::LineMetrics> measured;
       paragraph->getLineMetrics(measured);
-      const bool expands = std::any_of(measured.begin(), measured.end(), [&](const auto& line) { return line.fHeight < attributes.minimumHeight; });
+      const bool expands = attributes.lineSpacing > 0 || std::any_of(measured.begin(), measured.end(),
+          [&](const auto& line) { return attributes.lineHeight(line.fHeight) != line.fHeight; });
       const bool separates = paragraph->didExceedMaxLines() && remaining > 1;
       const bool indents = first && attributes.firstIndent != attributes.headIndent;
       if (!planned && (indents || expands || separates) && measured.size() > 1 && remaining > 1) {
@@ -209,7 +215,10 @@ void AttributedParagraph::layout(double width) {
         if (!result.first) return;
         paragraph = std::move(result.first); cut = result.second; truncated = true;
       }
-      const double extra = paragraph->lineNumber() <= 1 ? std::max(0.0, attributes.minimumHeight - paragraph->getHeight()) : 0;
+      double extra = paragraph->lineNumber() <= 1 ? attributes.lineHeight(paragraph->getHeight()) - paragraph->getHeight() : 0;
+      if (start > 0 && first) height_ += spacingAfter + (trailing ? 0 : attributes.spacingBefore);
+      if (start > 0 && blank) extra += attributes.lineSpacing;
+      else if (start > 0 || !first) height_ += attributes.lineSpacing;
       AttributedFragment fragment{paragraph, fragmentStart, fragmentEnd, fragmentEnd == end ? hardEnd : fragmentEnd,
           x, height_ + extra, height_, paragraph->getHeight() + extra, attributes, first, cut, {}};
       std::vector<para::LineMetrics> local;
@@ -242,6 +251,7 @@ void AttributedParagraph::layout(double width) {
       fragmentStart = fragmentEnd; first = false;
     } while (fragmentStart < end);
     if (!boundary) break;
+    spacingAfter = attributes.spacing;
     start = hardEnd;
   } while (start <= text_.size());
 }

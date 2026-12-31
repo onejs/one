@@ -1,4 +1,3 @@
-import './mobileAppearance.css'
 import { onAppleAppDeactivation } from '@one/runtime/one/apple-lifecycle.ios'
 import { DevMenuRoot } from '../devMenu/DevMenuRoot.ios'
 import { createAppleApp, type AppleRootProps } from './appleEntry.native'

@@ -14,6 +14,8 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
+import android.graphics.fonts.Font;
+import android.graphics.fonts.FontFamily;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -58,6 +60,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -178,11 +181,19 @@ public final class PeachMount {
     private Paint tilePaint;
     private Matrix tileMatrix;
     private final RectF clip = new RectF();
+    private PeachBackground rounded;
     private float placeX, placeY, placeWidth, placeHeight;
 
     PictureView(Context context) {
       super(context);
       setScaleType(ScaleType.MATRIX);
+    }
+
+    // the box whose corners the image takes where the view can't clip to them
+    void round(PeachBackground value) {
+      if (rounded == value) return;
+      rounded = value;
+      invalidate();
     }
 
     void setRepeat(boolean value) {
@@ -227,12 +238,17 @@ public final class PeachMount {
     @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void onDraw(Canvas canvas) {
+      int saved = canvas.save();
+      if (rounded != null) canvas.clipPath(rounded.shape());
+      drawPicture(canvas);
+      canvas.restoreToCount(saved);
+    }
+
+    private void drawPicture(Canvas canvas) {
       Drawable drawable = getDrawable();
       if (!repeat || !(drawable instanceof BitmapDrawable)) {
-        int saved = canvas.save();
         canvas.clipRect(clip);
         super.onDraw(canvas);
-        canvas.restoreToCount(saved);
         return;
       }
       BitmapDrawable picture = (BitmapDrawable) drawable;
@@ -1412,7 +1428,7 @@ public final class PeachMount {
           }
 
           @Override public void computeScroll() {
-            if (!drag.once.now()) return;
+            if (!scrollSteps.due(this, drag.once)) return;
             super.computeScroll();
             drag.step(this);
           }
@@ -1535,7 +1551,7 @@ public final class PeachMount {
           }
 
           @Override public void computeScroll() {
-            if (!drag.once.now()) return;
+            if (!scrollSteps.due(this, drag.once)) return;
             super.computeScroll();
             drag.step(this);
           }
@@ -1723,7 +1739,7 @@ public final class PeachMount {
           return new Node(tabs, null);
         }
         if (tabsSpec != null) {
-          PeachTabs tabs = new PeachTabs(context, takeNativeTouch, imageLoader, this::view,
+          PeachTabs tabs = new PeachTabs(context, takeNativeTouch, imageLoader, this::view, this::typeface,
               (event, payload) -> containerEvents.send(handle, event, payload));
           return new Node(tabs, tabs.content);
         }
@@ -3048,13 +3064,19 @@ public final class PeachMount {
     }
     PeachAccessibility.setImportance(view, accessibility);
     if (accessibilityChanged) view.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
-    if (kind == SCROLL) view.setClipToOutline(clips);
+    // a box with a clip of its own takes over where its outline can't clip
+    boolean clipsView = clips && (node.clip == null || drawn || node.background == null || node.background.clipsView());
+    if (kind == SCROLL) view.setClipToOutline(clipsView);
     // css rounds replaced content with its box, whatever its overflow
-    else if (view instanceof PictureView) view.setClipToOutline(radii != null);
+    else if (view instanceof PictureView) {
+      boolean whole = radii == null || node.background.clipsView();
+      view.setClipToOutline(radii != null && whole);
+      ((PictureView) view).round(whole ? null : node.background);
+    }
     if (node.children != null) {
       // android clips each child to its own bounds; css clips to the box, which its outline does
       node.children.setClipChildren(false);
-      if (kind != SCROLL) node.children.setClipToOutline(clips);
+      if (kind != SCROLL) node.children.setClipToOutline(clipsView);
       // a drawn scroller's surface paints its border and clips to it
       if (node.clip != null) node.clip.follow(clips && !drawn ? node.background : null);
     }
@@ -3089,7 +3111,8 @@ public final class PeachMount {
       if (label instanceof PeachEditText) {
         PeachEditText field = (PeachEditText) label;
         label.setTextColor(foreground);
-        float fontPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize, metrics);
+        float fontPixels = TypedValue.applyDimension(
+            field.isDOMInput() ? TypedValue.COMPLEX_UNIT_DIP : TypedValue.COMPLEX_UNIT_SP, fontSize, metrics);
         label.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.ceil(fontPixels));
         if (!field.isDOMInput() || !applyDOMField(field, handle)) {
           label.setTypeface(fieldTypeface(paragraph, fontWeight));
@@ -3097,7 +3120,7 @@ public final class PeachMount {
         }
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSize);
         if (!applyDOMField(label, handle)) label.setTypeface(fieldTypeface(paragraph, fontWeight));
       } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
     } else if (view instanceof PeachDOMRangeInput) {
@@ -3189,6 +3212,23 @@ public final class PeachMount {
   private final float[] domFont = new float[3];
   private static native String[] readDOMField(long core, long node, float density, int[] field, float[] font);
 
+  private static native Font pageFont(long core, String family, int weight, boolean italic);
+  private final HashMap<Font, Typeface> pageFonts = new HashMap<>();
+
+  // null when the page brings no such family
+  private Typeface pageTypeface(String family, int weight, boolean italic) {
+    Font font = pageFont(core, family, weight, italic);
+    if (font == null) return null;
+    Typeface face = pageFonts.computeIfAbsent(font, key ->
+        new Typeface.CustomFallbackBuilder(new FontFamily.Builder(key).build()).setSystemFallback("sans-serif").build());
+    return PeachText.styledTypeface(face, weight, italic);
+  }
+
+  private Typeface typeface(String family, int weight, boolean italic) {
+    Typeface face = family == null ? null : pageTypeface(family, weight, italic);
+    return face == null ? typefaces.resolve(family, weight, italic) : face;
+  }
+
   private boolean applyDOMField(TextView view, long handle) {
     String[] families = readDOMField(core, handle, metrics.density, domField, domFont);
     if (families == null) return false;
@@ -3198,7 +3238,7 @@ public final class PeachMount {
     Typeface face = fallback;
     for (String family : families) {
       if ("system-ui".equals(family) || "sans-serif".equals(family)) break;
-      face = typefaces.resolve(family, weight, italic);
+      face = typeface(family, weight, italic);
       if (!fallback.equals(face)) break;
     }
     if (view.getTypeface() != face) view.setTypeface(face);

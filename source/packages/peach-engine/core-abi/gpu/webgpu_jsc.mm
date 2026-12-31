@@ -173,45 +173,39 @@ struct ActiveHandleSlot {
   JSObjectRef obj = nullptr;
   void* handle = nullptr;
 };
-template <class H, size_t N = 64> struct HandleCache {
+// perf: remember validated handles across draws without rooting buffers or taking
+// the JS lock on eviction. finalizers can run off-thread, before an address is reused.
+template <class H, size_t N> struct HandleCache {
   static_assert((N & (N - 1)) == 0, "HandleCache size must be power of two");
-  JSValueRef vals[N] = {};
-  H handles[N] = {};
+  inline static std::atomic<uint64_t> epochs[N]{};
+  struct Entry { uintptr_t key; uint64_t epoch; H handle; };
+  Entry entries[N]{};
   static inline size_t slotOf(JSValueRef v) {
-    return (reinterpret_cast<uintptr_t>(v) >> 4) & (N - 1);
+    const uintptr_t word = reinterpret_cast<uintptr_t>(v) >> 5;
+    return (word ^ (word >> 11)) & (N - 1);
   }
+  static void retire(JSObjectRef v) { ++epochs[slotOf(v)]; }
   bool lookup(JSValueRef v, H* out) const {
     const size_t i = slotOf(v);
-    if (vals[i] == v) { *out = handles[i]; return true; }
-    return false;
+    const auto& entry = entries[i];
+    if (!v || entry.key != reinterpret_cast<uintptr_t>(v) || entry.epoch != epochs[i]) return false;
+    *out = entry.handle;
+    return true;
   }
-  void insert(JSGlobalContextRef ctx, JSValueRef v, H h) {
-    if (!ctx || !v || !h) return;
+  void insert(JSValueRef v, H h) {
     const size_t i = slotOf(v);
-    if (vals[i] == v) { handles[i] = h; return; }
-    if (vals[i]) JSValueUnprotect(ctx, vals[i]);
-    JSValueProtect(ctx, v);
-    vals[i] = v;
-    handles[i] = h;
+    entries[i] = {reinterpret_cast<uintptr_t>(v), epochs[i], h};
   }
-  void clear(JSGlobalContextRef ctx) {
-    for (size_t i = 0; i < N; ++i) {
-      if (vals[i]) {
-        JSValueUnprotect(ctx, vals[i]);
-        vals[i] = nullptr;
-        handles[i] = {};
-      }
-    }
-  }
+  void clear() { std::memset(entries, 0, sizeof(entries)); }
 };
 thread_local JSObjectRef gCachedDeviceVal = nullptr;
 thread_local WGPUDevice gCachedDeviceHandle = nullptr;
 thread_local ActiveHandleSlot gCachedQueue;
 thread_local ActiveHandleSlot gActiveEnc;
 thread_local ActiveHandleSlot gActivePass;
-thread_local HandleCache<WGPUBuffer, 64> gBufferCache;
-thread_local HandleCache<WGPUBindGroup, 64> gBindGroupCache;
-thread_local HandleCache<WGPURenderPipeline, 64> gPipelineCache;
+thread_local HandleCache<WGPUBuffer, 1024> gBufferCache;
+thread_local HandleCache<WGPUBindGroup, 256> gBindGroupCache;
+thread_local HandleCache<WGPURenderPipeline, 128> gPipelineCache;
 inline void setActiveSlot(JSGlobalContextRef ctx, ActiveHandleSlot& slot, JSObjectRef obj, void* handle) {
   if (slot.obj == obj) { slot.handle = handle; return; }
   if (slot.obj && ctx) JSValueUnprotect(ctx, slot.obj);
@@ -2325,15 +2319,24 @@ void finalize(JSObjectRef o) {
     case K::Adapter: delete static_cast<HandleObj<wgpu::Adapter>*>(obj); break;
     case K::Device: delete static_cast<DeviceObj*>(obj); break;
     case K::Queue: delete static_cast<QueueObj*>(obj); break;
-    case K::Buffer: delete static_cast<BufferObj*>(obj); break;
+    case K::Buffer:
+      decltype(gBufferCache)::retire(o);
+      delete static_cast<BufferObj*>(obj);
+      break;
     case K::Texture: delete static_cast<TextureObj*>(obj); break;
     case K::TextureView: delete static_cast<HandleObj<wgpu::TextureView>*>(obj); break;
     case K::Sampler: delete static_cast<HandleObj<wgpu::Sampler>*>(obj); break;
-    case K::BindGroup: delete static_cast<HandleObj<wgpu::BindGroup>*>(obj); break;
+    case K::BindGroup:
+      decltype(gBindGroupCache)::retire(o);
+      delete static_cast<HandleObj<wgpu::BindGroup>*>(obj);
+      break;
     case K::BindGroupLayout: delete static_cast<HandleObj<wgpu::BindGroupLayout>*>(obj); break;
     case K::PipelineLayout: delete static_cast<HandleObj<wgpu::PipelineLayout>*>(obj); break;
     case K::ShaderModule: delete static_cast<HandleObj<wgpu::ShaderModule>*>(obj); break;
-    case K::RenderPipeline: delete static_cast<HandleObj<wgpu::RenderPipeline>*>(obj); break;
+    case K::RenderPipeline:
+      decltype(gPipelineCache)::retire(o);
+      delete static_cast<HandleObj<wgpu::RenderPipeline>*>(obj);
+      break;
     case K::ComputePipeline: delete static_cast<HandleObj<wgpu::ComputePipeline>*>(obj); break;
     case K::CommandEncoder: delete static_cast<HandleObj<wgpu::CommandEncoder>*>(obj); break;
     case K::CommandBuffer: delete static_cast<HandleObj<wgpu::CommandBuffer>*>(obj); break;
@@ -2569,7 +2572,7 @@ bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUBuffer* o
   auto* object = static_cast<BufferObj*>(JSObjectGetPrivate((JSObjectRef)value));
   if (!object) return false;
   *out = object->buffer.Get();
-  if (*out) gBufferCache.insert(G, value, *out);
+  if (*out) gBufferCache.insert(value, *out);
   return *out;
 }
 bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUBindGroup* out) {
@@ -2580,7 +2583,7 @@ bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUBindGroup
   auto* object = static_cast<HandleObj<wgpu::BindGroup>*>(JSObjectGetPrivate((JSObjectRef)value));
   if (!object) return false;
   *out = object->handle.Get();
-  if (*out) gBindGroupCache.insert(G, value, *out);
+  if (*out) gBindGroupCache.insert(value, *out);
   return *out;
 }
 PEACH_GPU_HANDLE_WRAP(BindGroupLayout, BindGroupLayout)
@@ -2592,7 +2595,7 @@ bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPURenderPip
   auto* object = static_cast<HandleObj<wgpu::RenderPipeline>*>(JSObjectGetPrivate((JSObjectRef)value));
   if (!object) return false;
   *out = object->handle.Get();
-  if (*out) gPipelineCache.insert(G, value, *out);
+  if (*out) gPipelineCache.insert(value, *out);
   return *out;
 }
 bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPURenderPassEncoder* out) {
@@ -2962,9 +2965,9 @@ JSValueRef PeachWebGPUReadTexture(JSContextRef c, JSObjectRef, JSObjectRef, size
 static void clearHandleCaches(JSGlobalContextRef ctx) {
   clearActiveSlot(ctx, gActiveEnc);
   clearActiveSlot(ctx, gActivePass);
-  gBufferCache.clear(ctx);
-  gBindGroupCache.clear(ctx);
-  gPipelineCache.clear(ctx);
+  gBufferCache.clear();
+  gBindGroupCache.clear();
+  gPipelineCache.clear();
 }
 
 void PeachWebGPUReduceMemory(JSGlobalContextRef ctx) {

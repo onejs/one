@@ -34,13 +34,6 @@ std::array<float, 4> plane(const Matrix& vp, int axis, float side, bool clipDept
   return out;
 }
 
-wgpu::Buffer makeBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, uint64_t size) {
-  wgpu::BufferDescriptor descriptor;
-  descriptor.usage = usage;
-  descriptor.size = size;
-  return device.CreateBuffer(&descriptor);
-}
-
 void read3(const Column* col, uint32_t row, float out[3]) {
   out[0] = out[1] = out[2] = 0.f;
   if (!col) return;
@@ -58,6 +51,17 @@ void mix3(const Column* a, const Column* b, uint32_t row, float t, float out[3])
 }
 }
 
+[[gnu::noinline]] wgpu::Buffer makeBuffer(const wgpu::Device& device, uint64_t size, wgpu::BufferUsage usage) {
+  const wgpu::BufferDescriptor descriptor{.usage = usage, .size = size};
+  return device.CreateBuffer(&descriptor);
+}
+
+[[gnu::noinline]] wgpu::BindGroup makeBindGroup(const wgpu::Device& device, const wgpu::BindGroupLayout& layout,
+    std::span<const wgpu::BindGroupEntry> entries) {
+  const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
+  return device.CreateBindGroup(&desc);
+}
+
 Culler::Culler(const wgpu::Device& device, wgpu::StringView shader) : device_(device) {
   wgpu::ShaderSourceWGSL source;
   source.code = shader;
@@ -70,32 +74,32 @@ Culler::Culler(const wgpu::Device& device, wgpu::StringView shader) : device_(de
   pipeline_ = device_.CreateComputePipeline(&pipeline);
 }
 
-void Culler::resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& current,
-    const wgpu::Buffer& previous, uint32_t slots) {
+void Culler::resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& slot0,
+    const wgpu::Buffer& slot1, uint32_t slots) {
   capacity_ = capacity;
   slots = slots_ = std::max({slots, slots_, capacity});
   const auto storage = wgpu::BufferUsage::Storage;
   const auto upload = wgpu::BufferUsage::CopyDst;
-  candidates_ = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(Candidate));
-  order_ = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(uint32_t) + sizeof(measure_));
-  transforms_ = makeBuffer(device_, storage | wgpu::BufferUsage::CopySrc, uint64_t(capacity) * 12 * sizeof(float));
+  candidates_ = makeBuffer(device_, uint64_t(slots) * sizeof(Candidate), storage | upload);
+  order_ = makeBuffer(device_, uint64_t(slots) * sizeof(uint32_t) + sizeof(measure_), storage | upload);
+  transforms_ = makeBuffer(device_, uint64_t(capacity) * 12 * sizeof(float), storage | wgpu::BufferUsage::CopySrc);
+  const auto layout = pipeline_.GetBindGroupLayout(0);
   for (auto& view : views_) {
-    view.frame = makeBuffer(device_, wgpu::BufferUsage::Uniform | upload, sizeof(Frame));
-    view.instances = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(uint32_t));
-    view.draws = makeBuffer(device_, storage | upload | wgpu::BufferUsage::Indirect,
-        uint64_t(batches) * sizeof(IndirectDraw));
-    const wgpu::Buffer buffers[] = {view.frame, candidates_, current, previous,
+    view.frame = makeBuffer(device_, sizeof(Frame), wgpu::BufferUsage::Uniform | upload);
+    view.instances = makeBuffer(device_, uint64_t(slots) * sizeof(uint32_t), storage | upload);
+    view.draws = makeBuffer(device_, uint64_t(batches) * sizeof(IndirectDraw),
+        storage | upload | wgpu::BufferUsage::Indirect);
+    const wgpu::Buffer buffers[] = {view.frame, candidates_, slot0, slot1,
         transforms_, view.instances, view.draws, order_};
     std::array<wgpu::BindGroupEntry, std::size(buffers)> entries;
     for (size_t i = 0; i < entries.size(); ++i) {
       entries[i].binding = uint32_t(i);
       entries[i].buffer = buffers[i];
     }
-    wgpu::BindGroupDescriptor group;
-    group.layout = pipeline_.GetBindGroupLayout(0);
-    group.entryCount = entries.size();
-    group.entries = entries.data();
-    view.group = device_.CreateBindGroup(&group);
+    view.groups[0] = makeBindGroup(device_, layout, entries);
+    entries[2].buffer = slot1;
+    entries[3].buffer = slot0;
+    view.groups[1] = makeBindGroup(device_, layout, entries);
   }
 }
 
@@ -103,6 +107,12 @@ void Culler::upload(std::span<const Candidate> candidates) {
   direct_.clear();
   count_ = uint32_t(candidates.size());
   if (count_) device_.GetQueue().WriteBuffer(candidates_, 0, candidates.data(), candidates.size_bytes());
+}
+
+void Culler::patchCandidates(std::span<const Candidate> candidates, uint32_t first, uint32_t end) {
+  if (first >= end || end > count_) return;
+  device_.GetQueue().WriteBuffer(candidates_, size_t(first) * sizeof(Candidate),
+      candidates.data() + first, size_t(end - first) * sizeof(Candidate));
 }
 
 void Culler::order(std::span<const uint32_t> indices) {
@@ -176,7 +186,7 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
   view.active = true;
 }
 
-void Culler::encode(const wgpu::CommandEncoder& encoder,
+void Culler::encode(const wgpu::CommandEncoder& encoder, uint32_t parity,
     const wgpu::PassTimestampWrites* timestamps) {
   if (!count_) return;
   device_.GetQueue().WriteBuffer(order_, uint64_t(slots_) * sizeof(uint32_t), measure_.data(), sizeof(measure_));
@@ -187,7 +197,7 @@ void Culler::encode(const wgpu::CommandEncoder& encoder,
   compute.SetPipeline(pipeline_);
   for (auto& view : views_) {
     if (!view.active) continue;
-    compute.SetBindGroup(0, view.group);
+    compute.SetBindGroup(0, view.groups[parity & 1u]);
     compute.DispatchWorkgroups((count_ + 63) / 64);
     view.active = false;
   }

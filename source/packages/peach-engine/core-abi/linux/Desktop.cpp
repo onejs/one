@@ -181,7 +181,7 @@ bool DesktopApplication::open(const char* id, const char* title) {
       // the core draws the field, so the entry keeps only its text inside the node frame.
       "window.one-core-window entry { background: transparent; min-height: 0; padding: 0; border: 0; box-shadow: none; outline: none; }"
       "window.one-core-window windowcontrols.one-window-controls { margin: 10px 8px; }"
-      "popover.one-core-popover > contents { padding: 0; border: 0; box-shadow: none; }");
+      "popover.one-core-popover > contents { background: transparent; padding: 0; border: 0; box-shadow: none; }");
   gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style_),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_signal_connect(app_, "activate", G_CALLBACK(+[](GApplication*, DesktopApplication* self) {
@@ -1285,15 +1285,41 @@ void Desktop::updateScrollbars(peach_node node) {
   const peach_core_impl::SurfaceScope scope(core_, surface_);
   const int slot = scope ? peach_core_impl::slotOf(core_, node) : -1;
   if (slot < 0) scrollNode_ = PEACH_NODE_NONE;
-  peach_rect rect{};
-  const bool show = slot >= 0 && peach_core_impl::cssStyleScrollPresentation(core_, slot).showsIndicators &&
-      peach_node_bounding_client_rect(core_, node, &rect) == PEACH_OK && rect.width > 0 && rect.height > 0;
+  // empty while the box is hidden or fully clipped
+  const auto rect = peach::measureControl(core_, surface_, node, PEACH_NODE_NONE)
+      .value_or(peach_core_scene::ControlPlacement{}).clip;
+  bool show = slot >= 0 && peach_core_impl::cssStyleScrollPresentation(core_, slot).showsIndicators &&
+      rect.width > 0;
   auto* viewport = reinterpret_cast<CoreViewport*>(gtk_scrolled_window_get_child(scroller_));
   const GdkRectangle box{int(std::lround(rect.x)), int(std::lround(rect.y)),
       int(std::lround(rect.width)), int(std::lround(rect.height))};
   if (!gdk_rectangle_equal(&box, &viewport->scroll)) {
     viewport->scroll = box;
     gtk_widget_queue_allocate(GTK_WIDGET(scroller_));
+  }
+  if (slot >= 0) {
+    // code can scroll the box and its content can change size. while they are set, the axes report no scroll
+    scrollNode_ = PEACH_NODE_NONE;
+    const auto* geometry = core_->table->doubles(slot);
+    for (const bool horizontal : {false, true}) {
+      auto* axis = horizontal ? gtk_scrolled_window_get_hadjustment(scroller_)
+                              : gtk_scrolled_window_get_vadjustment(scroller_);
+      const double offset = geometry[horizontal ? peach_scene::kScrollX : peach_scene::kScrollY];
+      const bool aimed = gtk_adjustment_get_page_size(axis) > 0;
+      const double page = aimed ? geometry[horizontal ? peach_scene::kWidth : peach_scene::kHeight] : 0;
+      const double extent = aimed ? std::max(page, peach_core_impl::scrollContentExtent(core_, slot, horizontal)) : offset;
+      if (std::abs(gtk_adjustment_get_value(axis) - offset) >= 1 ||
+          std::abs(gtk_adjustment_get_upper(axis) - extent) >= 1)
+        gtk_adjustment_configure(axis, offset, aimed ? 0 : offset, extent, aimed, page * 0.9, page);
+      if (!show || extent <= page) continue;
+      // gtk draws the bar above the whole canvas, so it shows only while the box's own content is under its thumb
+      const double thumb = (offset + page / 2) / extent;
+      const auto hit = horizontal
+          ? peach_mount_hit_test(core_, surface_, rect.x + rect.width * thumb, rect.y + rect.height - 4)
+          : peach_mount_hit_test(core_, surface_, rect.x + rect.width - 4, rect.y + rect.height * thumb);
+      show = peach_core_impl::scrollsWith(core_, slot, peach_core_impl::slotOf(core_, hit));
+    }
+    scrollNode_ = node;
   }
   const auto policy = show ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL;
   gtk_scrolled_window_set_policy(scroller_, policy, policy);

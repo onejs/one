@@ -3,6 +3,7 @@
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkRect.h"
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -14,8 +15,15 @@ namespace paragraph = skia::textlayout;
 
 struct ParagraphAttributes {
   uint32_t style = 0;
-  double firstIndent = 0, headIndent = 0, minimumHeight = 0;
+  double firstIndent = 0, headIndent = 0, tailIndent = 0;
+  double minimumHeight = 0, maximumHeight = 0, heightMultiple = 0;
+  double lineSpacing = 0, spacing = 0, spacingBefore = 0;
   int align = -1;
+
+  double lineHeight(double natural) const {
+    const double height = std::max(heightMultiple > 0 ? natural * heightMultiple : natural, minimumHeight);
+    return maximumHeight > 0 ? std::min(height, maximumHeight) : height;
+  }
 };
 struct AttributedRun {
   uint32_t start, end;

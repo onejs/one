@@ -416,8 +416,13 @@ export function prepareDirectWebGpu(
   const canvasCtx =
     useCanvasPrototype && webGpu?.GPUCanvasContext ? proto(webGpu.GPUCanvasContext) : null
   const dev = proto(webGpu?.GPUDevice)
+  const webkit = /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
+  const desktopHeap = reuseTextures === true
   const rawCreateTexture = dev('createTexture')
+  // webkit has the flag, but on Macs, iPads and iPhones its gpu process can die on the first
+  // full 3D frame the simulator draws with it.
   const hostSupportsTransientAttachment =
+    !(webkit && reuseTextures) &&
     typeof GPUTextureUsage !== 'undefined' &&
     Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT') === TRANSIENT_ATTACHMENT
   const createNewTexture = hostSupportsTransientAttachment
@@ -429,11 +434,12 @@ export function prepareDirectWebGpu(
         return rawCreateTexture(device, descriptor)
       }
   const tex = proto(webGpu?.GPUTexture)
-  const webkit = /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
-  const desktopHeap = reuseTextures === true
-  const collector = webkit
-    ? destroyAndCollect(createNewTexture, tex('destroy'), desktopHeap)
-    : null
+  // perf: injected wire textures release their handles on destroy. only the
+  // realm holding WebKit's Metal textures needs the large collection pulses.
+  const collector =
+    webkit && !classes
+      ? destroyAndCollect(createNewTexture, tex('destroy'), desktopHeap)
+      : null
   const createTrackedTexture = collector ? collector.create : createNewTexture
   const destroyNow = collector ? collector.destroy : tex('destroy')
   const textures =

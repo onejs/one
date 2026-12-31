@@ -3301,6 +3301,7 @@ function setPresentationOpen(
     queueDOMToggle(instance, state, !open)
   }
   container.domControls.add(instance)
+  if (state.kind === 'dialog') instance.toggleAttribute('open', open)
   flushCoreCommit(container)
 }
 
@@ -6590,6 +6591,11 @@ function trackInteraction(container: Container, event: PeachEvent) {
   }
 }
 
+// a portal renders into a root or, as in a browser, into any element
+type PortalParent = Container | PeachInstance
+const containerOf = (parent: PortalParent) =>
+  parent instanceof PeachInstance ? parent.container : parent
+
 function createOneRenderer() {
   installRuntimeScheduler()
   type LiveSample = { props: ReactHostProps; sources: Set<Value<unknown>> }
@@ -6685,11 +6691,12 @@ function createOneRenderer() {
   }
 
   const scheduler = runtimeScheduler(globalThis.nativeRuntimeScheduler)
-  return createRenderer<PeachInstance, Container, object>(
+  return createRenderer<PeachInstance, PortalParent, object>(
     {
       getRootHostContext: reactHost.getRootHostContext,
       getChildHostContext: reactHost.getChildHostContext,
-      createTextInstance: reactHost.createTextInstance,
+      createTextInstance: (text, container, context) =>
+        reactHost.createTextInstance(text, containerOf(container), context),
       shouldSetTextContent: reactHost.shouldSetTextContent,
       resetTextContent: reactHost.resetTextContent,
       getPublicInstance: reactHost.getPublicInstance,
@@ -6699,15 +6706,36 @@ function createOneRenderer() {
       insertBefore: reactHost.insertBefore,
       removeChild: reactHost.removeChild,
       removeChildren: reactHost.removeChildren,
-      appendChildToContainer: reactHost.appendChildToContainer,
-      insertInContainerBefore: reactHost.insertInContainerBefore,
-      removeChildFromContainer: reactHost.removeChildFromContainer,
-      prepareForCommit: reactHost.prepareForCommit,
-      resetAfterCommit: reactHost.resetAfterCommit,
+      appendChildToContainer(parent, child) {
+        if (parent instanceof PeachInstance) reactHost.appendChild(parent, child)
+        else reactHost.appendChildToContainer(parent, child)
+      },
+      insertInContainerBefore(parent, child, before) {
+        if (parent instanceof PeachInstance) reactHost.insertBefore(parent, child, before)
+        else reactHost.insertInContainerBefore(parent, child, before)
+      },
+      removeChildFromContainer(parent, child) {
+        if (!(parent instanceof PeachInstance))
+          reactHost.removeChildFromContainer(parent, child)
+        // an element removed in the same commit released its portal's children with it
+        else if (child.node === NODE_NONE)
+          parent.mounted.splice(parent.mounted.indexOf(child), 1)
+        else reactHost.removeChild(parent, child)
+      },
+      // an element's root commits once, however many portals render into it
+      prepareForCommit(parent) {
+        const container = containerOf(parent)
+        if (!container.committing) reactHost.prepareForCommit(container)
+      },
+      resetAfterCommit(parent) {
+        const container = containerOf(parent)
+        if (container.committing) reactHost.resetAfterCommit(container)
+      },
       hideInstance: reactHost.hideInstance,
       unhideInstance: reactHost.unhideInstance,
-      isContainer: (value): value is Container =>
-        typeof value === 'object' && value !== null && oneContainers.has(value),
+      isContainer: (value): value is PortalParent =>
+        value instanceof PeachInstance ||
+        (typeof value === 'object' && value !== null && oneContainers.has(value)),
       isBindableText: (value) => isValue(value) && typeof value.get() === 'string',
       prepareInitialInstance:
         process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'macos'
@@ -6730,7 +6758,12 @@ function createOneRenderer() {
                   }
                 }
               }
-              return reactHost.createInstance(type, props, container, context)
+              return reactHost.createInstance(
+                type,
+                props,
+                containerOf(container),
+                context,
+              )
             }
           : undefined,
       prepareDetachedTree:
@@ -6745,7 +6778,7 @@ function createOneRenderer() {
         const instance = reactHost.createInstance(
           type,
           sampled?.props ?? props,
-          container,
+          containerOf(container),
           context,
         )
         if (sampled) bindProps(instance, type, props, sampled)
@@ -6803,7 +6836,8 @@ function createOneRenderer() {
           instance.container.nodes.get(instance.node) === instance
             ? instance.node
             : undefined,
-        commit(container, renders, highlights) {
+        commit(root, renders, highlights) {
+          const container = containerOf(root)
           const interacting = interactionActive(container)
           if (process.env.NODE_ENV === 'development')
             recordDevRenders(renders, interacting)

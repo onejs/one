@@ -475,6 +475,8 @@ typedef enum peach_press_phase {
   PEACH_PRESS_IN = 0,
   PEACH_PRESS_OUT = 1,
   PEACH_PRESS_LONG = 2,
+  // a held press that repeats its action
+  PEACH_PRESS_REPEAT = 3,
 } peach_press_phase;
 
 // what a scroll event reports: the offset moved, or a drag or momentum began

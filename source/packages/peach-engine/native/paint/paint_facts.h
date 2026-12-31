@@ -196,7 +196,6 @@ enum PolicyBit : uint32_t {
     kPolicyOverflowHidden = 1u << 21,
     kPolicyOverflowVisible = 1u << 22,
     kPolicyGlassContainer = 1u << 23,
-    kPolicyBackfaceHidden = 1u << 24,
     kPolicyPixelSnapped = 1u << 25,
     kPolicySkipFillEffect = 1u << 26,
     kPolicyHasTransform = 1u << 27,
@@ -250,7 +249,6 @@ struct PaintStyleFacts {
         constexpr uint32_t kFPortalHidden = paintField("_portalSourceHidden");
         constexpr uint32_t kFBackdropGroupCapture = paintField("_backdropGroupCapture");
         constexpr uint32_t kFGlassContainer = paintField("_glassContainer");
-        constexpr uint32_t kFBackface = paintField("backfaceVisibility");
         constexpr uint32_t kFPixelSnapped = paintField("_pixelSnapped");
         constexpr uint32_t kFGlassEdge = paintField("_liquidGlassEdge");
         constexpr uint32_t kFAndroidRipple = paintField("_androidRipple");
@@ -332,10 +330,6 @@ struct PaintStyleFacts {
                     break;
                 case kFGlassContainer:
                     if (k.value.truthy()) policyBits |= kPolicyGlassContainer;
-                    break;
-                case kFBackface:
-                    if (k.value.kind == kString && k.value.text == "hidden")
-                        policyBits |= kPolicyBackfaceHidden;
                     break;
                 case kFPixelSnapped:
                     if (k.value.truthy()) policyBits |= kPolicyPixelSnapped;

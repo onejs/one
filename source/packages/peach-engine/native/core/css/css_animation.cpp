@@ -532,7 +532,8 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
         const auto& block = blocks.emplace_back(MatchedBlock{frames.chunk, frames.frames[first++].block});
         for (const auto& declaration : block.declarations()) {
           const auto name = propertyName(atoms.text(declaration.name));
-          if (vectorShape && name != "stroke-dashoffset" && name != "animation-timing-function") continue;
+          if (vectorShape && name != "stroke-dashoffset" && name != "opacity" && name != "color" &&
+              name != "animation-timing-function" && std::ranges::find(kTransformProperties, name) == kTransformProperties.end()) continue;
           if (name.starts_with("--") && interpolates(queries.registration(name)) &&
               std::ranges::find(style->dependencies.variables, name) != style->dependencies.variables.end())
             if (auto value = valueFromRuleTokens(declaration.tokens.in(frames.chunk->tokens), atoms))
@@ -785,14 +786,17 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       next.filters |= 1u << group;
     }
   }
-  present(host, slot, next, old == slots_.end() ? nullptr : &old->second, *style);
-  if (!std::ranges::all_of(next.runs, &Run::settled)) next.unsettled = style;
+  // a shape is drawn by its svg and has no layer of its own to play on
+  if (!vectorShape) {
+    present(host, slot, next, old == slots_.end() ? nullptr : &old->second, *style);
+    if (!std::ranges::all_of(next.runs, &Run::settled)) next.unsettled = style;
+  }
   transformChanged = !next.transformTracks.empty() ||
       (old != slots_.end() && !old->second.transformTracks.empty());
   std::vector<Finish> finishes;
   const bool running = sample(next, time, slot, host.doubles(slot), finishes, false);
   for (const auto& finish : finishes) host.animationFinished(finish.slot, finish.id, time);
-  if (next.opacityEffect != (old != slots_.end() && old->second.opacityEffect))
+  if (!vectorShape && next.opacityEffect != (old != slots_.end() && old->second.opacityEffect))
     host.setZeroStacking(slot, next.opacityEffect, static_cast<uint8_t>(peach_paint::ZeroStacking::AnimatedOpacity));
   Records records;
   for (size_t group = 0; group < kCssFilters.size(); ++group) {
@@ -894,6 +898,11 @@ void CssAnimations::collectChanged(std::optional<uint64_t> revision, std::vector
   slots.assign(programChanges_.begin(), programChanges_.end());
   if (revision) for (const auto& [slot, animation] : slots_)
     if (animation.revision != *revision && !programChanges_.contains(slot)) slots.push_back(slot);
+}
+
+bool CssAnimations::moves(int slot, uint32_t field) const {
+  const auto at = slots_.find(slot);
+  return at != slots_.end() && std::ranges::any_of(at->second.tracks, [&](const auto& track) { return track.base.field == field; });
 }
 
 std::span<const peach_style_entry> CssAnimations::sampled(int slot) const {
@@ -1341,7 +1350,7 @@ bool CssAnimations::advance(CssHost& host, double time, std::vector<int>& transf
     const bool opacityEffect = run.opacityEffect;
     const auto dashOffset = run.dashOffset;
     const bool running = sample(run, time, slot, host.doubles(slot), finishes, true);
-    if (run.opacityEffect != opacityEffect)
+    if (run.opacityEffect != opacityEffect && !host.drawnBySvg(slot))
       host.setZeroStacking(slot, run.opacityEffect, static_cast<uint8_t>(peach_paint::ZeroStacking::AnimatedOpacity));
     if (!run.transformTracks.empty() && !run.presentsTransform()) transformSlots.push_back(slot);
     if (!run.sampled.empty()) {

@@ -113,7 +113,9 @@ let assetsRevision = 0
 let cachedRevision = -1
 let cachedStats: AssetMemoryStats | undefined
 const cachedWorldRefs: WeakRef<World>[] = []
-const cachedWorldEpochs: number[] = []
+const cachedWorldEdgeEpochs: number[] = []
+const cachedWorldRefEpochs: number[] = []
+let usesDeferred = false
 let poolCpuTotals: number[] = []
 let poolGpuTotals: number[] = []
 
@@ -377,6 +379,7 @@ export function release(id: number): void {
 }
 
 export function info(id: number): AssetInfo {
+  if (usesDeferred) syncAssetLifetimes(true)
   const rec = lookup(id)
   if (!rec) return { state: 'released', cpu: 0, gpu: 0, uses: 0, holds: 0 }
   return {
@@ -466,7 +469,11 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
     else if (rec.state === 'loading') loading = true
     rec.forEachDependency?.(visit)
   }
-  world.forEachReferencedAsset(visit)
+  if (!world.assetColumnsExposed) {
+    for (const id of world.assetRefCounts.keys()) visit(id)
+  } else {
+    world.forEachReferencedAsset(visit)
+  }
   return { loading, failed }
 }
 
@@ -474,7 +481,7 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
  * @internal counts live entity uses, triggers loaders for used assets, and enforces
  * pool budgets via LRU eviction.
  */
-export function syncAssetLifetimes(): AssetMemoryStats {
+export function syncAssetLifetimes(exactUses = false): AssetMemoryStats {
   if (
     !sweepPending &&
     cachedStats &&
@@ -482,6 +489,7 @@ export function syncAssetLifetimes(): AssetMemoryStats {
     cachedWorldRefs.length === attachedWorlds.size
   ) {
     let clean = true
+    let refMoved = false
     let i = 0
     for (const ref of attachedWorlds) {
       const world = ref.deref()
@@ -489,41 +497,71 @@ export function syncAssetLifetimes(): AssetMemoryStats {
         !world ||
         world.assetColumnsExposed ||
         cachedWorldRefs[i] !== ref ||
-        cachedWorldEpochs[i] !== world.assetRefEpoch
+        cachedWorldEdgeEpochs[i] !== world.assetEdgeEpoch
       ) {
         clean = false
         break
       }
+      if (cachedWorldRefEpochs[i] !== world.assetRefEpoch) refMoved = true
       i++
     }
-    if (clean) return cachedStats
+    if (clean) {
+      if (exactUses && refMoved) {
+        for (const rec of records) if (rec) rec.uses = 0
+        const markExact = (id: number, count: number) => {
+          const rec = lookup(id)
+          if (!rec || rec.state === 'released') return
+          const first = rec.uses === 0
+          rec.uses += count
+          if (first) rec.forEachDependency?.((dep) => markExact(dep, 1))
+        }
+        let j = 0
+        for (const ref of attachedWorlds) {
+          const world = ref.deref()!
+          cachedWorldRefEpochs[j++] = world.assetRefEpoch
+          for (const [id, count] of world.assetRefCounts) markExact(id, count)
+        }
+        usesDeferred = false
+      } else if (refMoved) {
+        usesDeferred = true
+      }
+      return cachedStats
+    }
   }
 
   sweepPending = false
+  usesDeferred = false
   frameCounter++
   for (const rec of records) if (rec) rec.uses = 0
 
-  const markUse = (id: number) => {
+  const markUseCount = (id: number, count: number) => {
     const rec = lookup(id)
     if (!rec || rec.state === 'released') return
     const first = rec.uses === 0
-    rec.uses++
+    rec.uses += count
     rec.lastUsedFrame = frameCounter
     if (first) {
       if (rec.state === 'evicted') void rec.load?.()
-      if (rec.fallback && rec.state !== 'ready') markUse(rec.fallback)
+      if (rec.fallback && rec.state !== 'ready') markUseCount(rec.fallback, 1)
       rec.forEachDependency?.(markUse)
     }
   }
+  const markUse = (id: number) => markUseCount(id, 1)
 
   cachedWorldRefs.length = 0
-  cachedWorldEpochs.length = 0
+  cachedWorldEdgeEpochs.length = 0
+  cachedWorldRefEpochs.length = 0
   for (const ref of attachedWorlds) {
     const world = ref.deref()
     if (world) {
       cachedWorldRefs.push(ref)
-      cachedWorldEpochs.push(world.assetRefEpoch)
-      world.forEachReferencedAsset(markUse)
+      cachedWorldEdgeEpochs.push(world.assetEdgeEpoch)
+      cachedWorldRefEpochs.push(world.assetRefEpoch)
+      if (!world.assetColumnsExposed) {
+        for (const [id, count] of world.assetRefCounts) markUseCount(id, count)
+      } else {
+        world.forEachReferencedAsset(markUse)
+      }
     } else attachedWorlds.delete(ref)
   }
 

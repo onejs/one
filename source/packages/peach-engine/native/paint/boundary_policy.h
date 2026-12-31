@@ -452,8 +452,7 @@ inline int policyLayerHostReason(int slot) {
         if (policyContext.retainContent &&
             ((policyInteger(slot, kFlags) & kJsBoundary) || !policyContext.transitionActive) && policyScrollContent(slot)) return 2;
         // pinned headers move against the rows beside them
-        if (policyContext.retainContent &&
-            (policyInteger(slot, kFlags) & (kStickyHeader | kStickySection)) == kStickySection) return 2;
+        if ((policyInteger(slot, kFlags) & (kStickyHeader | kStickySection)) == kStickySection) return 2;
         if (policyAutoRetained(slot)) return 3;
     }
     if ((bits & kPolicyPresentationLayerTransform) && peach_style_store::transformActive(slot)) return 4;

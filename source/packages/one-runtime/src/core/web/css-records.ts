@@ -59,7 +59,11 @@ function isObjectRecord(value: unknown): value is Readonly<Record<string, unknow
 }
 
 const authored = (name: string) =>
-  name === 'className' || name === 'id' || name === 'style' || name === 'children'
+  name === 'className' ||
+  name === 'id' ||
+  name === 'style' ||
+  name === 'inlineStyle' ||
+  name === 'children'
 
 // whether two prop sets write the same attributes and React handler bits:
 // values compare as written, a handler by its presence
@@ -454,11 +458,32 @@ export class CssRecords {
         : next.inlineStyle !== undefined || next.style !== undefined
     ) {
       flags |= INLINE
-      if (next.inlineStyle) {
-        this.word(next.inlineStyle.size)
-        for (const [name, { value, important }] of next.inlineStyle)
+      if (next.inlineStyle === undefined) this.declarations(next.style ?? {})
+      else if (next.inlineStyle === null) this.word(0)
+      else {
+        // perf: a style write keeps earlier entries by reference. keep that prefix
+        // in the cascade and avoid resending attributes and listeners on every move.
+        const entries = next.inlineStyle.entries()
+        let entry = entries.next()
+        let retained = 0
+        if (prior?.inlineStyle) {
+          for (const [name, declaration] of prior.inlineStyle) {
+            if (entry.done || entry.value[0] !== name || entry.value[1] !== declaration)
+              break
+            retained++
+            entry = entries.next()
+          }
+        }
+        if (retained) {
+          flags |= INLINE_SUFFIX
+          this.word(retained)
+        }
+        this.word(next.inlineStyle.size - retained)
+        for (; !entry.done; entry = entries.next()) {
+          const [name, { value, important }] = entry.value
           this.declaration(name, value, important)
-      } else this.declarations(next.style ?? {})
+        }
+      }
     }
     if (flags & LISTEN) {
       this.word(listen[0])

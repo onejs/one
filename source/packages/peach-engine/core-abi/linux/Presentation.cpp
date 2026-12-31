@@ -81,12 +81,20 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
   void create() {
     canvas = gtk_drawing_area_new();
     gtk_widget_set_focusable(canvas, TRUE);
+    // gtk maps no window that has nothing to draw, and the core draws this one's content in another surface
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas),
+        +[](GtkDrawingArea*, cairo_t*, int, int, gpointer) {}, nullptr, nullptr);
     host = gtk_popover_new();
     gtk_widget_add_css_class(host, "one-core-popover");
     gtk_popover_set_autohide(GTK_POPOVER(host), FALSE);
     gtk_popover_set_position(GTK_POPOVER(host), GTK_POS_BOTTOM);
     gtk_popover_set_has_arrow(GTK_POPOVER(host), FALSE);
     gtk_popover_set_child(GTK_POPOVER(host), canvas);
+    // a new place applies with the popover's own next frame, and its content draws in another surface
+    g_signal_connect(host, "realize", G_CALLBACK(+[](GtkWidget* host, Presentation*) {
+      g_signal_connect_object(gtk_native_get_surface(GTK_NATIVE(host)), "layout",
+          G_CALLBACK(+[](GdkSurface*, int, int, GtkWidget* host) { gtk_widget_queue_draw(host); }), host, G_CONNECT_DEFAULT);
+    }), this);
     gtk_widget_set_parent(host, desktop.canvas_);
     g_signal_connect(canvas, "map", G_CALLBACK(+[](GtkWidget*, Presentation* self) {
       self->desktop.requestFrame();

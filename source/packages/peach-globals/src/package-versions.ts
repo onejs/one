@@ -17,6 +17,9 @@ export const SKIA_PACKAGE = '@shopify/react-native-skia'
 // config for each evaluation. the reserved key is not a package version.
 export const NATIVE_BUILD_OPTIONS_KEY = '@peach/native-build-options'
 
+// the release the app's own Hermes reports, which no package manifest holds.
+export const HERMES_VERSION_KEY = '@peach/hermes-version'
+
 export function readNativeBuildOptions(
   versions: PackageVersions | null,
 ): NativeBuildOptions {
@@ -105,6 +108,7 @@ export function readIosPackages(versions: PackageVersions | null | undefined): s
 /** the reserved keys of an install record, which name no package. */
 export const INSTALL_RECORD_KEYS: ReadonlySet<string> = new Set([
   NATIVE_BUILD_OPTIONS_KEY,
+  HERMES_VERSION_KEY,
   UNREPORTED_PACKAGES_KEY,
   LOCAL_NATIVE_MODULES_KEY,
   IOS_PACKAGES_KEY,

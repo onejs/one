@@ -22,6 +22,11 @@ struct ClearButton {
   void (*paint)(SkCanvas*, double, double, double) = nullptr;
 };
 inline ClearButton (*clearButton)(int slot) = nullptr;
+// the font of the clear button a swiftui field shows, 0 when it shows none. it crosses to the
+// drawing instance with the caret, since only the app's instance holds the field
+inline double (*fieldClearFont)(int field) = nullptr;
+inline bool fieldsShowClear = false;
+double importedClearFont(int text);
 inline bool (*cursorCaptureHook)(bool active) = nullptr;
 // an android field's underline, between its background and its border
 void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, double h,

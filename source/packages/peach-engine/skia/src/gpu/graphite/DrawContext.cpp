@@ -135,6 +135,11 @@ void DrawContext::resetForClearOrDiscard() {
     }
 }
 
+bool DrawContext::canReadBeforeDraws() const {
+    return fPendingDraws->loadsTarget() && !fPendingUploads->size() &&
+           !fCurrentDrawTask->hasTasks() && !this->inLayerAtlas();
+}
+
 bool DrawContext::readsTexture(const TextureProxy* texture) const {
     if (fPendingDraws->samplesTexture(texture)) {
         return true;

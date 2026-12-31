@@ -1,4 +1,5 @@
 import manifest from '../capabilities/manifest.generated.json'
+import { conditionalString } from '../style/atomic'
 import { containerChildren } from './containers'
 import { checkDeclaration, checkStylesheet } from './css'
 import type { FileTarget, Report, Target, SourceParsers } from './types'
@@ -442,6 +443,7 @@ export function checkJavaScript(
   emit: Report | undefined,
   platform: FileTarget | undefined,
   { parseSync, visitorKeys, scanStylesheet }: SourceParsers,
+  condition?: (text: string) => unknown,
 ): ModuleInfo | undefined {
   const parsed = parseSync(
     file,
@@ -483,16 +485,44 @@ export function checkJavaScript(
   if (!emit) return { platform, browser, dom, boundary, imports: [] }
   const report = emit
   const shared = platform === undefined
-  const checkStyle = (node: Node) => {
+  // whether a statement can leave the function around it
+  const exits = (node: Node): boolean =>
+    node.type === 'ReturnStatement' ||
+    node.type === 'ThrowStatement' ||
+    (!isFunction(node) &&
+      Object.values(node)
+        .flat()
+        .some((value) => child(value) && exits(value)))
+  const checkCondition = (text: string, at: number) => {
+    try {
+      condition?.(text)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      report('style-condition', at, error.message)
+    }
+  }
+  // style() takes conditions in its values; an inline style does not
+  const checkStyle = (node: Node, conditional: boolean) => {
     if (node.type !== 'ObjectExpression') return
     for (const field of node.properties) {
-      if (field.type !== 'Property' || (field.computed && field.key.type !== 'Literal'))
-        continue
+      if (field.type !== 'Property') continue
+      const { value } = field
+      const text = propertyValue(value)
+      const conditions =
+        conditional && typeof text === 'string' ? conditionalString(text) : undefined
+      for (const name in conditions) checkCondition(name, value.start)
+      if (conditional && value.type === 'ObjectExpression')
+        for (const entry of value.properties) {
+          if (entry.type !== 'Property' || entry.computed) continue
+          const name = nameOf(entry.key)
+          if (name) checkCondition(name, entry.key.start)
+        }
+      if (field.computed && field.key.type !== 'Literal') continue
       const name = nameOf(field.key)
       if (name)
         checkDeclaration(
           name,
-          propertyValue(field.value),
+          conditions ? undefined : text,
           field.key.start,
           report,
           shared,
@@ -769,7 +799,7 @@ export function checkJavaScript(
           const name = nameOf(attribute.name)
           if (!name) continue
           if (name === 'style' && attribute.value?.type === 'JSXExpressionContainer')
-            checkStyle(attribute.value.expression)
+            checkStyle(attribute.value.expression, false)
           if (
             name === 'ref' ||
             name === 'key' ||
@@ -835,7 +865,11 @@ export function checkJavaScript(
                   outer.type === 'IfStatement' ||
                   outer.type === 'ConditionalExpression' ||
                   outer.type === 'LogicalExpression' ||
-                  outer.type === 'SwitchCase',
+                  outer.type === 'SwitchCase' ||
+                  (outer.type === 'BlockStatement' &&
+                    outer.body.some(
+                      (statement) => statement.end <= node.start && exits(statement),
+                    )),
               )
           )
             report(
@@ -871,7 +905,7 @@ export function checkJavaScript(
         }
         if (!arg) break
         if (node.callee.type === 'Identifier' && styleNames.has(node.callee.name))
-          checkStyle(arg)
+          checkStyle(arg, true)
         if (
           node.callee.type === 'MemberExpression' &&
           memberName(node.callee) === 'create' &&
@@ -880,7 +914,7 @@ export function checkJavaScript(
           styleNames.has(node.callee.object.name)
         ) {
           for (const field of arg.properties)
-            if (field.type === 'Property') checkStyle(field.value)
+            if (field.type === 'Property') checkStyle(field.value, true)
         }
         if (
           node.callee.type === 'MemberExpression' &&
@@ -888,7 +922,7 @@ export function checkJavaScript(
           node.callee.object.type === 'Identifier' &&
           styleNamespaces.has(node.callee.object.name)
         )
-          checkStyle(arg)
+          checkStyle(arg, true)
         break
       }
       case 'Identifier': {

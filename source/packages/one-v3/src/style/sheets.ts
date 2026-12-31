@@ -41,6 +41,8 @@ function sheetFor(bucket: number) {
 }
 
 export function insert(list: Iterable<StyleSlot>) {
+  // one test's headless document has no stylesheets of its own
+  if (!document.head) return
   for (const { className, rule, bucket } of list) {
     if (bucket === undefined) continue
     if (!adopted) adopt()

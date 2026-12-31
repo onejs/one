@@ -38,7 +38,7 @@ double length(peach_block::Length value, double basis) {
 double fixed(Breadth breadth, double available) {
   if (breadth.kind == Kind::Point) return unit(std::max(0.0, breadth.value));
   if (breadth.kind == Kind::Percent && std::isfinite(available))
-    return unit(std::max(0.0, breadth.value * available + breadth.offset));
+    return unit(std::max(0.0, breadth.resolve(available)));
   return NAN;
 }
 
@@ -1093,7 +1093,7 @@ double sizeTracks(Tree& tree, std::array<AxisState, 2>& axes, const peach_grid::
       double cap = kInfinity;
       if (max.kind == Kind::FitContent) cap = max.value;
       else if (max.kind == Kind::FitContentPercent && std::isfinite(available))
-        cap = max.value * available + max.offset;
+        cap = max.resolve(available);
       return std::max(0.0, cap - track->limit);
     };
     for (const bool maxContent : {false, true}) {

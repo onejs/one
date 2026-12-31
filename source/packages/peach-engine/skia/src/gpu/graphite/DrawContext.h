@@ -76,6 +76,7 @@ public:
     int pendingRenderSteps() const { return fPendingDraws->renderStepCount(); }
 
     bool modifiesTarget() const { return fPendingDraws->modifiesTarget(); }
+    bool canReadBeforeDraws() const;
 
     bool readsTexture(const TextureProxy*) const;
 

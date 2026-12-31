@@ -16,6 +16,7 @@ enum TenantCounter {
   kUIKitCommitsApplied,
   kUIKitCommitsRejected,
   kUIKitRecordsSkipped,
+  kOneTabMounts,
   kSceneRingPublishes,
   kSceneScrollLayerMoves,
   // a guest scroll move that repainted its scene: without slots, then by scrollRefusal code 1 to 6
@@ -28,7 +29,8 @@ inline constexpr const char* kTenantCounterNames[kTenantCounterCount] = {
     "nodeTransactionsApplied", "nodeTransactionsRejected", "nodeSlotsStaged",
     "swiftGeometryPasses", "swiftGeometryCapFrames",
     "layoutRootsRun", "layoutRootsSkipped", "layoutNodeFrames", "reactCommitsApplied",
-    "reactCommitsRejected", "uikitCommitsApplied", "uikitCommitsRejected", "uikitRecordsSkipped", "sceneRingPublishes",
+    "reactCommitsRejected", "uikitCommitsApplied", "uikitCommitsRejected", "uikitRecordsSkipped",
+    "oneTabMounts", "sceneRingPublishes",
     "sceneScrollLayerMoves", "sceneScrollRepaintsUnbound", "sceneScrollRepaintsNotScrollView",
     "sceneScrollRepaintsZoomed", "sceneScrollRepaintsOffsetCallback",
     "sceneScrollRepaintsStickyHidden", "sceneScrollRepaintsClippedContent",

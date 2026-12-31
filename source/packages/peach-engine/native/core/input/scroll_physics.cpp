@@ -39,7 +39,7 @@ constexpr double kIosPagingRestSpeed = 0.01;
 constexpr double kIosPagingCrossingSpeed = 0.1;
 constexpr double kIosPagingNudgeSpeed = 0.5;
 constexpr double kAndroidEdgeStiffness = 124, kAndroidEdgeDamping = 22.5;
-constexpr double kIosEdgeBounceDecayPerMs = 0.01;
+constexpr double kIosEdgeBounceDecayPerMs = 0.01005;
 constexpr double kCollapseBandExpandOmega = 12.7, kCollapseBandCollapseOmega = 15.5;
 constexpr double kSpringPositionEpsilon = 0.5, kSpringVelocityEpsilon = 10;
 constexpr double kViewAlignedProjectionFraction = 0.255;

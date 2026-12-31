@@ -32,6 +32,11 @@ const animations: Partial<Record<StackAnimation, number>> = {
   fade_from_bottom: 6,
 }
 
+// added to the animation of a screen that shows the one beneath it
+const seeThroughAnimation = 8
+const seeThrough = ({ presentation }: Screen['options']) =>
+  presentation === 'transparentModal' || presentation === 'containedTransparentModal'
+
 const mountedDisplay = style.ordinal('display', 'flex')
 
 interface Screen {
@@ -91,10 +96,19 @@ export function AndroidStack({
   const previousKey = mayPop ? previous?.key : undefined
   const [synced, resync] = useState(0)
   const held = screens.slice(0, screens.indexOf(visible) + 1)
+  // the screens that show through the ones above them
+  const beneath = held.slice(
+    Math.max(
+      0,
+      held.findLastIndex(({ options }) => !seeThrough(options)),
+    ),
+    -1,
+  )
   const stackState = JSON.stringify({
     screens: held.map(({ key, options }) => [
       key,
-      animations[options.animation ?? 'default'] ?? 0,
+      (animations[options.animation ?? 'default'] ?? 0) +
+        (seeThrough(options) ? seeThroughAnimation : 0),
     ]),
     leaving: leaving.map(({ key }) => key),
   })
@@ -167,9 +181,14 @@ export function AndroidStack({
       {[...screens, ...leaving].map((screen, index, all) => {
         if (sheet && screen === focused) return null
         const shown = screen === visible
-        const retained = shown || screen === behind || leaving.includes(screen)
+        const retained =
+          shown ||
+          screen === behind ||
+          beneath.includes(screen) ||
+          leaving.includes(screen)
         const back = leaving.includes(screen) ? undefined : all[index - 1]
-        const headerShown = screen.options.headerShown === true
+        const headerShown = screen.options.headerShown !== false
+        const insetTop = headerShown && !screen.options.headerTransparent
         const insetSides =
           screen.options.safeAreaAdjustment !== 'disabled' &&
           (safeArea.left > 0 || safeArea.right > 0)
@@ -210,7 +229,15 @@ export function AndroidStack({
                     value={headerShown ? androidToolbarHeight + safeArea.top : undefined}
                   >
                     <SafeAreaInsetsContext
-                      value={insetSides ? { ...safeArea, left: 0, right: 0 } : safeArea}
+                      value={
+                        insetTop || insetSides
+                          ? {
+                              ...safeArea,
+                              ...(insetTop ? { top: 0 } : null),
+                              ...(insetSides ? { left: 0, right: 0 } : null),
+                            }
+                          : safeArea
+                      }
                     >
                       {/* the page is its own layer, so no z-index inside it covers a clear bar */}
                       <NativeView style={{ flex: 1, isolation: 'isolate' }}>

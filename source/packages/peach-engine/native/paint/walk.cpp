@@ -1155,7 +1155,11 @@ bool paintedBox(const Walk& walk, int slot, double parentX, double parentY, doub
     y = parentY + d[presented ? kPresentedY : kY];
     w = d[presented ? kPresentedWidth : kWidth];
     h = d[presented ? kPresentedHeight : kHeight];
-    if (ints(slot)[kFlags] & kStickyHeader) y += stickyTranslateY(slot);
+    if (ints(slot)[kFlags] & kStickyHeader) {
+        const auto pinned = stickyTranslate(slot);
+        x += pinned.x;
+        y += pinned.y;
+    }
     if (peach_paint::policyContext.negctlEnabled && peach_paint::paintNegctlMoves(slot)) x += 1;
     if (!(w > 0 && h > 0)) return false;
     const double dpr = walk.dpr;
@@ -3366,8 +3370,11 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         addInk(walk, SkRect::MakeLTRB(static_cast<float>(x - reach), static_cast<float>(y - reach),
                                       static_cast<float>(x + w + reach),
                                       static_cast<float>(y + h + reach)));
-        peach_box_outline(canvas, o.color[0], o.color[1], o.color[2], o.color[3], x, y, w, h,
-                          o.width, o.offset, radii[0], radii[1], radii[2], radii[3], shape, o.style);
+        if (const auto cssBox = peach_paint::cssRoundedBox(slot, x, y, w, h))
+            peach_paint::drawCssRoundedOutline(canvas, *cssBox, o.color, o.width, o.offset, o.style);
+        else
+            peach_box_outline(canvas, o.color[0], o.color[1], o.color[2], o.color[3], x, y, w, h,
+                              o.width, o.offset, radii[0], radii[1], radii[2], radii[3], shape, o.style);
     }
 
     if (postOwnOpacity) canvas->restore();
@@ -5523,7 +5530,7 @@ void hoistedEntryOrigin(int host, int child, double& x, double& y) {
     entryOrigin(host, child, x, y, pathGen);
 }
 
-double stickyHeaderTranslateY(int slot) { return stickyTranslateY(slot); }
+ScreenPoint stickyHeaderTranslate(int slot) { return stickyTranslate(slot); }
 
 }  // namespace peach_paint
 
@@ -6483,7 +6490,7 @@ extern "C" void peach_paint_classify(int slot) {
     }
     paintNodeFacts[slot].censusReason = result.kind == kKindHost ? 1 : 0;
     const uint32_t pbits = styleFacts(slot).policyBits;
-    paintNodeFacts[slot].backface = (pbits & kPolicyBackfaceHidden) && paintTransformLength(slot);
+    paintNodeFacts[slot].backface = peach_style_store::visualBackfaceHidden(slot);
     paintNodeFacts[slot].pixelSnapped = (pbits & kPolicyPixelSnapped) != 0;
     paintNodeFacts[slot].displaced = (pbits & kPolicySdfDisplacement) != 0;
     // the drawing effect keeps its strokes at display resolution through a

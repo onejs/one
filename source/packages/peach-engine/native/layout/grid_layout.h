@@ -3,6 +3,8 @@
 #include "block_layout.h"
 
 #include <array>
+#include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -35,6 +37,13 @@ struct Breadth {
   BreadthKind kind = BreadthKind::Auto;
   double value = 0;
   double offset = 0;
+  // min(), max() and clamp() over a percentage
+  std::shared_ptr<const std::function<double(double)>> calculation;
+
+  double resolve(double available) const {
+    if (calculation) return (*calculation)(available);
+    return kind == BreadthKind::Point ? value : value * available + offset;
+  }
 };
 
 struct Track {

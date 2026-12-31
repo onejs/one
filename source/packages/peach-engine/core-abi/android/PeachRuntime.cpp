@@ -2659,6 +2659,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     if (runtime.plainSurface) runtime.readMaterialText();
     runtime.applyStatusBar();
   }
+  // a frame asked for between two activities had no display to wait for
+  if (activityChanged && runtime.loop) runtime.scheduleDisplayOnUI(0);
   const bool appearanceChanged = runtime.device.dark != dark;
   const bool contrastChanged = runtime.highContrast != highContrast;
   const bool windowResized = runtime.device.width != width || runtime.windowHeight != windowHeight;

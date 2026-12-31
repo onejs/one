@@ -133,6 +133,8 @@ inline std::optional<CssRoundedBox> cssRoundedBox(int slot, double x, double y,
 
 void drawCssRoundedBorder(SkCanvas* canvas, const CssRoundedBox& box, double dpr,
                           const double* widths, const float* colors, int style, bool uniform);
+void drawCssRoundedOutline(SkCanvas* canvas, const CssRoundedBox& box, const float* color,
+                           double width, double offset, int style);
 
 }  // namespace peach_paint
 

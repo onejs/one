@@ -100,7 +100,7 @@ Scene.project(world: World, camera: number, point: Vec3): Vec2 | null
 
 With `present="on-demand"`, an idle view draws zero frames until a render column changes, pointer/input arrives, an animation ticks, or `world.requestRender()` is called.
 
-`onReady` fires once per mount, on the first presented frame drawn after a tick in which every asset the world reaches had loaded and no renderer feature (environment, reflection probes, post passes) was still loading. Use it to swap a placeholder image for the live view without a flash. A world that is empty at mount is ready on its first frame, so spawn its contents before mounting. `onError` receives a missing WebGPU, a renderer that fails to start or loses its device, a lazy renderer feature that fails, and the first asset that fails to load, which also ends the wait for `onReady`. Without `onError` the view logs these to the console.
+`onReady` fires once per mount, on the first presented frame drawn after a tick in which every asset the world reaches had loaded and no renderer feature (environment, reflection probes, post passes) was still loading. The bounced light of [`LightProbes`](#environment-and-look-volumes) is the exception: it is built after `onReady` so the scene appears sooner, and arrives a moment later. Use it to swap a placeholder image for the live view without a flash. A world that is empty at mount is ready on its first frame, so spawn its contents before mounting. `onError` receives a missing WebGPU, a renderer that fails to start or loses its device, a lazy renderer feature that fails, and the first asset that fails to load, which also ends the wait for `onReady`. Without `onError` the view logs these to the console.
 
 A render target is a texture asset. Pass its ID to `Camera.target` to write it and to a material texture field or slot to sample it. A camera sees the last completed draw to the target, so order the writer before the reader to sample the current frame. `size` defaults to the View's backing size, and `scale` multiplies it. HDR targets store exposed linear values before tonemapping. `depth` defaults to `true` and lets cameras sharing a target retain its depth between draws. A skipped camera leaves its target available for sampling, and `mipmaps` updates the smaller levels when the camera renders.
 
@@ -143,7 +143,7 @@ Scene.quality.low | .medium | .high | .ultra
 Scene.quality.forDevice(): Quality
 ```
 
-`dynamicScale` lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs`, and raises it again up to `max` (default `1`) when there is room. It helps when the graphics card is the limit. When a smaller image draws no sooner, something else is slow, so it goes back to the larger one. `{ min: 0.5, frameMs: 17 }` aims for 60 frames per second.
+`dynamicScale` lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs`, and raises it again up to `max` (default `1`) when there is room. It helps when the graphics card is the limit. When your own code fills most of the frame and a smaller image draws no sooner, it goes back to the larger one. `{ min: 0.5, frameMs: 17 }` aims for 60 frames per second.
 
 `antialias: 'taa'` smooths edges with the frames before, and replaces `msaa`. With a `renderScale`, `pixelBudget` or `dynamicScale` that renders below the display's resolution, it rebuilds the image at the full resolution, so `renderScale: 0.5` draws a quarter of the pixels and still looks close to the full size. Without it, a smaller image is stretched. A `Scene.target` is never resized or smoothed.
 
@@ -211,6 +211,7 @@ Scene.material(options?: {
   specular?: number, environmentIntensity?: number, tonemapped?: boolean,
   alpha?: 'opaque' | 'mask' | 'blend' | 'premultiplied' | 'add' | 'multiply',
   alphaCutoff?: number, doubleSided?: boolean, depthWrite?: boolean, sort?: number,
+  reads?: { sceneDepth?: boolean, sceneColor?: boolean },
   vertex?: TgpuFn<(input: typeof Scene.VertexInput) => typeof Scene.VertexOutput>,
   surface?: TgpuFn<(input: typeof Scene.SurfaceInput) => typeof Scene.Surface>,
   light?: TgpuFn<(input: typeof Scene.LightInput) => typeof GPU.vec3f>,
@@ -279,6 +280,31 @@ Color and emissive maps default to sRGB. ORM maps use occlusion, roughness and m
 The vertex hook receives world position and normal after hierarchy and billboard placement, the `local` position in the mesh's own space (after skinning), and the `transform` matrix that takes `local` to `world`, composed with any `Instances` placement. Displace `local` and multiply by `transform` to move a vertex in the model's own space. `instance` contains the model's `custom` value. Blended materials draw after opaque and masked geometry while testing depth. Depth writes default to off for blends, and lower `sort` values draw earlier within the transparent pass. Premultiplied output multiplies the shaded RGB by alpha before blending.
 
 The `light` hook returns the direct light reflected toward the eye. It runs once per directional, point or spot light and once per sample of a rectangular area light. `Scene.LightInput` carries the surface's `albedo`, `normal`, `view`, `world`, `roughness` and `metalness`. The light's `direction` points toward it. Its `color` includes intensity, distance, cone falloff and sample weight. Multiply by `shadow` for visibility from 0 to 1. Area samples have `shadow = 1` and a roughness adjusted for the sample footprint. Ambient light, environment reflections, probe lighting and clearcoat keep their built-in responses. Unlit materials skip this hook.
+
+### Seeing the scene behind a material
+
+A see-through material can read the solid scene behind it from its `surface` hook. Smoke, beams and dust fade out where they meet the floor instead of ending in a hard line:
+
+```typescript
+const smoke = Scene.material({
+  alpha: 'blend',
+  reads: { sceneDepth: true },
+  surface: GPU.fn([Scene.SurfaceInput], Scene.Surface)`(p: Input) -> Output {
+    let fade = smoothstep(0.0, 0.25, distanceBehind(p));
+    return Output(vec4f(p.color.rgb, p.color.a * fade), p.normal, p.roughness, p.metalness, p.emissive, p.occlusion);
+  }`.$uses({ Input: Scene.SurfaceInput, Output: Scene.Surface, distanceBehind: Scene.distanceBehind }),
+})
+```
+
+```typescript
+Scene.distanceBehind   // (input: SurfaceInput) -> f32, metres to the solid scene along the view, with reads.sceneDepth
+Scene.sampleSceneDepth // (uv: vec2f) -> f32, with reads.sceneDepth
+Scene.sampleSceneColor // (uv: vec2f) -> vec4f, with reads.sceneColor
+```
+
+Turn the same distance around for a shield that glows where it touches something (`1.0 - smoothstep(0.0, 0.1, distanceBehind(p))`), or use it as depth for shoreline foam and murky fog. `sampleSceneColor(p.screen)` is the light behind this pixel, in the units of `Surface.color` on an unlit material, so offsetting its uv bends the picture for heat haze or glass. `sampleSceneDepth` is WebGPU depth, 1 for the sky. Both clamp to the camera's viewport and work in effects too.
+
+`reads` needs `alpha: 'blend'`, `'premultiplied'`, `'add'` or `'multiply'`, or a `transmission` above 0. These materials see solid surfaces only, never each other, and do not write depth. `sort` orders them among the other see-through materials, except that see-through materials which write depth draw after them.
 
 ### Shading functions
 

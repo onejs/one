@@ -65,11 +65,15 @@ bool samplerState(const Value& v) {
     if (!oneOf(v.get(key), {"nearest", "linear"})) return false;
   for (auto key : {"addressModeU", "addressModeV", "addressModeW"})
     if (!oneOf(v.get(key), {"clamp-to-edge", "repeat", "mirror-repeat"})) return false;
-  const auto& lod = v.get("lodMaxClamp");
+  const auto& lodMin = v.get("lodMinClamp");
+  const auto& lodMax = v.get("lodMaxClamp");
   const auto& compare = v["compare"];
   const auto& aniso = v["maxAnisotropy"];
+  const bool validMin = !lodMin.defined() || (lodMin.kind == PEACH_SERVICE_NUMBER && std::isfinite(lodMin.number) && lodMin.number >= 0);
+  const double minLod = lodMin.defined() ? lodMin.number : 0.0;
+  const bool validMax = !lodMax.defined() || (lodMax.kind == PEACH_SERVICE_NUMBER && std::isfinite(lodMax.number) && lodMax.number >= minLod);
   return oneOf(v.get("coord"), {"normalized", "pixel"}) &&
-      (!lod.defined() || (lod.kind == PEACH_SERVICE_NUMBER && lod.number == 0)) &&
+      validMin && validMax &&
       (!compare.defined() || oneOf(compare, {"never", "less", "equal", "less-equal", "greater", "not-equal", "greater-equal", "always"})) &&
       (!aniso.defined() || (index(aniso) && aniso.number >= 1));
 }

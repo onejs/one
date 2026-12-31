@@ -39,7 +39,7 @@ Every native target runs the same engine. The differences come from what each pl
 | `system-ui` font | SF Pro | Roboto | SF Pro | GTK font, Segoe UI |
 | `env(safe-area-inset-*)` | device insets | device insets | window insets | 0 |
 | `env(keyboard-inset-*)` | yes | yes | 0 | 0 |
-| `prefers-reduced-motion`, `prefers-contrast: more` | yes | yes | yes | never match |
+| `prefers-reduced-motion`, `prefers-contrast: more` | yes | yes | yes | yes |
 | Default `:focus-visible` ring | none | none | yes | yes |
 | `app-region: drag` | ignored | ignored | yes | Linux only |
 

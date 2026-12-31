@@ -146,6 +146,7 @@
 #include <chrono>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <unordered_map>
@@ -508,8 +509,10 @@ public:
         auto cached = fImages.find(key);
         if (cached != fImages.end()) {
             ++fCounters->imageCacheHits;
-            this->touch(key);
-            return cached->second;
+            auto entry = cached->second;
+            entry->used = {};
+            fLru.splice(fLru.begin(), fLru, entry);
+            return entry->image;
         }
 
         ++fCounters->imageCacheMisses;
@@ -519,23 +522,19 @@ public:
         }
 
         ++fCounters->imageCacheUploads;
+        const size_t bytes = textureImage->textureSize();
+        fLru.push_front({key, textureImage, bytes, {}});
         // each shared pixel surface slot holds one live revision at a time;
         // drop any superseded revision immediately so recycled slots never pin old GPU textures.
         if (key.source.scope) {
             const PixelSurfaceSlotKey slotKey{key.source.scope, key.source.slot, key.mipmapped};
-            if (auto prev = fLatestSlotKey.find(slotKey);
-                prev != fLatestSlotKey.end() && prev->second != key) {
-                this->eraseKey(prev->second);
+            if (auto prev = fLatestSlot.find(slotKey); prev != fLatestSlot.end()) {
+                this->evict(prev->second);
             }
-            fLatestSlotKey[slotKey] = key;
+            fLatestSlot[slotKey] = fLru.begin();
         }
-        fImages.emplace(key, textureImage);
-        fLru.push_front(key);
-        fLruPos[key] = fLru.begin();
-        const size_t bytes = textureImage->textureSize();
-        fImageBytes[key] = bytes;
+        fImages.emplace(key, fLru.begin());
         fCounters->imageCacheBytes += bytes;
-        fCounters->imageCacheEntries = fImages.size();
         this->trim();
         return textureImage;
     }
@@ -547,12 +546,23 @@ public:
 
     size_t maxBytes() const { return fMaxBytes; }
 
+    void purgeUnused(std::chrono::milliseconds age) {
+        // perf: small raster uploads held 47 MiB on a phone for 16 MiB of pixels.
+        // stamp the touched prefix once per sweep instead of reading a clock per draw.
+        const auto now = Clock::now();
+        for (auto& entry : fLru) {
+            if (entry.used != Clock::time_point{}) break;
+            entry.used = now;
+        }
+        while (!fLru.empty() && now - fLru.back().used >= age) {
+            this->evict(std::prev(fLru.end()));
+        }
+    }
+
     void clear() {
         fImages.clear();
-        fImageBytes.clear();
+        fLatestSlot.clear();
         fLru.clear();
-        fLruPos.clear();
-        fLatestSlotKey.clear();
         fCounters->imageCacheBytes = 0;
         fCounters->imageCacheEntries = 0;
     }
@@ -560,52 +570,40 @@ public:
 private:
     static constexpr size_t kMaxEntries = 1024;
 
-    void eraseKey(const GraphiteImageCacheKey& oldKey) {
-        if (auto pos = fLruPos.find(oldKey); pos != fLruPos.end()) {
-            fLru.erase(pos->second);
-            fLruPos.erase(pos);
+    using Clock = std::chrono::steady_clock;
+    struct Entry {
+        GraphiteImageCacheKey key;
+        sk_sp<SkImage> image;
+        size_t bytes;
+        Clock::time_point used;
+    };
+    using Position = std::list<Entry>::iterator;
+
+    void evict(Position entry) {
+        const auto& key = entry->key;
+        if (key.source.scope) {
+            fLatestSlot.erase({key.source.scope, key.source.slot, key.mipmapped});
         }
-        if (auto bytes = fImageBytes.find(oldKey); bytes != fImageBytes.end()) {
-            fCounters->imageCacheBytes -= bytes->second;
-            fImageBytes.erase(bytes);
-        }
-        if (fImages.erase(oldKey) != 0) {
-            ++fCounters->imageCacheEvictions;
-        }
-        if (oldKey.source.scope) {
-            const PixelSurfaceSlotKey slotKey{oldKey.source.scope, oldKey.source.slot, oldKey.mipmapped};
-            if (auto it = fLatestSlotKey.find(slotKey);
-                it != fLatestSlotKey.end() && it->second == oldKey) {
-                fLatestSlotKey.erase(it);
-            }
-        }
+        fCounters->imageCacheBytes -= entry->bytes;
+        ++fCounters->imageCacheEvictions;
+        fImages.erase(key);
+        fLru.erase(entry);
+        fCounters->imageCacheEntries = fLru.size();
     }
 
     void trim() {
         while (fLru.size() > 1 &&
                (fLru.size() > kMaxEntries || fCounters->imageCacheBytes > fMaxBytes)) {
-            const GraphiteImageCacheKey oldKey = fLru.back();
-            this->eraseKey(oldKey);
+            this->evict(std::prev(fLru.end()));
         }
         fCounters->imageCacheEntries = fImages.size();
     }
 
-    void touch(const GraphiteImageCacheKey& key) {
-        if (auto it = fLruPos.find(key); it != fLruPos.end()) {
-            fLru.splice(fLru.begin(), fLru, it->second);
-        }
-    }
-
     GraphiteStatsCounters* fCounters;
     size_t fMaxBytes = 64 * (1 << 20);
-    std::unordered_map<GraphiteImageCacheKey, sk_sp<SkImage>, GraphiteImageCacheKeyHash> fImages;
-    std::unordered_map<GraphiteImageCacheKey, size_t, GraphiteImageCacheKeyHash> fImageBytes;
-    std::list<GraphiteImageCacheKey> fLru;
-    std::unordered_map<GraphiteImageCacheKey, std::list<GraphiteImageCacheKey>::iterator,
-                       GraphiteImageCacheKeyHash>
-            fLruPos;
-    std::unordered_map<PixelSurfaceSlotKey, GraphiteImageCacheKey, PixelSurfaceSlotKeyHash>
-            fLatestSlotKey;
+    std::list<Entry> fLru;
+    std::unordered_map<GraphiteImageCacheKey, Position, GraphiteImageCacheKeyHash> fImages;
+    std::unordered_map<PixelSurfaceSlotKey, Position, PixelSurfaceSlotKeyHash> fLatestSlot;
 };
 
 static void appendJsonString(std::string& out, std::string_view text) {
@@ -680,7 +678,6 @@ struct GraphiteDeviceContext {
     static constexpr size_t kConstrainedContextBudgetCap = 20 * (1 << 20);
     // holds what an animating screen draws through beside the layers it keeps. below that every frame
     // destroys and remakes full-screen textures, and webkit keeps charging for the destroyed ones.
-    // unused ones leave after kConstrainedAgedResourceAgeMs, so a still screen holds none of it.
     static constexpr size_t kConstrainedRecorderBudgetCap = 160 * (1 << 20);
     static constexpr size_t kConstrainedImageProviderCap = 16 * (1 << 20);
     wgpu::Device device;
@@ -1562,20 +1559,13 @@ struct GraphiteDeviceContext {
         }
         ++counters.cleanupRequests;
         const size_t before = context->currentBudgetedBytes() + recorder->currentBudgetedBytes();
-        context->performDeferredCleanup(std::chrono::milliseconds(msNotUsed));
-        recorder->performDeferredCleanup(std::chrono::milliseconds(msNotUsed));
-        this->recordDeferredCleanupResult(before);
-    }
-
-    void performTransientDeferredCleanup(int msNotUsed) {
-        if (destroyed || !context || !recorder) {
-            return;
-        }
-        ++counters.cleanupRequests;
-        const size_t before = context->currentBudgetedBytes() + recorder->currentBudgetedBytes();
-        // live-image churn is recorder-local. preserve the context cache because it owns
-        // reusable graphics pipelines shared by every compositor surface.
-        recorder->performDeferredCleanup(std::chrono::milliseconds(msNotUsed));
+        const auto age = std::chrono::milliseconds(msNotUsed);
+        if (constrainedMemory && imageProvider && msNotUsed > 0) imageProvider->purgeUnused(age);
+        context->performDeferredCleanup(age);
+        // perf: two idle phone-sized targets can overlap the next screen. age them
+        // out in one sweep while keeping the full budget for hot textures.
+        const bool pressure = constrainedMemory && recorder->currentPurgeableBytes() >= 24 * (1 << 20);
+        recorder->performDeferredCleanup(pressure ? std::min(age, std::chrono::milliseconds(180)) : age);
         this->recordDeferredCleanupResult(before);
     }
 
@@ -1756,6 +1746,14 @@ extern "C" int peach_frame_graphite_submit() {
 }
 
 // the queue's outstanding submissions after processing finished ones; -1 lost
+// uploads a cpu image before the frame that first draws it. 1 when it was not on the gpu yet
+extern "C" int peach_frame_graphite_prepare_image(const SkImage* image, bool mipmapped) {
+    if (!gFrameDevice || gFrameDevice->isDeviceLost() || !image || image->isTextureBacked()) return 0;
+    const uint64_t uploads = gFrameDevice->counters.imageCacheUploads;
+    gFrameDevice->imageProvider->findOrCreate(gFrameDevice->recorder.get(), image, {mipmapped});
+    return gFrameDevice->counters.imageCacheUploads != uploads;
+}
+
 extern "C" int peach_frame_graphite_outstanding() {
     if (!gFrameDevice) {
         return -1;

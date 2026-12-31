@@ -15,6 +15,9 @@ const editing: Partial<Record<CommandRole, string>> = {
   selectAll: 'selectAll',
 }
 
+const ESCAPE_CLOSES =
+  '[popover=""]:popover-open,[popover="auto"]:popover-open,dialog:modal'
+
 export function installWebCommands(commands: CommandTable) {
   const detach = configureWebCommands(
     commands,
@@ -59,7 +62,12 @@ export function installWebCommands(commands: CommandTable) {
   const focusChanged = () => commandsChanged()
   document.addEventListener('focusin', focusChanged)
   document.addEventListener('focusout', focusChanged)
-  const stopKeys = listenForCommandKeys(runShortcut)
+  // the browser closes an open popup on an Escape nothing prevented, so that one is the popup's
+  const stopKeys = listenForCommandKeys(
+    (key, modifiers) =>
+      (key !== 'escape' || !document.querySelector(ESCAPE_CLOSES)) &&
+      runShortcut(key, modifiers),
+  )
   return () => {
     document.removeEventListener('focusin', focusChanged)
     document.removeEventListener('focusout', focusChanged)

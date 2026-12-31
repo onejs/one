@@ -785,15 +785,16 @@ const DISABLED_FEATURES = [
   'OverscrollHistoryNavigation',
 ]
 
-// the one --disable-features switch every sim browser launch ends with:
-// playwright's defaults plus ours, since chrome keeps only the last one.
-export function chromeDisabledFeaturesSwitch(): string {
-  return `--disable-features=${[...new Set([...PLAYWRIGHT_DISABLED_FEATURES, ...DISABLED_FEATURES])].join(',')}`
-}
-
-function mergeFeatureSwitches(args: string[], enabled: string[] = []): string[] {
+export function mergeFeatureSwitches(
+  args: string[],
+  platform: NodeJS.Platform,
+  enabled: string[] = [],
+): string[] {
   const enable = new Set([...PLAYWRIGHT_ENABLED_FEATURES, ...enabled])
   const disable = new Set([...PLAYWRIGHT_DISABLED_FEATURES, ...DISABLED_FEATURES])
+  // chrome otherwise enumerates desktop and window thumbnails even for a WebView's own tab.
+  if (platform === 'darwin' && args.includes('--auto-accept-this-tab-capture'))
+    enable.add('UseSCContentSharingPicker')
   const rest: string[] = []
   for (const arg of args) {
     const match = /^--(enable|disable)-features=(.*)$/.exec(arg)
@@ -900,11 +901,10 @@ export function gpuChromeLaunchOptions(
     // com.google.chrome.for.testing, so automation cannot become the target of
     // Dock open/quit events intended for the user's com.google.Chrome browser.
     channel: 'chromium',
-    args: mergeFeatureSwitches([
-      ...unmanagedCallerArgs,
-      ...mediaArgs,
-      ...gpuChromeArgs(runtime.platform),
-    ]),
+    args: mergeFeatureSwitches(
+      [...unmanagedCallerArgs, ...mediaArgs, ...gpuChromeArgs(runtime.platform)],
+      runtime.platform,
+    ),
     ignoreDefaultArgs: ignoredDefaults,
   }
 }
@@ -1122,12 +1122,11 @@ export function softwareChromeLaunchOptions(
         '--use-angle=swiftshader',
         '--enable-unsafe-swiftshader',
         '--enable-unsafe-webgpu',
-        // without Skia Graphite as chromium's own compositor, SwiftShader has no
-        // shared-image backing for a WebGPU canvas swap chain at any size: the
-        // first configured canvas fails "Could not find SharedImageBackingFactory"
-        // and chromium destroys the device mid-capture. compute-only WebGPU
-        // still works, so an adapter probe cannot see this.
-        '--enable-skia-graphite',
+        // chromium's own compositor draws through SwiftShader's Vulkan too, which backs
+        // webgpu canvases. with --enable-skia-graphite chromium 156 cannot start its gpu
+        // process here: it exits three times and falls back to one without webgl or a
+        // canvas backing, so a page has no webgpu or loses its device on the first frame.
+        '--use-vulkan=swiftshader',
         // the GPU watchdog kills the GPU process when a task outlives its
         // timeout, and SwiftShader compiling or drawing on a CPU-limited
         // host can outlive it. the cost: a genuinely wedged GPU
@@ -1136,6 +1135,7 @@ export function softwareChromeLaunchOptions(
         '--disable-gpu-watchdog',
         UNHINTED_TEXT,
       ],
+      runtime.platform,
       ['Vulkan'],
     ),
   }
@@ -1184,12 +1184,13 @@ export function shouldRetryUnsandboxed(
   // chrome has no sandbox at all for root, a container's usual account.
   if (!/No usable sandbox|Running as root without --no-sandbox/i.test(errMessage))
     return false
-  // a container or a github-hosted runner vm is thrown away after the job.
+  // a container, a github-hosted runner vm or a claude cloud session's vm is thrown away after the job.
   return (
     opts.exists('/.dockerenv') ||
     opts.exists('/run/.containerenv') ||
     Boolean(opts.env.container || opts.env.KUBERNETES_SERVICE_HOST) ||
-    opts.env.RUNNER_ENVIRONMENT === 'github-hosted'
+    opts.env.RUNNER_ENVIRONMENT === 'github-hosted' ||
+    opts.env.CLAUDE_CODE_REMOTE === 'true'
   )
 }
 

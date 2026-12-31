@@ -1,4 +1,3 @@
-import './mobileAppearance.css'
 import { AndroidStack } from '@one/runtime/android/native-stack'
 import { nativeCssColor } from '@one/runtime/ios/native-color'
 import { PictureInPictureHost } from '../platform/ui/PictureInPicture.plain.android'
@@ -14,7 +13,6 @@ const AndroidTabsHost = createAndroidTabsHost({
     const rgba = typeof color === 'string' ? nativeCssColor(color) : undefined
     return rgba === undefined ? undefined : (rgba << 24) | (rgba >>> 8)
   },
-  resolveImage: (source) => (typeof source === 'string' ? { uri: source } : undefined),
 })
 
 export function createApp(options: Parameters<typeof startAndroidApp>[0]) {

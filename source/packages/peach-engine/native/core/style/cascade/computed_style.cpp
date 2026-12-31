@@ -784,6 +784,8 @@ class Compute {
   bool accepted_ = false;
   bool directionSpecified_ = false;
   bool replaced_ = false;
+  // whether `all` cleared the browser's sheet
+  bool cleared_ = false;
   int heading_ = -1;
   uint8_t overflowX_ = 0, overflowY_ = 0;
   bool hasOverflow_ = false;
@@ -1078,6 +1080,32 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
   if (hints_.tag == "#rn") {
     applyRn(declarations);
     return;
+  }
+  // `all` drops what comes before it in the cascade, the browser's sheet included
+  for (size_t i = declarations.size(); i-- > 0;) {
+    if (declarations[i].authored->name != "all") continue;
+    const auto value = declarations[i].value();
+    const bool initial = word(value, "initial");
+    if (!initial && !word(value, "unset")) continue;
+    cleared_ = accepted_ = true;
+    size_t at = 0;
+    std::erase_if(declarations, [&](const ResolvedDeclaration& decl) {
+      return at++ < i && decl.authored->name != "direction" && decl.authored->name != "unicode-bidi";
+    });
+    if (initial) {
+      static const auto inherited = [] {
+        std::vector<AuthoredValue> values;
+        for (const auto* name : {"color", "cursor", "font", "letter-spacing", "line-height", "text-align",
+                                "text-transform", "visibility", "white-space", "word-spacing"})
+          values.push_back({name, *tokenizeValue("initial"), false});
+        return values;
+      }();
+      std::vector<ResolvedDeclaration> resets;
+      for (const auto& reset : inherited) resets.push_back({&reset, std::nullopt});
+      declarations.insert(declarations.begin(), std::make_move_iterator(resets.begin()),
+                          std::make_move_iterator(resets.end()));
+    }
+    break;
   }
   std::optional<AuthoredValue> svgColor;
   if ((hints_.svgPresentationMask & (uint64_t(1) << kSvgColorBit)) &&
@@ -1769,7 +1797,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     records.set(Group::Inherited, PEACH_FIELD_color, PEACH_STYLE_NUMBER, gray, gray, gray, 1);
     result.declaresColor = true;
   }
-  if (tag == "ol" || tag == "ul" || tag == "menu")
+  if (!cleared_ && (tag == "ol" || tag == "ul" || tag == "menu"))
     setKeyword("list-style-type", tag == "ol" ? "decimal" : "disc");
   lengths_.lineHeight = text_.lineHeight;
   if (tag == "html") {
@@ -1943,7 +1971,13 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       setKeyword("font-style", "italic");
     } else if (name == "font-family" || name == "font-style") {
       if (decl.changed && !decl.substituted) continue;
-      accepted_ |= set(name, value, decl.authored->inlineNumber);
+      if (word(value, "inherit") || word(value, "unset")) fromParent(*cssProperty(name));
+      else if (!word(value, "initial")) {
+        accepted_ |= set(name, value, decl.authored->inlineNumber);
+        continue;
+      } else if (name == "font-style") records.erase(Group::Inherited, PEACH_FIELD_fontStyle);
+      else records.set(Group::Inherited, textRecord(PEACH_FIELD_fontFamily, kInitialFontFamily));
+      accepted_ = true;
     }
   }
   const bool followsPreference = text_.followsColorSchemePreference();
@@ -2313,9 +2347,10 @@ void Compute::keepSwitchSize() {
 
 void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations) {
   const auto tag = hints_.tag;
-  const auto display = defaultDisplay(tag, !inputType_.empty());
+  auto display = defaultDisplay(tag, !inputType_.empty());
+  if (cleared_ && display != "none" && display != "inline-block") display = "inline";
   setKeyword("display", hints_.placeholder ? "block" : display);
-  setKeyword("box-sizing", borderBoxByDefault(hints_) ? "border-box" : "content-box");
+  setKeyword("box-sizing", !cleared_ && borderBoxByDefault(hints_) ? "border-box" : "content-box");
   setKeyword("position", "static");
   setKeyword("flex-direction", "row");
   if (tag == "ol" || tag == "ul" || tag == "menu") {
@@ -2381,7 +2416,7 @@ void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations)
   }
   if (tag == "tr" || tag == "td" || tag == "th")
     if (!text_.tableAlign.empty()) records.set(Group::Box, textRecord(PEACH_FIELD_verticalAlign, text_.tableAlign));
-  if (tag == "td" || tag == "th") records.set(Group::Box, PEACH_FIELD_padding, PEACH_STYLE_POINT, 1);
+  if (!cleared_ && (tag == "td" || tag == "th")) records.set(Group::Box, PEACH_FIELD_padding, PEACH_STYLE_POINT, 1);
   if (display.starts_with("table") && (!hints_.columnSpan.empty() || !hints_.rowSpan.empty()))
     records.set(Group::Box, PEACH_FIELD__tableSpan, PEACH_STYLE_NUMBER,
       std::clamp(attributeDimension(hints_.columnSpan).value_or(1), 1.0, 1000.0),

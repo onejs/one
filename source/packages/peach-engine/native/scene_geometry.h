@@ -36,7 +36,6 @@ inline bool hasFlexPose(int slot) {
         peach_style_store::flexTransform(slot).has_value();
 }
 
-struct ScreenPoint { double x, y; };
 using ScreenQuad = std::array<ScreenPoint, 4>;
 
 inline bool projectPoint(const double m[9], double x, double y, ScreenPoint& out, double near = 0) {
@@ -84,61 +83,78 @@ inline bool projectedBounds(const double m[9], double x, double y, double w, dou
 // the scroll view a section header pins in, the offset it starts at and how far it can travel. it stops at the bar's
 // edge until its section's footer, the next header or the end of its stack pushes it out (RAN, iOS 27.0). a footer mirrors it: it rests
 // on the bottom edge while its place is below, travels up and has a negative travel
-struct StickySection { int scroll = -1; double start = 0, travel = 0; };
-inline bool stickyFooter(int slot) {
-    return (geometryInts(slot)[kFlags] & kStickySection) && geometryDoubles(slot)[kStickyHidden] >= kStickyFooter / 2;
+struct StickySection { int scroll = -1; double start = 0, travel = 0; bool across = false, far = false; };
+struct StickyPlace { double rest; bool footer, still, across; };
+inline StickyPlace stickyPlace(int slot) {
+    const double hidden = geometryDoubles(slot)[kStickyHidden];
+    const int marks = static_cast<int>(std::floor(hidden / kStickyFooter + 0.5));
+    return {hidden - marks * kStickyFooter, (marks & 1) != 0, (marks & 2) != 0, (marks & 4) != 0};
 }
-inline bool stickyStill(int slot) {
-    return (geometryInts(slot)[kFlags] & kStickySection) && geometryDoubles(slot)[kStickyHidden] == kStickyStill;
-}
-inline StickySection stickySection(int slot) {
+inline StickySection stickySection(int slot, const StickyPlace& place) {
     const int stack = geometryInts(slot)[kParent];
-    if (stack < 0) return {};
-    const double y = geometryDoubles(slot)[kY], height = geometryDoubles(slot)[kHeight];
-    if (stickyStill(slot)) return {};
-    const bool footer = stickyFooter(slot);
-    double end = 0;
-    if (footer) {
-        // it stops under its section's header, or the section before
-        for (int at = geometryInts(stack)[kFirstChild]; at >= 0 && at != slot; at = geometryInts(at)[kNextSibling])
-            if (geometryInts(at)[kFlags] & kStickyHeader) end = geometryDoubles(at)[kY] + geometryDoubles(at)[kHeight];
-    } else {
-        int next = geometryInts(slot)[kNextSibling];
-        while (next >= 0 && !(geometryInts(next)[kFlags] & kStickyHeader)) next = geometryInts(next)[kNextSibling];
-        end = next >= 0 ? geometryDoubles(next)[kY] : geometryDoubles(stack)[kHeight];
+    if (stack < 0 || place.still) return {};
+    const int origin = place.across ? kX : kY, extent = place.across ? kWidth : kHeight;
+    const double y = geometryDoubles(slot)[origin], height = geometryDoubles(slot)[extent];
+    // read from right to left, a stack's first view is its rightmost
+    bool far = place.footer;
+    if (place.across) {
+        const int first = geometryInts(stack)[kFirstChild], next = geometryInts(slot)[kNextSibling];
+        far ^= first != slot ? geometryDoubles(first)[kX] > y : next >= 0 && geometryDoubles(next)[kX] < y;
     }
+    // a header stops at its section's footer or the next header, a footer at its section's header or the footer before,
+    // the stack's spacing short of it (RAN, iOS 27.0)
+    int stop = -1, beside = slot;
+    if (place.footer) {
+        for (int at = geometryInts(stack)[kFirstChild]; at >= 0 && at != slot; at = geometryInts(at)[kNextSibling])
+            if (geometryInts(at)[kFlags] & kStickyHeader) stop = at;
+        if (stop >= 0) beside = geometryInts(stop)[kNextSibling];
+    } else {
+        stop = geometryInts(slot)[kNextSibling];
+        while (stop >= 0 && !(geometryInts(stop)[kFlags] & kStickyHeader)) {
+            beside = stop;
+            stop = geometryInts(stop)[kNextSibling];
+        }
+    }
+    const double end = stop < 0 ? (far ? 0 : geometryDoubles(stack)[extent])
+        : far ? geometryDoubles(stop)[origin] + geometryDoubles(stop)[extent] +
+              maximum(0, geometryDoubles(beside)[origin] - geometryDoubles(stop)[origin] - geometryDoubles(stop)[extent])
+        : geometryDoubles(stop)[origin] -
+              maximum(0, geometryDoubles(stop)[origin] - geometryDoubles(beside)[origin] - geometryDoubles(beside)[extent]);
     double top = y;
     for (int at = stack; at >= 0; at = geometryInts(at)[kParent]) {
-        if ((geometryInts(at)[kFlags] & kVerticalScroll) && footer)
-            return {at, top + height + geometryDoubles(slot)[kStickyHidden] - kStickyFooter - geometryDoubles(at)[kHeight],
-                minimum(0, end - y)};
-        if (geometryInts(at)[kFlags] & kVerticalScroll)
-            return {at, top - geometryDoubles(slot)[kStickyHidden], maximum(0, end - height - y)};
-        top += geometryDoubles(at)[kY];
+        if (place.across ? peach_paint::nodeFacts(at).kind == peach_paint::paintField("scrollview")
+                : (geometryInts(at)[kFlags] & kVerticalScroll) != 0) {
+            if (far) return {at, top + height + place.rest - geometryDoubles(at)[extent], minimum(0, end - y), place.across, true};
+            return {at, top - place.rest, maximum(0, end - height - y), place.across, false};
+        }
+        top += geometryDoubles(at)[origin];
     }
     return {};
 }
-inline double stickySectionTranslateY(const StickySection& section, double offset) {
+inline StickySection stickySection(int slot) { return stickySection(slot, stickyPlace(slot)); }
+inline double stickySectionTranslate(const StickySection& section, double offset) {
     if (section.scroll < 0) return 0;
     const double moved = offset - section.start;
-    return section.travel < 0 ? minimum(0, maximum(moved, section.travel)) : maximum(0, minimum(moved, section.travel));
+    return section.far ? minimum(0, maximum(moved, section.travel)) : maximum(0, minimum(moved, section.travel));
 }
 
 // a later header pushes the pinned header out of the viewport.
-inline double stickyTranslateY(int slot) {
+inline ScreenPoint stickyTranslate(int slot) {
     if (geometryInts(slot)[kFlags] & kStickySection) {
         const auto section = stickySection(slot);
-        return stickySectionTranslateY(section, section.scroll < 0 ? 0 : geometryDoubles(section.scroll)[kScrollY]);
+        if (section.scroll < 0) return {};
+        const double moved = stickySectionTranslate(section, geometryDoubles(section.scroll)[section.across ? kScrollX : kScrollY]);
+        return section.across ? ScreenPoint{moved, 0} : ScreenPoint{0, moved};
     }
     const int content = geometryInts(slot)[kParent];
     const int scroll = content >= 0 ? geometryInts(content)[kParent] : -1;
-    if (scroll < 0 || !(geometryInts(scroll)[kFlags] & kVerticalScroll)) return 0;
+    if (scroll < 0 || !(geometryInts(scroll)[kFlags] & kVerticalScroll)) return {};
     int next = geometryInts(slot)[kNextSibling];
     while (next >= 0 && !(geometryInts(next)[kFlags] & kStickyHeader)) next = geometryInts(next)[kNextSibling];
-    return peach::scroll::sticky_translation(geometryInts(scroll)[kFlags] & kStickyInverted,
+    return {0, peach::scroll::sticky_translation(geometryInts(scroll)[kFlags] & kStickyInverted,
         geometryDoubles(scroll)[kScrollY], geometryDoubles(slot)[kY], geometryDoubles(slot)[kHeight],
         geometryDoubles(scroll)[kHeight], next >= 0, next >= 0 ? geometryDoubles(next)[kY] : 0,
-        geometryDoubles(slot)[kStickyHidden]);
+        geometryDoubles(slot)[kStickyHidden])};
 }
 
 
@@ -161,7 +177,11 @@ class ScreenGeometry {
             return positions[slot].value;
         const double* d = geometryDoubles(slot);
         ScreenPoint p{d[kX], d[kY]};
-        if (geometryInts(slot)[kFlags] & kStickyHeader) p.y += stickyTranslateY(slot);
+        if (geometryInts(slot)[kFlags] & kStickyHeader) {
+            const auto pinned = stickyTranslate(slot);
+            p.x += pinned.x;
+            p.y += pinned.y;
+        }
         const int above = parent(slot);
         if (above >= 0) {
             const auto a = position(above);
@@ -193,7 +213,7 @@ class ScreenGeometry {
     }
     ScreenPoint absolute(int slot, bool ignoreSelf) const {
         ScreenPoint p;
-        absolutePosition(slot, !ignoreSelf, p.x, p.y, false, stickyTranslateY);
+        absolutePosition(slot, !ignoreSelf, p.x, p.y, false, stickyTranslate);
         return p;
     }
 

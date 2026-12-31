@@ -12,6 +12,7 @@ export function gpuDevice(gpu: GPU) {
       }
       const requiredFeatures = (
         [
+          'indirect-first-instance',
           'rg11b10ufloat-renderable',
           'texture-compression-astc',
           'texture-compression-bc',

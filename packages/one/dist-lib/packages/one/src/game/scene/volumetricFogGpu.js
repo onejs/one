@@ -1,4 +1,4 @@
-import{hdrFormat as l}from"./post.js";import{viewPointWGSL as d}from"./screenDepth.js";async function g(e,t,r,a,n,o=l){let i=e.createShaderModule({label:"scene volumetric fog",code:r+`
+import{hdrFormat as l}from"./post.js";import{viewPointWGSL as u}from"./screenDepth.js";async function g(e,t,r,a,o,n=l){let i=e.createShaderModule({label:"scene volumetric fog",code:r+`
 struct FogFrame {
   xy: vec4f,
   z: vec4f,
@@ -7,7 +7,7 @@ struct FogFrame {
 @group(3) @binding(0) var fogDepth: texture_depth_${t>1?"multisampled_":""}2d;
 @group(3) @binding(1) var<uniform> fog: FogFrame;
 
-${d}
+${u}
 
 fn phase(cosine: f32, g: f32) -> f32 {
   let g2 = g * g;
@@ -46,7 +46,10 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32, dir0Phase: f32) -> ve
     var cone = 1.0;
     var softRadiusSq = 0.01;
     if (kind == 1u) {
-      cone = smoothstep(bitcast<f32>(light.outerKindShadowLayers.x), light.dirInner.w, dot(-towardLight, light.dirInner.xyz));
+      let outerCos = bitcast<f32>(light.outerKindShadowLayers.x);
+      let cosAngle = dot(-towardLight, light.dirInner.xyz);
+      if (cosAngle <= outerCos) { continue; }
+      cone = smoothstep(outerCos, light.dirInner.w, cosAngle);
     } else if (kind >= 2u) {
       let cosine = dot(-towardLight, rotate(light.dirInner, vec3f(0.0, 0.0, 1.0)));
       cone = select(4.0 * max(0.0, cosine), 2.0 * abs(cosine), kind == 3u);
@@ -104,4 +107,4 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32, dir0Phase: f32) -> ve
   }
   return vec4f(scattering, exp(-density * distance));
 }
-`}),s=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:t>1}},{binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});return{pipeline:await e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[a,e.createBindGroupLayout({entries:[]}),n,s]}),multisample:{count:1},vertex:{module:i,entryPoint:"depthClearVertex"},fragment:{module:i,entryPoint:"integrateFog",targets:[{format:o,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),uniform:e.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),resolved:!0}}export{g as volumetricFogGpu};
+`}),s=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:t>1}},{binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});return{pipeline:await e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[a,e.createBindGroupLayout({entries:[]}),o,s]}),multisample:{count:1},vertex:{module:i,entryPoint:"depthClearVertex"},fragment:{module:i,entryPoint:"integrateFog",targets:[{format:n,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),uniform:e.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),resolved:!0}}export{g as volumetricFogGpu};

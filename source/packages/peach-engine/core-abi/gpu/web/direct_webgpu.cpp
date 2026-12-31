@@ -212,7 +212,7 @@ Ref WEBGPU_IMPORT(adapterInfoSnapshot) adapterInfoSnapshot(Ref);
 #define ENUM(name) name,
 #define ENUM_TABLE(name, _) name,
 enum class Value : uint32_t { DIRECT_OBJECTS(ENUM) DIRECT_ENUMS(ENUM_TABLE) count };
-enum class Key : uint32_t { DIRECT_KEYS(ENUM) DIRECT_LIMITS(ENUM) };
+enum class Key : uint32_t { DIRECT_KEYS(ENUM) };
 #undef ENUM_TABLE
 #undef ENUM
 
@@ -1031,7 +1031,6 @@ extern "C" void peach_webgpu_bootstrap() {
   DIRECT_OBJECTS(CACHE_OBJECT)
   DIRECT_ENUMS(CACHE_TABLE)
   DIRECT_KEYS(CACHE_KEY)
-  DIRECT_LIMITS(CACHE_KEY)
   heapPages = __builtin_wasm_memory_size(0);
   for (uint32_t index = 0; index < maxColorAttachments; ++index) {
     attachmentEntries[index] = retain<void*>(getIndex(value(Value::attachments), index));
@@ -1214,9 +1213,10 @@ extern "C" WGPUBool wgpuDeviceHasFeature(WGPUDevice device, WGPUFeatureName feat
 extern "C" WGPUStatus wgpuDeviceGetLimits(WGPUDevice device, WGPULimits* output) {
   if (output->nextInChain) __builtin_trap();
   const auto limits = getValue(ref(device), value(Key::limits));
+// perf: named here, not cached at boot, so a module that never asks for limits carries none of them.
 #define READ_LIMIT(name) \
   { \
-    const double limit = number(limits, Key::name); \
+    const double limit = getNumber(limits, string({#name, sizeof(#name) - 1})); \
     output->name = std::isfinite(limit) ? static_cast<decltype(output->name)>(limit) : 0; \
   }
   DIRECT_LIMITS(READ_LIMIT)

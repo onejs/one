@@ -98,6 +98,7 @@ namespace {
 peach_text_input::CaretBlink blink;
 constexpr char iosCaretTint[] = "#426bf2";
 std::unordered_map<int, peach_text_input::CaretPaint> caretPaint;
+std::unordered_map<int, double> clearFonts;
 uint64_t cursorNode = 0, paintedNode = 0, scrollNode = 0;
 int cursorPosition = 0;
 bool cursorHasRenderer = false;
@@ -249,6 +250,11 @@ bool holdsCaret(int slot) {
   return isFocused(owner) || caretPaint.contains(slot) ||
       (owner != slot && owner >= 0 && caretPaint.contains(owner));
 }
+double importedClearFont(int text) {
+  if (clearFonts.empty()) return 0;
+  const auto found = clearFonts.find(text);
+  return found == clearFonts.end() ? 0 : found->second;
+}
 uint64_t editingPaintKey(int slot) {
   uint64_t key = 0;
   const auto mix = [&key](double value) {
@@ -264,6 +270,7 @@ uint64_t editingPaintKey(int slot) {
   }
   if (const auto caret = caretPaint.find(slot); caret != caretPaint.end())
     for (const double value : caret->second) mix(value);
+  if (const double font = importedClearFont(slot)) mix(font);
   return key;
 }
 bool isField(int slot) {
@@ -549,10 +556,12 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
     if (record && input && owner != slot) {
       const int parent = owner;
       const double sx = number(parent, peach_scene::kScrollX), sy = number(parent, peach_scene::kScrollY);
+      const auto button = clearButton ? clearButton(parent) : ClearButton{};
+      const double right = button.paint ? number(parent, peach_scene::kWidth) - button.left : record[9];
       const auto scroll = scrollCaret(cx, top, height,
           number(slot, peach_scene::kX), number(slot, peach_scene::kY), number(slot, peach_scene::kHeight),
           number(parent, peach_scene::kWidth), number(parent, peach_scene::kHeight),
-          record[8], record[9], record[31], record[32], sx, sy);
+          record[8], right, record[31], record[32], sx, sy);
       if (scroll.x != sx || scroll.y != sy) {
         scrollNode = cursorNode;
         scrollX = scroll.x; scrollY = scroll.y;
@@ -687,7 +696,7 @@ void peach_text_input::finishCaretPaint(double* receipt) {
 }
 
 #ifndef PEACH_STANDALONE_PAINT
-std::vector<double> peach_text_caret_pack(int slot);
+static std::vector<double> caretLanes(int slot);
 extern "C" const double* peach_visible_frame_query(int kind, double geometry, int flags, int slot,
                                                    double x, double y, double width, double height);
 
@@ -698,14 +707,14 @@ bool layoutCaretRect(double* rect) {
   const int owner = peach_core_scene::sceneSlots().resolve(cursorNode);
   if (owner < 0) return false;
   int slot = owner;
-  auto caret = peach_text_caret_pack(owner);
+  auto caret = caretLanes(owner);
   if (caret.empty()) {
     for (slot = integer(owner, peach_scene::kFirstChild); slot >= 0;
          slot = integer(slot, peach_scene::kNextSibling)) {
       if (peach_paint::nodeFacts(slot).kind == peach_paint::paintField("text")) break;
     }
     if (slot < 0) return false;
-    caret = peach_text_caret_pack(slot);
+    caret = caretLanes(slot);
   }
   if (caret.size() < 3) return false;
   double inset[4] = {};
@@ -815,9 +824,11 @@ const double* peach_text_input::cursorCommand(uint64_t node, const double* reque
   return &out.effects;
 }
 
-bool peach_text_caret_any() { return cursorNode != 0 || !caretPaint.empty(); }
+bool peach_text_caret_any() {
+  return cursorNode != 0 || !caretPaint.empty() || !clearFonts.empty() || peach_text_input::fieldsShowClear;
+}
 
-std::vector<double> peach_text_caret_pack(int slot) {
+static std::vector<double> caretLanes(int slot) {
   if (!cursorNode && caretPaint.empty()) return {};
 #ifndef PEACH_STANDALONE_PAINT
   if (!peach_core_scene::sceneReplayed(slot)) {
@@ -846,11 +857,35 @@ std::vector<double> peach_text_caret_pack(int slot) {
   return {caret->second.begin(), caret->second.end()};
 }
 
-void peach_text_caret_adopt(int slot, const uint8_t* bytes, size_t length) {
-  if (length) {
-    std::memcpy(caretPaint[slot].data(), bytes, length);
-  } else {
-    if (caretPaint.empty() || !caretPaint.erase(slot)) return;
+// the caret, then the clear button's font when the field shows one. a caret of no height is none.
+std::vector<double> peach_text_caret_pack(int slot) {
+  using namespace peach_text_input;
+  auto lanes = caretLanes(slot);
+  double font = importedClearFont(slot);
+#ifndef PEACH_STANDALONE_PAINT
+  if (fieldsShowClear && fieldClearFont && !peach_core_scene::sceneReplayed(slot)) {
+    const int owner = textFieldOwner(slot);
+    font = owner >= 0 && owner != slot ? fieldClearFont(owner) : 0;
   }
+#endif
+  if (font > 0) {
+    lanes.resize(std::tuple_size_v<CaretPaint>);
+    lanes.push_back(font);
+  }
+  return lanes;
+}
+
+void peach_text_caret_adopt(int slot, const uint8_t* bytes, size_t length) {
+  using peach_text_input::CaretPaint;
+  CaretPaint caret{};
+  double font = 0;
+  if (length) std::memcpy(caret.data(), bytes, sizeof caret);
+  if (length > sizeof caret) std::memcpy(&font, bytes + sizeof caret, sizeof font);
+  bool changed = length != 0;
+  if (length && (font == 0 || caret[2] > 0)) caretPaint[slot] = caret;
+  else if (!caretPaint.empty() && caretPaint.erase(slot)) changed = true;
+  if (font > 0) clearFonts[slot] = font;
+  else if (!clearFonts.empty() && clearFonts.erase(slot)) changed = true;
+  if (!changed) return;
   peach_scene_mark_paint_dirty(slot, 0, 0);
 }

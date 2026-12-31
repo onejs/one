@@ -1830,8 +1830,7 @@ int liveChunkReason(int child) {
     if (peach_paint::policySamplesBackdrop(child)) return 3;
     if (peach_paint::policyTextInputSubtree(child)) return 4;
     if (subtreeMetal(child)) return 5;
-    if (peach_paint::policyContext.retainContent && (ints(child)[kFlags] & kStickyHeader))
-        return 6;
+    if (ints(child)[kFlags] & kStickyHeader) return 6;
     if (isChildMoving(child)) return 7;
     if (peach_activity_indicator::hasAnimatedIn(child)) return 8;
     return 0;
@@ -1925,12 +1924,36 @@ int recordHostChunks(int host, double childX, double childY, double dpr,
 }
 }  // namespace peach_walk
 
+extern "C" __attribute__((weak)) int peach_frame_graphite_prepare_image(const SkImage*, bool) { return 0; }
+
 namespace {
-// prepare the glyph atlas at the playback matrix without submitting the
-// tile's layers or storing a picture that the viewport search discards.
-class GlyphPrewarmCanvas final : public SkNoDrawCanvas {
+// prepare the glyph atlas at the playback matrix and the textures of cpu images without
+// submitting the tile's layers or storing a picture that the viewport search discards.
+class GpuPrewarmCanvas final : public SkNoDrawCanvas {
+    // every label is a texture of its own, and webkit takes long enough to make one that a
+    // screen of them drops the frame that first shows it
+    static constexpr int kUploads = 6;
     SkSurface* surface_;
     sk_sp<SkSurface> scratch_;
+    int uploads_ = 0;
+    void upload(const SkImage* image, const SkSamplingOptions& sampling, const SkRect& bounds) {
+        if (!image || image->isLazyGenerated() || quickReject(bounds) ||
+            !peach_frame_graphite_prepare_image(image, sampling.mipmap != SkMipmapMode::kNone))
+            return;
+        if (++uploads_ == kUploads) prewarmSlice.deadline = 0;
+    }
+    void onDrawImage2(const SkImage* image, SkScalar x, SkScalar y, const SkSamplingOptions& sampling,
+                      const SkPaint*) override {
+        upload(image, sampling, SkRect::Make(image->bounds()).makeOffset(x, y));
+    }
+    void onDrawImageRect2(const SkImage* image, const SkRect&, const SkRect& to,
+                          const SkSamplingOptions& sampling, const SkPaint*,
+                          SrcRectConstraint) override {
+        upload(image, sampling, to);
+    }
+    void onDrawRect(const SkRect& rect, const SkPaint& paint) override {
+        if (const auto* shader = paint.getShader()) upload(shader->isAImage(nullptr, nullptr), {}, rect);
+    }
     void onDrawTextBlob(const SkTextBlob* blob, SkScalar x, SkScalar y,
                         const SkPaint& paint) override {
         if (!scratch_) scratch_ = surface_->makeSurface(surface_->imageInfo());
@@ -1941,7 +1964,7 @@ class GlyphPrewarmCanvas final : public SkNoDrawCanvas {
     }
 
 public:
-    explicit GlyphPrewarmCanvas(SkSurface* surface)
+    explicit GpuPrewarmCanvas(SkSurface* surface)
         : SkNoDrawCanvas(SkIRect::MakeWH(surface->width(), surface->height())), surface_(surface) {}
 };
 }
@@ -1966,10 +1989,10 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
                           static_cast<SkScalar>(reachY * frame.physicalHeight))
         : SkRect::MakeLTRB(-1e6f, -1e6f, 1e6f, 1e6f);
     const bool viewportOnly = !realizeInto && reachX == 0 && reachY == 0 && frame.dpr > 0;
-    std::optional<GlyphPrewarmCanvas> glyphs;
+    std::optional<GpuPrewarmCanvas> gpu;
     SkCanvas* canvas = viewportOnly && resumable && surface && frame.surface &&
             (frame.walkFlags & kWalkGpuBacked)
-        ? &glyphs.emplace(frame.surface) : recorder.beginRecording(cull, &factory);
+        ? &gpu.emplace(frame.surface) : recorder.beginRecording(cull, &factory);
     canvas->scale(static_cast<SkScalar>(frame.dpr), static_cast<SkScalar>(frame.dpr));
     if (frame.excluded) excludedInput = *frame.excluded;
     // viewport-only cold prewarm walks through hosts live so every leaf obeys the

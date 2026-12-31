@@ -7,12 +7,15 @@ namespace peach::accessibility::wire {
 
 std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
     std::string_view label, std::string_view hint, std::string_view identifier, std::string_view value,
-    bool container, std::span<const std::string_view> inputLabels) {
+    bool container, std::span<const std::string_view> inputLabels, std::string_view semanticRole) {
   const std::string_view strings[] = {label, hint, value, identifier};
   const bool hasInputLabels = !inputLabels.empty();
-  const uint32_t headerFlags = hasInputLabels ? (flags | kExtended) : flags;
+  const bool semantic = !semanticRole.empty();
+  const uint32_t headerFlags =
+      flags | (hasInputLabels || semantic ? kExtended : 0u) | (semantic ? kSemantic : 0u);
   const uint32_t headerContainer = uint32_t(container) | (hasInputLabels ? kInputLabels : 0u);
-  const size_t headerWords = 12 + (hasInputLabels ? kExtensionBytes / 4 + inputLabels.size() * 2 : 0);
+  const size_t headerWords = 12 + (hasInputLabels ? kExtensionBytes / 4 + inputLabels.size() * 2
+                                  : semantic ? kSemanticBytes / 4 : 0);
   std::vector<uint32_t> words(headerWords, 0);
   words[0] = headerFlags;
   words[1] = role;
@@ -23,6 +26,11 @@ std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
     words[4 + index * 2] = size;
     words[5 + index * 2] = uint32_t(strings[index].size());
     size += uint32_t(strings[index].size());
+  }
+  if (semantic) {
+    for (const size_t index : {0, 2, 4, 20, 28}) words[12 + index] = size;
+    words[12 + 21] = uint32_t(semanticRole.size());
+    size += uint32_t(semanticRole.size());
   }
   if (hasInputLabels) {
     for (size_t index = 0; index < 3; ++index) words[12 + index * 2] = size;
@@ -40,6 +48,7 @@ std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
   bytes.reserve(size);
   for (const auto string : strings)
     bytes.insert(bytes.end(), string.begin(), string.end());
+  bytes.insert(bytes.end(), semanticRole.begin(), semanticRole.end());
   for (const auto item : inputLabels)
     bytes.insert(bytes.end(), item.begin(), item.end());
   return bytes;

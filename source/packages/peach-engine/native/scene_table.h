@@ -83,6 +83,8 @@ constexpr double kListHeaderGap = 67.0 / 3;
 constexpr double kStickyFooter = 1 << 20;
 // kStickyHidden of a section header or footer that does not pin, where its section's other one stops (RAN, iOS 27.0)
 constexpr double kStickyStill = 1 << 21;
+// added to it in a stack that runs across, whose headers and footers pin at the sides (RAN, iOS 27.0)
+constexpr double kStickyAcross = 1 << 22;
 // project a source subtree after the ordinary window paint, retaining its
 // presentation transform and ancestor alpha without inheriting their clips.
 constexpr int kSourceLayerProjection = 1073741824;
@@ -194,6 +196,8 @@ void clearOverflowClipStyles();
 std::array<double, 4> overflowClipInsets(int slot, const double* border, bool borderBox);
 std::optional<std::array<double, 4>> customOverflowClipInsets(int slot, const double* border);
 bool adoptOverflowClipInsets(int slot, std::optional<std::array<double, 4>> insets);
+
+struct ScreenPoint { double x, y; };
 
 constexpr int kX = 0;
 constexpr int kY = 1;

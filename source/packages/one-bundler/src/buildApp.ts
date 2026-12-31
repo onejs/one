@@ -213,6 +213,8 @@ export async function buildApp(options: BuildAppOptions) {
       console.warn(message)
     }
   }
+  // `one check` skips the folder that holds it
+  if (!staticExport) await writeFile(join(server, '.one-build'), '')
   if (target === 'bun' || target === 'node')
     await writeNodeListener(server, Boolean(oneOptions.skipEnv))
   if (!staticExport && platform === 'vercel') {

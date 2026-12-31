@@ -99,7 +99,7 @@ import {
   usdClientSources,
   isGuestEngineSource,
 } from './engineSources'
-import { engineExports, exportTableSource } from './exportTable'
+import { engineExports, exportTableSource, undefinedWeakSymbols } from './exportTable'
 import {
   iosDevHostReceipt,
   iosNativeLinkCache,
@@ -1595,6 +1595,14 @@ if (syntaxOnly) {
     portablePrefixes: [[dawnInclude, '<dawn-headers>'], ...objectPortablePrefixes],
     run: runSlot,
   })
+  const undefinedWeak = undefinedWeakSymbols([
+    ...unitKinds.keys(),
+    ...graphFiles.filter(isNativeHeader),
+  ])
+  if (undefinedWeak.length)
+    throw new Error(
+      `the desktop engine has no definition of ${undefinedWeak.join(', ')}. add a weak default beside the others in native/peach/composite/graphite_backend.cpp or native/peach/frame/frame.cpp`,
+    )
   let syntaxNext = 0
   let syntaxCompiled = 0
   const syntaxWorker = async () => {
@@ -3286,7 +3294,12 @@ const nativeLinkInputs = (() => {
 })()
 if (compiled) {
   if (linksWebGPU)
-    await bundleMetalLibraries(bundle, sdk, readFileSync(sdkSettings, 'utf8'))
+    await bundleMetalLibraries(
+      bundle,
+      sdk,
+      readFileSync(sdkSettings, 'utf8'),
+      join(hostProjectRoot, 'metal-shaders.json.br'),
+    )
   else
     rmSync(join(bundle, 'PeachMetalLibraries'), {
       recursive: true,
@@ -3560,7 +3573,13 @@ export default { enums, prepare };
 }
 if (iosShell) {
   const toolchainKey = readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8')
-  if (linksWebGPU) await bundleMetalLibraries(bundle, sdk, toolchainKey)
+  if (linksWebGPU)
+    await bundleMetalLibraries(
+      bundle,
+      sdk,
+      toolchainKey,
+      join(hostProjectRoot, 'metal-shaders.json.br'),
+    )
   else
     rmSync(join(bundle, 'PeachMetalLibraries'), {
       recursive: true,

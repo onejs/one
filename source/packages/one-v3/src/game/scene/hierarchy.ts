@@ -7,6 +7,7 @@ import {
 } from '../math'
 import {
   hasComponentAt,
+  markDirtySlot,
   Not,
   Parent,
   Schedule,
@@ -25,11 +26,6 @@ import {
 const scratchVec = [0, 0, 0]
 const scratchQuat = [0, 0, 0, 1]
 
-const createPoseCursor = (world: World) => {
-  const row = world.row(0, 0)
-  return { row, pose: row.get(GlobalTransform) }
-}
-
 type HierarchyState = {
   initialized: boolean
   visited: Uint32Array
@@ -43,7 +39,6 @@ type HierarchyState = {
   globalSeq: number
   hiddenSeq: number
   inheritedHiddenSeq: number
-  cursor?: ReturnType<typeof createPoseCursor>
 }
 
 const hierarchyStates = new WeakMap<World, HierarchyState>()
@@ -152,22 +147,25 @@ export const propagateHierarchy = system(
     const { visited, queued, hiddenVisited, hiddenAt } = state
 
     const { ids, mask } = world.entityColumns()
-    const parents = world.count(Parent) ? world.columns(Parent, 'read').entity : undefined
+    const parents = world.count(Parent) ? pStore.columns.entity : undefined
     const parentIdComp = Parent.id
 
     if (transformsDirty && tStore && gStore) {
-      const localCols = world.columns(Transform, 'read')
-      const localPos = localCols.position
-      const localRot = localCols.rotation
-      const localScale = localCols.scale
+      const localPos = tStore.columns.position
+      const localRot = tStore.columns.rotation
+      const localScale = tStore.columns.scale
 
-      const globalCols = world.columns(GlobalTransform, 'read')
-      const gPos = globalCols.position
-      const gRot = globalCols.rotation
-      const gScale = globalCols.scale
-
-      // reuse one row cursor across ticks so only changed fields enter the render snapshot.
-      const { row, pose } = (state.cursor ??= createPoseCursor(world))
+      const gPos = gStore.columns.position
+      const gRot = gStore.columns.rotation
+      const gScale = gStore.columns.scale
+      const gPosShared = gStore.shared?.position
+      const gRotShared = gStore.shared?.rotation
+      const gScaleShared = gStore.shared?.scale
+      const gChangedTick = gStore.changedTick
+      const changeEpoch = world.changeEpoch
+      const dying = world.dying
+      const transformId = Transform.id
+      let anyGlobalChanged = false
 
       const writePose = (
         slot: number,
@@ -184,19 +182,50 @@ export const propagateHierarchy = system(
         sy: number,
         sz: number,
       ) => {
-        row.index = slot
-        row.id = ids[slot]
-        if (gPos[p3] !== px || gPos[p3 + 1] !== py || gPos[p3 + 2] !== pz)
-          pose.position.set(px, py, pz)
+        const opx = gPos[p3],
+          opy = gPos[p3 + 1],
+          opz = gPos[p3 + 2]
+        gPos[p3] = px
+        gPos[p3 + 1] = py
+        gPos[p3 + 2] = pz
+        let changed = gPos[p3] !== opx || gPos[p3 + 1] !== opy || gPos[p3 + 2] !== opz
+        if (changed && gPosShared) gPosShared.mark(slot)
+
+        const orx = gRot[r4],
+          ory = gRot[r4 + 1],
+          orz = gRot[r4 + 2],
+          orw = gRot[r4 + 3]
+        gRot[r4] = rx
+        gRot[r4 + 1] = ry
+        gRot[r4 + 2] = rz
+        gRot[r4 + 3] = rw
         if (
-          gRot[r4] !== rx ||
-          gRot[r4 + 1] !== ry ||
-          gRot[r4 + 2] !== rz ||
-          gRot[r4 + 3] !== rw
-        )
-          pose.rotation.set(rx, ry, rz, rw)
-        if (gScale[p3] !== sx || gScale[p3 + 1] !== sy || gScale[p3 + 2] !== sz)
-          pose.scale.set(sx, sy, sz)
+          gRot[r4] !== orx ||
+          gRot[r4 + 1] !== ory ||
+          gRot[r4 + 2] !== orz ||
+          gRot[r4 + 3] !== orw
+        ) {
+          if (gRotShared) gRotShared.mark(slot)
+          changed = true
+        }
+
+        const osx = gScale[p3],
+          osy = gScale[p3 + 1],
+          osz = gScale[p3 + 2]
+        gScale[p3] = sx
+        gScale[p3 + 1] = sy
+        gScale[p3 + 2] = sz
+        if (gScale[p3] !== osx || gScale[p3 + 1] !== osy || gScale[p3 + 2] !== osz) {
+          if (gScaleShared) gScaleShared.mark(slot)
+          changed = true
+        }
+
+        if (changed) {
+          gChangedTick[slot] = changeEpoch
+          gStore.changeSeq++
+          markDirtySlot(gStore, slot)
+          anyGlobalChanged = true
+        }
       }
 
       const composeSlot = (slot: number, pSlot: number) => {
@@ -221,9 +250,6 @@ export const propagateHierarchy = system(
           localPos[p3 + 2] * psz,
           scratchVec,
         )
-        const px = Math.fround(gPos[pp3] + scratchVec[0])
-        const py = Math.fround(gPos[pp3 + 1] + scratchVec[1])
-        const pz = Math.fround(gPos[pp3 + 2] + scratchVec[2])
         quatMul(
           prx,
           pry,
@@ -239,16 +265,16 @@ export const propagateHierarchy = system(
           slot,
           p3,
           r4,
-          px,
-          py,
-          pz,
-          Math.fround(scratchQuat[0]),
-          Math.fround(scratchQuat[1]),
-          Math.fround(scratchQuat[2]),
-          Math.fround(scratchQuat[3]),
-          Math.fround(psx * localScale[p3]),
-          Math.fround(psy * localScale[p3 + 1]),
-          Math.fround(psz * localScale[p3 + 2]),
+          gPos[pp3] + scratchVec[0],
+          gPos[pp3 + 1] + scratchVec[1],
+          gPos[pp3 + 2] + scratchVec[2],
+          scratchQuat[0],
+          scratchQuat[1],
+          scratchQuat[2],
+          scratchQuat[3],
+          psx * localScale[p3],
+          psy * localScale[p3 + 1],
+          psz * localScale[p3 + 2],
         )
       }
 
@@ -287,8 +313,13 @@ export const propagateHierarchy = system(
           visited[slot] = stamp
           const parentId =
             parents && hasComponentAt(mask, slot, parentIdComp) ? parents[slot] : 0
-          if (parentId !== 0 && world.has(parentId, Transform)) {
-            const pSlot = parentId & 0xfffff
+          const pSlot = parentId & 0xfffff
+          if (
+            parentId !== 0 &&
+            ids[pSlot] === parentId &&
+            !dying[pSlot] &&
+            hasComponentAt(mask, pSlot, transformId)
+          ) {
             if (visited[pSlot] !== stamp) resolveAll(pSlot)
             composeSlot(slot, pSlot)
           } else {
@@ -300,14 +331,12 @@ export const propagateHierarchy = system(
           if (visited[slot] !== stamp) resolveAll(slot)
         }
       } else {
-        const transformId = Transform.id
         const work = state.work
         work.length = 0
         const enqueue = (slot: number) => {
           if (queued[slot] === stamp) return
           queued[slot] = stamp
-          if (!world.dying[slot] && hasComponentAt(mask, slot, transformId))
-            work.push(slot)
+          if (!dying[slot] && hasComponentAt(mask, slot, transformId)) work.push(slot)
           const id = ids[slot]
           if (id === 0) return
           const kids = world.children(id)
@@ -324,8 +353,13 @@ export const propagateHierarchy = system(
           visited[slot] = stamp
           const parentId =
             parents && hasComponentAt(mask, slot, parentIdComp) ? parents[slot] : 0
-          if (parentId !== 0 && world.has(parentId, Transform)) {
-            const pSlot = parentId & 0xfffff
+          const pSlot = parentId & 0xfffff
+          if (
+            parentId !== 0 &&
+            ids[pSlot] === parentId &&
+            !dying[pSlot] &&
+            hasComponentAt(mask, pSlot, transformId)
+          ) {
             if (queued[pSlot] === stamp && visited[pSlot] !== stamp) resolveQueued(pSlot)
             composeSlot(slot, pSlot)
           } else {
@@ -338,6 +372,7 @@ export const propagateHierarchy = system(
         }
       }
 
+      if (anyGlobalChanged) world.requestRender()
       clearDirty(tStore)
       clearDirty(pStore)
       clearDirty(gStore)

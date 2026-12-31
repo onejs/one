@@ -1,3 +1,4 @@
+#include "../paint/backdrop_policy.h"
 #include "../paint/glass_author_input.h"
 #include "surface_render.h"
 
@@ -69,7 +70,6 @@ double peach_node_clock(int column, double delta);
 double peach_paint_floor();
 double peach_paint_epoch(int dark, int contrast, int pinned, int scheme);
 double peach_font_frame(int operation, double value, unsigned length, int active);
-const double* peach_backdrop_policy(int op, int slot, double query, int kit, double dpr, double w, double h);
 void peach_paint_root_glass(int slot, double time, double layout, double revision, int refresh);
 double peach_paint_glass_query(int operation, int slot, double a, double b, double c, double d);
 int peach_paint_frame_eligibility(int slot, uint32_t input, double ck, double dpr);
@@ -793,7 +793,7 @@ double surfaceRenderPass(int pass, int shellOverlay = -1) {
   }
 
   // imported roots bypass the author's root glass preparation.
-  if (!(bits & 16)) peach_backdrop_policy(6, frame.root, 0, 0, 0, 0, 0);
+  if (!(bits & 16)) peach_backdrop_policy(6, frame.root, 0);
 
   const auto excludedEnd = paintSlots.begin() + static_cast<int>(r.excluded);
   const std::vector<int32_t> excluded(paintSlots.begin(), excludedEnd);
@@ -837,9 +837,9 @@ double surfaceRenderPass(int pass, int shellOverlay = -1) {
     frame.clipReason = &reason;
     frame.levelClips = &levels;
   }
-  peach_backdrop_policy(3, 1, 0, 0, 0, 0, 0);
+  peach_backdrop_policy(3, 1, 0);
   const auto result = peach_render::renderSurface(frame);
-  peach_backdrop_policy(3, 0, 0, 0, 0, 0, 0);
+  peach_backdrop_policy(3, 0, 0);
   if (result.painted && frame.damageId) {
     if (trace) readRect(frame.damageId, kReadSource, rendered + kOutDiscovered);
     peach_damage_end(frame.damageId);

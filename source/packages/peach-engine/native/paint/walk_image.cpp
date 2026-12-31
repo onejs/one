@@ -1438,7 +1438,25 @@ extern "C" void peach_paint_leaf_prepare(
             (slot < static_cast<int>(pictures.size()) &&
              (pictures[slot].live || pictures[slot].picture || pictures[slot].painter ||
               pictures[slot].wireRevision >= 0));
-        if (hasLeaf || ints(slot)[kPaintKind] != 0) peach_scene_drop_leaf(slot);
+        if (hasLeaf || ints(slot)[kPaintKind] != 0) {
+            // the next paint compares the picture with what it would draw. the plan holds the
+            // paragraph the picture was drawn from, so no other can take its address meanwhile
+            auto text = kind == kKindText && textRecord(slot) ? std::move(texts[slot]) : nullptr;
+            peach_scene_drop_leaf(slot);
+            if (text && text->prepared && text->backing) {
+                auto& record = ensureTextRecord(slot);
+                record.prepared = std::move(text->prepared);
+                record.backing = std::move(text->backing);
+                record.paragraph = text->paragraph;
+                record.dpr = text->dpr;
+                record.fontGeneration = text->fontGeneration;
+                record.clipOffset = text->clipOffset;
+                record.offsetX = text->offsetX;
+                record.offsetY = text->offsetY;
+                record.maxWidth = text->maxWidth;
+                record.contentHeight = text->contentHeight;
+            }
+        }
     }
 }
 

@@ -74,6 +74,8 @@ peach_rect projectNodeBox(const DomTree&, int slot, peach_rect box, int stop = -
 peach_rect nodeClientRect(const DomTree&, int slot, bool ignorePresentation = false);
 peach_rect nodeClientRectIn(const DomTree&, int slot, int stop);
 bool nodeRendered(const DomTree&, int slot);
+// the ancestor a box moves with: its containing block when it is out of flow
+int scrollIntoViewParent(const DomTree&, int slot);
 
 // each takes a live slot outside a transaction
 size_t nodeClientRects(const DomTree&, int slot, peach_rect* out, size_t capacity);

@@ -2,6 +2,7 @@
 
 #include "../style/cascade/value_properties.h"
 #include "../style/cascade/document.h"
+#include "css_transform_motion.h"
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -13,10 +14,15 @@ class CssHost;
 struct VectorPresentation {
   std::optional<peach::css::LengthPair> animation, transition, dashOffset;
   std::optional<double> opacity, strokeWidth, fillOpacity, strokeOpacity;
+  std::optional<peach::css::Color> color;
+  // what css transitions and animations give, under the `motion` prop's own
+  std::optional<double> animatedOpacity;
+  std::array<peach::css::Records, kTransformProperties.size()> animatedTransforms;
   peach::css::Records transforms;
   bool empty() const {
     return !animation && !transition && !dashOffset && !opacity && !strokeWidth && !fillOpacity &&
-        !strokeOpacity && transforms.empty();
+        !strokeOpacity && !color && !animatedOpacity && transforms.empty() &&
+        std::ranges::all_of(animatedTransforms, [](const auto& group) { return group.empty(); });
   }
 };
 
@@ -35,6 +41,9 @@ public:
   bool setMotion(int slot, uint32_t channel, uint32_t unit, std::optional<double> value);
   void setAnimatedDashOffset(int slot, const std::optional<peach::css::LengthPair>&,
                              std::optional<peach::css::LengthPair> VectorPresentation::* = &VectorPresentation::animation);
+  void setAnimatedColor(int slot, const std::optional<peach::css::Color>&);
+  void setAnimatedOpacity(int slot, std::optional<double>);
+  void setAnimatedTransforms(int slot, const std::array<std::optional<TransformRecords>, kTransformProperties.size()>&);
   bool hasPendingChanges() const { return clipsDirty_ || !dirty_.empty() || !dirtyParents_.empty(); }
   void apply(CssHost&, const peach::css::StyleDocument&, bool& layout, bool& transform);
 

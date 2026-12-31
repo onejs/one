@@ -246,8 +246,14 @@ export function parseXmlPlist(
         return false
       case 'data':
         return Buffer.from(leafText(node).replace(/\s+/g, ''), 'base64')
-      case 'date':
-        return new Date(leafText(node).trim())
+      case 'date': {
+        const raw = leafText(node).trim()
+        const date = new Date(raw)
+        if (options.strict && (!raw || Number.isNaN(date.getTime()))) {
+          throw new Error(`invalid <date> element: ${raw}`)
+        }
+        return date
+      }
       default:
         throw new Error(`unsupported plist element ${node.tag}`)
     }
@@ -312,8 +318,16 @@ function renderValue(value: unknown, indent: string): string | null {
   throw new Error(`unsupported plist value type: ${typeof value}`)
 }
 
-export function buildPlist(value: PlistValue): string {
+export function buildPlist(value: unknown, options?: { envelope?: boolean }): string {
+  if (options?.envelope === false) {
+    const body = renderValue(value, '')
+    return body ? `${body}\n` : ''
+  }
   return plistDocument(value)
+}
+
+export function plistReal(value: number): unknown {
+  return new PlutilReal(value)
 }
 
 function plistDocument(value: unknown): string {
@@ -339,16 +353,36 @@ function isPlistContainer(value: PlistValue): value is PlistObject | PlistArray 
   )
 }
 
+function unquotePlistBuddyValue(raw: string): string {
+  const trimmed = raw.trim()
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"')))
+  ) {
+    const inner = trimmed.slice(1, -1)
+    return trimmed.startsWith('"')
+      ? inner.replace(/\\(["\\])/g, '$1')
+      : inner.replace(/\\(['\\])/g, '$1')
+  }
+  return trimmed
+}
+
+function parsePlistBuddyBool(raw: string): boolean {
+  const normalized = unquotePlistBuddyValue(raw).toLowerCase()
+  return normalized === 'true' || normalized === 'yes' || normalized === '1'
+}
+
 function parsePlistBuddyValue(type: string, raw?: string): PlistValue {
   switch (type.toLowerCase()) {
     case 'string':
-      return raw ?? ''
+      return raw === undefined ? '' : unquotePlistBuddyValue(raw)
     case 'bool':
-      return raw === 'true' || raw === 'YES' || raw === '1'
+      return raw === undefined ? false : parsePlistBuddyBool(raw)
     case 'integer':
-      return raw === undefined ? 0 : Number.parseInt(raw, 10)
+      return raw === undefined ? 0 : Number.parseInt(unquotePlistBuddyValue(raw), 10)
     case 'real':
-      return raw === undefined ? 0 : Number.parseFloat(raw)
+      return raw === undefined ? 0 : Number.parseFloat(unquotePlistBuddyValue(raw))
     case 'dict':
       return {}
     case 'array':
@@ -358,18 +392,42 @@ function parsePlistBuddyValue(type: string, raw?: string): PlistValue {
   }
 }
 
+function splitPlistBuddyPath(rawPath: string): string[] {
+  const stripped = rawPath.startsWith(':') ? rawPath.slice(1) : rawPath
+  if (stripped === '') return []
+  return stripped.split(':')
+}
+
 function resolvePlistParent(
   root: PlistValue,
   rawPath: string,
+  createMissing = false,
 ): { container: PlistObject | PlistArray; key: string } {
-  const keys = rawPath.replace(/^:/, '').split(':').filter(Boolean)
+  const keys = splitPlistBuddyPath(rawPath)
   if (keys.length === 0) throw new Error(`missing plist entry ${rawPath}`)
   let entry = root
   for (let index = 0; index < keys.length - 1; index++) {
     const key = keys[index]!
-    if (!isPlistContainer(entry) || !Object.hasOwn(entry, key))
-      throw new Error(`missing plist entry ${rawPath}`)
-    entry = Array.isArray(entry) ? entry[Number(key)]! : entry[key]!
+    const nextKey = keys[index + 1]!
+    const nextIsIndex = nextKey === '' || /^\d+$/.test(nextKey)
+    if (!isPlistContainer(entry)) throw new Error(`missing plist entry ${rawPath}`)
+    if (Array.isArray(entry)) {
+      const idx = key === '' ? entry.length : Number(key)
+      if (!Number.isInteger(idx) || idx < 0)
+        throw new Error(`missing plist entry ${rawPath}`)
+      if (idx >= entry.length) {
+        if (!createMissing || idx > entry.length)
+          throw new Error(`missing plist entry ${rawPath}`)
+        entry.push(nextIsIndex ? [] : {})
+      }
+      entry = entry[idx]!
+    } else {
+      if (!Object.hasOwn(entry, key)) {
+        if (!createMissing) throw new Error(`missing plist entry ${rawPath}`)
+        entry[key] = nextIsIndex ? [] : {}
+      }
+      entry = entry[key]!
+    }
   }
   if (!isPlistContainer(entry)) throw new Error(`missing plist entry ${rawPath}`)
   return { container: entry, key: keys[keys.length - 1]! }
@@ -491,7 +549,7 @@ function evaluateXmlXpath(source: string, rawExpr: string): string[] {
 }
 
 // plutil keeps `1.0` a float and every integer exact, so its numbers are bigints and these.
-class PlutilReal {
+export class PlutilReal {
   constructor(readonly value: number) {}
 }
 
@@ -607,6 +665,7 @@ export function runPlutil(args: readonly string[], read: (file: string) => strin
     } else if (flag === '-expect') expected = args[++index]
     else if (flag === '-n') newline = false
     else if (flag === '-o') output = args[++index]
+    else if (flag === '-s' && (format !== undefined || keyPath !== undefined)) continue
     else if (flag !== '-r') throw new Error(`unsupported plutil option ${flag}`)
   }
   const [file, ...rest] = args.slice(index)
@@ -681,10 +740,12 @@ export function runPlistBuddy(
     }
     const add = /^add\s+([^\s]+)\s+([^\s]+)(?:\s+(.*))?$/i.exec(command)
     if (add) {
-      const { container, key } = resolvePlistParent(root, add[1]!)
+      const { container, key } = resolvePlistParent(root, add[1]!, true)
       const value = parsePlistBuddyValue(add[2]!, add[3])
       if (Array.isArray(container)) {
         const idx = key === '' ? container.length : Number(key)
+        if (!Number.isInteger(idx) || idx < 0)
+          throw new Error(`missing plist entry ${add[1]}`)
         container.splice(idx, 0, value)
       } else {
         if (Object.hasOwn(container, key))
@@ -702,11 +763,11 @@ export function runPlistBuddy(
       const raw = set[2] ?? ''
       const next: PlistValue =
         typeof current === 'boolean'
-          ? raw === 'true' || raw === 'YES' || raw === '1'
+          ? parsePlistBuddyBool(raw)
           : typeof current === 'number'
-            ? Number(raw)
+            ? Number(unquotePlistBuddyValue(raw))
             : typeof current === 'string'
-              ? raw
+              ? unquotePlistBuddyValue(raw)
               : (() => {
                   throw new Error(`expected scalar at ${set[1]}`)
                 })()

@@ -78,6 +78,7 @@ public:
     bool modifiesTarget() const {
         return this->renderStepCount() > 0 || fLoadOp == LoadOp::kClear;
     }
+    bool loadsTarget() const { return fLoadOp == LoadOp::kLoad; }
 
     bool samplesTexture(const TextureProxy* texture) const {
         return fTextureDataCache.hasTexture(texture);

@@ -1,6 +1,7 @@
 // every file here is named from the project's root with /, on windows too
 import { posix } from 'node:path'
 import { platformSuffixes } from '@one/route-manifest'
+import { createAtomicStyles } from '../style/atomic'
 import { checkStylesheet } from './css'
 import {
   checkImport,
@@ -24,8 +25,15 @@ export const ignored = new Set([
 ])
 const platformFiles =
   /\.(?:web|native|desktop|ios|android|macos|linux|windows)(?=\.[cm]?[jt]sx?$|$)/
-// a nested app or package (such as a vendored file: dependency) is not this app's source
-export const nestedProjectFiles = ['one.config.ts', 'vite.config.ts', 'package.json']
+// a nested app or package (such as a vendored file: dependency) and a build's output, native
+// and web, are not this app's source
+export const nestedProjectFiles = [
+  'one.config.ts',
+  'vite.config.ts',
+  'package.json',
+  'one-entry.tsx',
+  '.one-build',
+]
 
 // `file` is `/`-separated, relative to the app root
 export function insideNestedProject(file: string, exists: (path: string) => boolean) {
@@ -163,6 +171,8 @@ export async function checkSources(options: {
   target?: Target | 'all'
   document?: string
   hasTypegpu?: boolean
+  // the config's media queries, where the config is known
+  media?: Record<string, string>
   write?: (file: string, source: string) => void
   compile?: (file: string, source: string, report: Report) => Promise<void>
 }) {
@@ -171,6 +181,8 @@ export async function checkSources(options: {
   const modules = new Map<string, ModuleInfo>()
   const domFiles = new Set<string>()
   const reports = new Map<string, Report>()
+  const condition =
+    options.media && createAtomicStyles(undefined, options.media).condition
   let fixed = 0
   const variantStems = new Set(
     files.filter((file) => platformOf(file)).map((file) => file.replace(sourceFile, '')),
@@ -214,7 +226,15 @@ export async function checkSources(options: {
         checkStylesheet(source, 0, report, platform === undefined, parsers.scanStylesheet)
       continue
     }
-    let module = checkJavaScript(file, source, target, report, platform, parsers)
+    let module = checkJavaScript(
+      file,
+      source,
+      target,
+      report,
+      platform,
+      parsers,
+      condition,
+    )
     if (options.write) {
       const fixes = diagnostics.slice(start).flatMap(({ fix }) => (fix ? [fix] : []))
       if (fixes.length) {
@@ -225,7 +245,15 @@ export async function checkSources(options: {
         fixed += fixes.length
         diagnostics.length = start
         report = reportFor(file, updated, diagnostics)
-        module = checkJavaScript(file, updated, target, report, platform, parsers)
+        module = checkJavaScript(
+          file,
+          updated,
+          target,
+          report,
+          platform,
+          parsers,
+          condition,
+        )
         source = updated
       }
     }
@@ -275,6 +303,7 @@ export async function checkSources(options: {
             report,
             fileTarget(file),
             parsers,
+            condition,
           )
           if (!info) continue
           modules.set(file, info)
@@ -311,6 +340,7 @@ export async function checkSources(options: {
           reports.get(file),
           fileTarget(file),
           parsers,
+          condition,
         )
         if (info) modules.set(file, info)
       }

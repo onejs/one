@@ -174,11 +174,40 @@ export function computeBackingSize(
   }
 }
 
+export function frameSchedule(readRate: () => ResolvedQuality['frameRate']) {
+  // a subframe can receive the same rAF timestamp twice. share one deadline
+  // but let the simulation and renderer each consume it only once per view.
+  let lastFrame = -1
+  let nextFrame = 0
+  let due = false
+  return () => {
+    let seen = -1
+    return (time: number) => {
+      if (time === seen) return false
+      seen = time
+      if (time === lastFrame) return due
+      lastFrame = time
+      const rate = readRate()
+      const interval = rate === 'display' ? 0 : 1000 / rate
+      const earliest = nextFrame - interval / 4
+      due = !interval || time >= earliest
+      // perf: a 90 Hz refresh can arrive a third of a frame late. resetting
+      // the deadline then caps 60 fps at 45. reset only after a full miss.
+      if (due) nextFrame = (time >= earliest + interval ? time : nextFrame) + interval
+      return due
+    }
+  }
+}
+
 // follows the mean of drawn frames without the slowest, so one slow frame changes nothing. a
 // median would miss a game that draws a third of its frames late. a display holds fast frames
 // to its refresh, which hides spare time, so the way back up is a trial: each one that proves
-// too slow makes the next wait longer. a smaller image that draws no sooner is given back,
-// since something other than its pixels is slow, and only a run of good windows settles it.
+// too slow makes the next wait longer. a hot phone draws the first few larger frames in time and
+// then slows, so a trial passes only after three good windows. `work` is the script's share of the
+// frame: only when that fills the budget is a smaller image that draws no sooner given back, for
+// longer each time. otherwise the gpu is slow, and a hot phone lowers its clock as pixels go, so
+// one step can look useless while the next one helps.
+// perf: on a hot iphone air these rules cut late frames from 1584 to 913 over eight six-kart races.
 export function dynamicScaler({
   min,
   max = 1,
@@ -191,29 +220,35 @@ export function dynamicScaler({
   let raised: number | undefined
   let cut: { scale: number; mean: number } | undefined
   let hold: { mean: number; remaining: number } | undefined
-  let patience = 20
+  let patience = 4
+  let trial = 0
   let frames: number[] = []
   let elapsed = 0
+  let worked = 0
   return {
     get scale() {
       return scale
     },
-    frame(interval: number) {
+    frame(interval: number, work: number) {
       // a pause says nothing about how fast frames draw
       if (interval > 500) {
         frames = []
-        elapsed = 0
+        elapsed = worked = 0
         return false
       }
-      frames.push(interval)
-      elapsed += interval
-      const enough = raised === undefined ? 20 : 8
+      // the quick frame that catches up after a late one must not hide it.
+      const spent = Math.max(interval, frameMs)
+      frames.push(spent)
+      elapsed += spent
+      worked += work
+      const enough = raised === undefined || trial > 0 ? 20 : 8
       if (frames.length < 3 || (frames.length < enough && elapsed < 1000)) return false
       const mean = (elapsed - Math.max(...frames)) / (frames.length - 1)
+      const scripted = worked / frames.length > frameMs * 0.75
       frames = []
-      elapsed = 0
+      elapsed = worked = 0
       const before = scale
-      if (mean > frameMs * 1.15) {
+      if (mean > frameMs * 1.12) {
         good = 0
         if (hold) {
           if (mean < hold.mean * 1.25 && hold.remaining-- > 0) return false
@@ -227,10 +262,10 @@ export function dynamicScaler({
           slow = 0
           // compare the time over budget to the last step's, since only part of the work scales
           // with pixels
-          if (cut && mean - frameMs > (cut.mean - frameMs) * 0.65) {
+          if (scripted && cut && mean - frameMs > (cut.mean - frameMs) * 0.65) {
             scale = cut.scale
             hold = { mean: cut.mean, remaining: patience }
-            patience = Math.min(patience * 4, 80)
+            patience = Math.min(patience * 3, 80)
             cut = undefined
           } else {
             cut = scale > min ? { scale, mean } : undefined
@@ -238,18 +273,22 @@ export function dynamicScaler({
           }
         }
       } else {
-        if (raised !== undefined) climb = 3
-        raised = undefined
         slow = 0
+        if (raised !== undefined) {
+          if (++trial < 3) return false
+          raised = undefined
+          climb = 3
+        }
         // try a larger image less often while still missing the frame budget.
         good += mean > frameMs * 1.05 ? 0.25 : 1
         if (good >= 3) {
           cut = hold = undefined
-          patience = 20
+          patience = 4
         }
         if (scale < max && good >= climb) {
           good = 0
           raised = scale
+          trial = 0
           scale = Math.min(max, scale * 1.25)
         }
       }

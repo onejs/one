@@ -640,6 +640,18 @@ int drawBox(SkCanvas* canvas, const SkPaint& paint, double x, double y, double w
 void clipContinuousBox(SkCanvas* canvas, double x, double y, double w, double h,
                        const Radii& r, double squircle, SkClipOp op) {
     const Radii clamped = clampRadii(w, h, r);
+    // a side with no rounding ends on a whole pixel, as a plain clip does, so two
+    // boxes that meet inside one leave no seam between them
+    const bool squareTop = r.tl <= 0 && r.tr <= 0, squareBottom = r.bl <= 0 && r.br <= 0;
+    if (op == SkClipOp::kIntersect && (squareTop || squareBottom)) {
+        if (squareTop && squareBottom) {
+            canvas->clipRect(xywh(x, y, w, h), op, false);
+            return;
+        }
+        canvas->clipRect(xywh(x - 1, squareTop ? y : y - 1, w + 2, h + 1), op, false);
+        if (squareTop) y -= 1;
+        h += 1;
+    }
     if (squircleFitsAnalyticRRect(canvas, w, h, clamped, squircle)) {
         canvas->clipRRect(rrect(x, y, w, h, clamped), op, true);
         return;
@@ -1369,6 +1381,25 @@ bool peach_box::strokeContains(double x, double y, double w, double h, const dou
     const auto grow = [outset](double r) { return r > 0 ? r + outset : 0; };
     const Radii corners{grow(outer.tl), grow(outer.tr), grow(outer.br), grow(outer.bl)};
     return roundedRing(0, 0, w, h, corners, squircle, width, width).contains(x, y);
+}
+
+void peach_paint::drawCssRoundedOutline(SkCanvas* canvas, const CssRoundedBox& box,
+                                        const float* color, double width, double offset, int style) {
+    if (style == kDouble && width >= 3) {
+        const double stripe = peach_box::doubleStripeWidth(width);
+        drawCssRoundedOutline(canvas, box, color, stripe, offset, kSolid);
+        drawCssRoundedOutline(canvas, box, color, stripe, offset + width - stripe, kSolid);
+        return;
+    }
+    const double growth = offset + width / 2;
+    if (box.rect.width() + growth * 2 <= 0 || box.rect.height() + growth * 2 <= 0) return;
+    SkPaint paint;
+    setColor(paint, color[0], color[1], color[2], color[3]);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeWidth(static_cast<float>(width));
+    paint.setAntiAlias(true);
+    applyStrokePattern(paint, width, style);
+    box.spread(growth, 0, 0).draw(canvas, paint);
 }
 
 void peach_paint::drawCssRoundedBorder(SkCanvas* canvas, const CssRoundedBox& box, double dpr,

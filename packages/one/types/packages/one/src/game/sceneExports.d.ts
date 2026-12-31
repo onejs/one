@@ -21,7 +21,7 @@ export { buffer, bufferSlot, readBuffer, writeBuffer } from "./scene/buffers.js"
 export { loadSceneColor, loadSceneDepth, viewCamera } from "./scene/cameraInput.js";
 export { compute, Compute, ComputeInput } from "./scene/compute.js";
 export { light, lightCount, LightSample } from "./scene/lightInput.js";
-export { EffectInput, sampleSceneColor, sampleSceneDepth } from "./scene/effectInput.js";
+export { distanceBehind, EffectInput, sampleSceneColor, sampleSceneDepth, } from "./scene/effectInput.js";
 export { Instances } from "./scene/instances.js";
 export { Particles } from "./scene/particles.js";
 export { Atmosphere, LightProbes, ReflectionProbe, Skybox } from "./scene/environment.js";

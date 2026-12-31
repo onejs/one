@@ -1023,6 +1023,16 @@ void shiftScroll(peach_core* core, int slot, bool horizontal, double delta, doub
            horizontal ? velocity : 0, horizontal ? 0 : velocity, core->active->time, PEACH_SCROLL_LAYOUT);
 }
 
+void programScroll(peach_core* core, int slot, double x, double y, bool allowOverflow) {
+  const double* offset = core->table->doubles(slot) +
+      (core->active->input->props(slot).horizontal ? kScrollX : kScrollY);
+  const double before = *offset;
+  core->active->input->scroll_to(slot, x, y, allowOverflow, core->active->time);
+  // a platform's list or ScrollView keeps its own offset and follows only the shift
+  if (core->active->hostScroll && core->table->slot(slot).kind == PEACH_NODE_SCROLL && *offset != before)
+    core->active->scrollShifts[slot] += *offset - before;
+}
+
 static bool anchorExcluded(peach_core* core, int slot, int scroll) {
   using namespace peach_core_style;
   const auto& style = core->cold[slot].layout();

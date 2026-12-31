@@ -197,6 +197,25 @@ export function engineExports(roots: string[], objects: string[], prefix: string
   }
 }
 
+// the desktop engine links only the files it compiles, so an optional peach_
+// function needs a default in one of them
+export function undefinedWeakSymbols(files: string[]): string[] {
+  const texts = files.map((file) => withoutComments(readFileSync(file, 'utf8')))
+  const weak = new Set<string>()
+  const defined = new Set<string>()
+  for (const text of texts) {
+    for (const [, name] of text.matchAll(
+      /__attribute__\(\(weak\)\)[^;{}()]*?\b(peach_\w+)\s*\([^(){}]*\)\s*(?:noexcept\s*)?;/g,
+    ))
+      weak.add(name)
+    for (const [, name] of text.matchAll(
+      /\b(peach_\w+)\s*\([^(){};]*\)\s*(?:noexcept\s*)?\{/g,
+    ))
+      defined.add(name)
+  }
+  return [...weak].filter((name) => !defined.has(name)).sort()
+}
+
 const cType = (type: Scalar) => (type === 'pointer' ? 'void*' : type)
 
 // wasm hands a JavaScript number to an i32 parameter through ToInt32 and

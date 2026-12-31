@@ -389,11 +389,13 @@ struct RenderResources : RenderAssets {
   uint32_t batchStride = 256;
   uint32_t maxBatches = 256;
   bool directDraws = false;
+  bool adaptiveDirect = false;
   uint32_t frameStride = 1024;
   uint32_t lightsPerCluster = 32;
   uint32_t maxCascades = 4;
   uint32_t atlasSize = 2048;
   bool sunShadow16 = false;
+  bool positionOnlyShadows = false;
   bool resolvedDepth = false;
   wgpu::TextureFormat hdrFormat = wgpu::TextureFormat::RGBA16Float;
   bool (*sameBinding)(const void*, const void*) = nullptr;
@@ -408,8 +410,11 @@ class Renderer {
   void updateResources(RenderAssets next);
   void updateOutputs(std::vector<RenderOutput> outputs);
   std::vector<uint32_t> takeAssetRequests();
-  // the scene changed, so 'taa' needs more frames after this one to finish its image
-  void wake() { settling_ = resources_.effectPost.temporalResolve ? 32 : 0; }
+  // the scene changed, so 'taa' needs more frames after this one to finish its image. light
+  // probes that are still settling keep theirs.
+  void wake() {
+    if (resources_.effectPost.temporalResolve) settling_ = 32;
+  }
   bool settling() const { return settling_; }
   void setProfiling(bool enabled);
   void completeProfileSlot(uint32_t slot, bool ok);
@@ -746,6 +751,8 @@ class Renderer {
     bool wroteTimestamps = false;
   };
   std::unique_ptr<PassProfiler> profiler_;
+  struct EnvCache;
+  std::unique_ptr<EnvCache, void (*)(EnvCache*)> envCache_{nullptr, nullptr};
   [[gnu::noinline]] const wgpu::PassTimestampWrites* beginPass(PassKind kind, const uint32_t* draws = nullptr);
   [[gnu::noinline]] void endPass();
   [[gnu::noinline]] wgpu::ComputePassEncoder beginCompute(const wgpu::CommandEncoder& encoder, PassKind kind);

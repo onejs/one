@@ -405,12 +405,17 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
   const decode = <T extends Float32Array | Uint32Array>(
     index: number,
     Output: new (length: number) => T,
+    vertices?: T,
+    offset = 0,
   ) => {
     const accessor = accessors[index]
     const component = components[accessor?.componentType]
     const width = widths[accessor?.type]
     if (!component || !width) throw new Error('unsupported glTF accessor')
-    const out = new Output(accessor.count * width)
+    if (vertices && (width !== 3 || accessor.count * 9 !== vertices.length))
+      throw new Error('glTF vertex attribute does not match positions')
+    const out = vertices ?? new Output(accessor.count * width)
+    const pitch = vertices ? 9 : width
     const scale = accessor.normalized && component.max ? 1 / component.max : 1
     const elements = (
       type: (typeof components)[number],
@@ -421,9 +426,10 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       return new type.array(data, bin.byteOffset + byteOffset, length)
     }
     const readAt = (src: ArrayLike<number>, at: number, row: number, n = width) => {
+      const start = row * pitch + offset
       for (let c = 0; c < n; c++) {
         const raw = src[at + c]
-        out[row * width + c] = scale === 1 ? raw : Math.max(-1, raw * scale)
+        out[start + c] = scale === 1 ? raw : Math.max(-1, raw * scale)
       }
     }
     if (accessor.bufferView !== undefined && accessor.count > 0) {
@@ -435,7 +441,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
         (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0),
         (accessor.count - 1) * stride + width,
       )
-      if (stride !== width) {
+      if (stride !== width || pitch !== width) {
         for (let i = 0; i < accessor.count; i++) readAt(source, i * stride, i)
       } else if (scale === 1) out.set(source)
       else readAt(source, 0, 0, out.length)
@@ -477,18 +483,20 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
   const bake = (primitive: Primitive, m: number[], skin?: Geometry['skin']) => {
     if ((primitive.mode ?? 4) !== 4)
       throw new Error('only triangle glTF primitives are supported')
-    const world = read(primitive.attributes.POSITION).values
-    const count = world.length / 3
+    // perf: unpack positions, normals and RGB directly into the mesh.
+    // staging these attributes took 17 MB of extra buffers for 38 MB of geometry.
+    const count = accessors[primitive.attributes.POSITION].count
+    const vertices = new Float32Array(count * 9)
+    decode(primitive.attributes.POSITION, Float32Array, vertices)
     if (skin && skin.joints.length !== count * 4)
       throw new Error('glTF skin vertex count does not match positions')
-    const normals =
-      primitive.attributes.NORMAL === undefined
-        ? undefined
-        : read(primitive.attributes.NORMAL).values
-    const colors =
-      primitive.attributes.COLOR_0 === undefined
-        ? undefined
-        : read(primitive.attributes.COLOR_0)
+    const { NORMAL: normal, COLOR_0: color } = primitive.attributes
+    if (normal !== undefined) decode(normal, Float32Array, vertices, 3)
+    const rgba =
+      color !== undefined && accessors[color].type === 'VEC4'
+        ? read(color).values
+        : undefined
+    if (color !== undefined && !rgba) decode(color, Float32Array, vertices, 6)
     const uvs =
       primitive.attributes.TEXCOORD_0 === undefined
         ? undefined
@@ -523,7 +531,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       throw new Error(
         'glTF primitive is missing texture coordinates required by its material',
       )
-    const alpha = colors?.width === 4 ? new Float32Array(count) : undefined
+    const alpha = rgba ? new Float32Array(count) : undefined
 
     const n = [
       m[5] * m[10] - m[6] * m[9],
@@ -540,76 +548,67 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     let cx = 0,
       cy = 0,
       cz = 0
-    for (let i = 0; i < world.length; i += 3) {
-      const x = world[i],
-        y = world[i + 1],
-        z = world[i + 2]
-      world[i] = m[0] * x + m[4] * y + m[8] * z
-      world[i + 1] = m[1] * x + m[5] * y + m[9] * z
-      world[i + 2] = m[2] * x + m[6] * y + m[10] * z
-      cx += world[i]
-      cy += world[i + 1]
-      cz += world[i + 2]
+    for (let i = 0; i < vertices.length; i += 9) {
+      const x = vertices[i],
+        y = vertices[i + 1],
+        z = vertices[i + 2]
+      vertices[i] = m[0] * x + m[4] * y + m[8] * z
+      vertices[i + 1] = m[1] * x + m[5] * y + m[9] * z
+      vertices[i + 2] = m[2] * x + m[6] * y + m[10] * z
+      cx += vertices[i]
+      cy += vertices[i + 1]
+      cz += vertices[i + 2]
     }
     const center = count && !skin ? [cx / count, cy / count, cz / count] : [0, 0, 0]
-    const faceNormals = normals ? undefined : new Float32Array(count * 3)
-    if (faceNormals)
+    if (normal === undefined)
       for (let i = 0; i < indices.length; i += 3) {
-        const a = indices[i] * 3
-        const b = indices[i + 1] * 3
-        const c = indices[i + 2] * 3
-        const u0 = world[b] - world[a]
-        const u1 = world[b + 1] - world[a + 1]
-        const u2 = world[b + 2] - world[a + 2]
-        const v0 = world[c] - world[a]
-        const v1 = world[c + 1] - world[a + 1]
-        const v2 = world[c + 2] - world[a + 2]
+        const a = indices[i] * 9
+        const b = indices[i + 1] * 9
+        const c = indices[i + 2] * 9
+        const u0 = vertices[b] - vertices[a]
+        const u1 = vertices[b + 1] - vertices[a + 1]
+        const u2 = vertices[b + 2] - vertices[a + 2]
+        const v0 = vertices[c] - vertices[a]
+        const v1 = vertices[c + 1] - vertices[a + 1]
+        const v2 = vertices[c + 2] - vertices[a + 2]
         const fx = u1 * v2 - u2 * v1
         const fy = u2 * v0 - u0 * v2
         const fz = u0 * v1 - u1 * v0
         for (let k = 0; k < 3; k++) {
-          const corner = indices[i + k] * 3
-          faceNormals[corner] += fx
-          faceNormals[corner + 1] += fy
-          faceNormals[corner + 2] += fz
+          const corner = indices[i + k] * 9 + 3
+          vertices[corner] += fx
+          vertices[corner + 1] += fy
+          vertices[corner + 2] += fz
         }
       }
 
-    const vertices = new Float32Array(count * 9)
     let squared = 0
     for (let i = 0; i < count; i++) {
       const o = i * 9
-      vertices[o] = world[i * 3] - center[0]
-      vertices[o + 1] = world[i * 3 + 1] - center[1]
-      vertices[o + 2] = world[i * 3 + 2] - center[2]
+      vertices[o] -= center[0]
+      vertices[o + 1] -= center[1]
+      vertices[o + 2] -= center[2]
       const x = vertices[o],
         y = vertices[o + 1],
         z = vertices[o + 2]
       squared = Math.max(squared, x * x + y * y + z * z)
-      let nx: number, ny: number, nz: number
-      if (normals) {
-        const sx = normals[i * 3]
-        const sy = normals[i * 3 + 1]
-        const sz = normals[i * 3 + 2]
-        nx = n[0] * sx + n[1] * sy + n[2] * sz
-        ny = n[3] * sx + n[4] * sy + n[5] * sz
-        nz = n[6] * sx + n[7] * sy + n[8] * sz
-      } else {
-        nx = faceNormals![i * 3]
-        ny = faceNormals![i * 3 + 1]
-        nz = faceNormals![i * 3 + 2]
-      }
+      const sx = vertices[o + 3]
+      const sy = vertices[o + 4]
+      const sz = vertices[o + 5]
+      const nx = normal === undefined ? sx : n[0] * sx + n[1] * sy + n[2] * sz
+      const ny = normal === undefined ? sy : n[3] * sx + n[4] * sy + n[5] * sz
+      const nz = normal === undefined ? sz : n[6] * sx + n[7] * sy + n[8] * sz
       const inverse = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
       vertices[o + 3] = nx * inverse
       vertices[o + 4] = ny * inverse
       vertices[o + 5] = nz * inverse
-      if (colors) {
-        const c = i * colors.width
-        vertices[o + 6] = colors.values[c]
-        vertices[o + 7] = colors.values[c + 1]
-        vertices[o + 8] = colors.values[c + 2]
-        if (alpha) alpha[i] = colors.values[c + 3]
-      } else vertices[o + 6] = vertices[o + 7] = vertices[o + 8] = 1
+      if (rgba && alpha) {
+        vertices[o + 6] = rgba[i * 4]
+        vertices[o + 7] = rgba[i * 4 + 1]
+        vertices[o + 8] = rgba[i * 4 + 2]
+        alpha[i] = rgba[i * 4 + 3]
+      } else if (color === undefined)
+        vertices[o + 6] = vertices[o + 7] = vertices[o + 8] = 1
     }
     const determinant = m[0] * n[0] + m[4] * n[3] + m[8] * n[6]
     if (determinant < 0)

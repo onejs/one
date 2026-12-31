@@ -2,6 +2,11 @@
 #include "../mount/PeachMeasurement.h"
 #include "../text/desktop_fonts.h"
 #include "../peach_core_css.h"
+#include "../closure/inline-text.h"
+#include "include/core/SkData.h"
+#include "include/core/SkStream.h"
+#include "include/core/SkString.h"
+#include "include/core/SkTypeface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +14,11 @@
 #include <webkit/webkit.h>
 #include <cstdio>
 #include <dlfcn.h>
+#include <fontconfig/fontconfig.h>
+#include <pango/pangofc-fontmap.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <unordered_map>
 #include <utility>
 
 namespace peach::linux_host {
@@ -293,6 +303,26 @@ struct Controls::Field : Slot {
     return result;
   }
 
+  // GTK finds fonts by name through fontconfig, so a face the page brings goes there first
+  static const std::string& pageFamily(SkTypeface& face) {
+    static std::unordered_map<SkTypefaceID, std::string> families;
+    const auto [entry, added] = families.try_emplace(face.uniqueID());
+    if (!added) return entry->second;
+    SkString name;
+    face.getFamilyName(&name);
+    entry->second = name.c_str();
+    int index = 0;
+    const auto stream = face.openStream(&index);
+    const auto data = stream ? SkData::MakeFromStream(stream.get(), stream->getLength()) : nullptr;
+    // fontconfig takes a path and opens it for as long as the app runs, so this stays open
+    const int file = data ? memfd_create("one-font", MFD_CLOEXEC) : -1;
+    if (file < 0 || write(file, data->data(), data->size()) != ssize_t(data->size())) return entry->second;
+    const auto path = "/proc/self/fd/" + std::to_string(file);
+    if (FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str())))
+      pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
+    return entry->second;
+  }
+
   void updateStyle(peach_core* core, uint64_t generation) {
     if (styleGeneration == generation) return;
     styleGeneration = generation;
@@ -302,9 +332,13 @@ struct Controls::Field : Slot {
     if (!families.empty()) {
       const auto* font = pango_context_get_font_description(gtk_widget_get_pango_context(owner.canvas_));
       const auto fonts = peach::desktop::linuxFonts(pango_font_description_get_family(font));
+      const auto pageFonts = peach_core_impl::painterAppFonts(core);
       for (const auto& family : families) {
         css += css.empty() ? "font-family:\"" : ",\"";
-        for (auto c : fonts.resolve(family)) {
+        const auto page = pageFonts ? pageFonts->matchFamilyStyle(family.name.c_str(), SkFontStyle(
+            style.weight > 0 ? style.weight : 400, SkFontStyle::kNormal_Width,
+            style.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant)) : nullptr;
+        for (auto c : page ? std::string_view(pageFamily(*page)) : fonts.resolve(family)) {
           if (c == '"' || c == '\\') css += '\\';
           css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
         }

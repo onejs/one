@@ -60,6 +60,8 @@ int integer(std::string_view value) {
   return std::clamp(number, -kTrackLimit, kTrackLimit);
 }
 
+bool lengthPercentage(std::string_view value, Breadth& out);
+
 bool length(std::string_view value, Breadth& out, bool signedLength = false) {
   Kind kind = Kind::Point;
   if (value.ends_with("px")) value.remove_suffix(2);
@@ -76,24 +78,61 @@ bool length(std::string_view value, Breadth& out, bool signedLength = false) {
   return true;
 }
 
+bool term(std::string_view value, Breadth& out) {
+  return (length(value, out, true) || lengthPercentage(value, out)) && out.kind != Kind::Fraction;
+}
+
+bool comparison(std::string_view value, Breadth& out) {
+  const auto open = value.find('(');
+  const auto name = value.substr(0, open);
+  if (open == std::string_view::npos || !value.ends_with(')') || (name != "min" && name != "max" && name != "clamp"))
+    return false;
+  value = value.substr(open + 1, value.size() - open - 2);
+  std::vector<Breadth> parts;
+  while (!trim(value).empty())
+    if (!term(token(value, ','), parts.emplace_back())) return false;
+  if (parts.empty() || (name == "clamp" && parts.size() != 3)) return false;
+  out = {Kind::Percent};
+  out.calculation = std::make_shared<const std::function<double(double)>>(
+      [parts = std::move(parts), op = name[1]](double available) {
+        double used = parts[0].resolve(available);
+        if (op == 'l') return std::max(used, std::min(parts[1].resolve(available), parts[2].resolve(available)));
+        for (const auto& part : parts)
+          used = op == 'i' ? std::min(used, part.resolve(available)) : std::max(used, part.resolve(available));
+        return used;
+      });
+  return true;
+}
+
 bool lengthPercentage(std::string_view value, Breadth& out) {
+  if (comparison(value, out)) return true;
   if (!value.starts_with("calc(") || !value.ends_with(')')) return length(value, out);
   value = value.substr(5, value.size() - 6);
   double points = 0, percent = 0;
   bool hasPercent = false;
+  std::vector<std::pair<int, Breadth>> compared;
   for (int sign = 1;;) {
     Breadth part;
-    if (!length(token(value), part, true) || part.kind == Kind::Fraction) return false;
-    if (part.kind == Kind::Percent) {
+    if (!term(token(value), part)) return false;
+    if (part.calculation) compared.push_back({sign, part});
+    else if (part.kind == Kind::Percent) {
       hasPercent = true;
       percent += sign * part.value;
+      points += sign * part.offset;
     } else points += sign * part.value;
     const auto op = token(value);
     if (op.empty()) break;
     if (op != "+" && op != "-") return false;
     sign = op == "+" ? 1 : -1;
   }
-  out = hasPercent ? Breadth{Kind::Percent, percent, points} : Breadth{Kind::Point, points};
+  out = hasPercent || !compared.empty() ? Breadth{Kind::Percent, percent, points} : Breadth{Kind::Point, points};
+  if (!compared.empty())
+    out.calculation = std::make_shared<const std::function<double(double)>>(
+        [compared = std::move(compared), percent, points](double available) {
+          double used = percent * available + points;
+          for (const auto& [sign, part] : compared) used += sign * part.resolve(available);
+          return used;
+        });
   return true;
 }
 

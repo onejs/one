@@ -135,12 +135,15 @@ struct SceneBatches {
   std::vector<Candidate> candidates;
   std::vector<uint32_t> missingAssets;
   std::array<std::vector<IndirectDraw>, size_t(RenderPass::Count)> draws;
+  bool indirectFirstInstance = false;
   // whether any Instances batch is sorted into levels
   bool levels = false;
   // the triangles of every model that others could hide, at its simplest level
   uint64_t hideable = 0;
   // whether a model of the last tick is gone, so what it hid has to be drawn again
   bool uncovered = false;
+  // range of candidates whose kFresh flag was cleared in place on a fast-path tick
+  Range freshPatch{};
   size_t modelCount() const { return modelCount_; }
 
   bool update(const Ticks& ticks, std::optional<uint64_t> lastTick, const RenderSchema& schema,
@@ -170,6 +173,7 @@ struct SceneBatches {
   std::vector<Level> models_;
   size_t modelCount_ = 0;
   bool fresh_ = false;
+  bool directFresh_ = false;
   std::vector<CameraBatches> cameraBatches_;
 };
 

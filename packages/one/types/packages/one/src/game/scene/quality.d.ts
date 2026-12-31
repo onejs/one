@@ -41,9 +41,10 @@ export declare function computeBackingSize(cssWidth: number, cssHeight: number, 
     dpr: number;
     renderScale: number;
 };
+export declare function frameSchedule(readRate: () => ResolvedQuality['frameRate']): () => (time: number) => boolean;
 export declare function dynamicScaler({ min, max, frameMs, }: NonNullable<Quality['dynamicScale']>): {
     readonly scale: number;
-    frame(interval: number): boolean;
+    frame(interval: number, work: number): boolean;
 };
 export declare const quality: Readonly<{
     low: Readonly<Quality>;

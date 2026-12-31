@@ -14,7 +14,7 @@ type Registration = {
 const registrations = new WeakMap<Target, Set<Registration>>()
 const pending = new Set<MutationObserver>()
 let scheduled = false
-let observing = false
+export let observing = false
 let enqueue: (observer: MutationObserver, record: MutationRecord) => void
 let deliver: () => void
 export let transferRegistrations: (parent: Target, removed: PeachInstance) => void
@@ -28,7 +28,7 @@ function forTarget(target: Target) {
 function ancestors(target: Target): Iterable<Target> {
   return {
     *[Symbol.iterator]() {
-      for (let node: Target | null = target; node; ) {
+      for (let node: Target | null = target; node;) {
         yield node
         node = 'parentNode' in node ? node.parentNode : null
       }

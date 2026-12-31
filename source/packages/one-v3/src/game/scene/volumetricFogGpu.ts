@@ -61,7 +61,10 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32, dir0Phase: f32) -> ve
     var cone = 1.0;
     var softRadiusSq = 0.01;
     if (kind == 1u) {
-      cone = smoothstep(bitcast<f32>(light.outerKindShadowLayers.x), light.dirInner.w, dot(-towardLight, light.dirInner.xyz));
+      let outerCos = bitcast<f32>(light.outerKindShadowLayers.x);
+      let cosAngle = dot(-towardLight, light.dirInner.xyz);
+      if (cosAngle <= outerCos) { continue; }
+      cone = smoothstep(outerCos, light.dirInner.w, cosAngle);
     } else if (kind >= 2u) {
       let cosine = dot(-towardLight, rotate(light.dirInner, vec3f(0.0, 0.0, 1.0)));
       cone = select(4.0 * max(0.0, cosine), 2.0 * abs(cosine), kind == 3u);

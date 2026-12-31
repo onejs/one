@@ -1190,6 +1190,8 @@ public class PeachActivity extends PeachActivityBase {
 
   final void scrollGoesOn(View scroll) { mount.scrollSteps.goesOn(scroll); }
 
+  final boolean scrollStepDue(View scroll, PeachScrollSteps.Once once) { return mount.scrollSteps.due(scroll, once); }
+
   // an animator moves the view and only then asks for its next frame; re-scheduling in draw puts one behind it
   final void glideGoesOn(View scroll) {
     scrollGoesOn(scroll);

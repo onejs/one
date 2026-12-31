@@ -1830,6 +1830,15 @@ void visitNativeLiveFrames(int root, void* context,
   }
 }
 
+void visitNativeLayerSlots(std::string_view channel, void* context, void (*visit)(void*, int slot)) {
+  for (const auto& [uri, frame] : device_frames) {
+    const auto name = std::string_view(uri).substr(5);
+    if (channel.empty() ? !name.starts_with("metal-") : name != channel) continue;
+    for (const int id : cache().holders(uri))
+      if (const int slot = cache_node_slot(id); slot >= 0 && cache().node_key(id) == uri) visit(context, slot);
+  }
+}
+
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
                             uint32_t width, uint32_t height, bool opaque,
                             void (*damage)(void*, int slot), void* context) {

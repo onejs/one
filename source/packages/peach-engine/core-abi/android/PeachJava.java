@@ -2,6 +2,8 @@ package dev.peach.core;
 
 import android.os.Handler;
 import android.os.Looper;
+import java.lang.ref.PhantomReference;
+import java.lang.ref.ReferenceQueue;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -14,6 +16,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 
 // JavaScript calls into public Java APIs by name. JavaScript numbers arrive as
@@ -38,6 +42,20 @@ public final class PeachJava {
     @Override
     protected void finalize() {
       releaseCallback(id);
+    }
+  }
+
+  // the functions a subclass calls, held for as long as its object lives
+  private static final class Held extends PhantomReference<Object> {
+    static final ReferenceQueue<Object> dead = new ReferenceQueue<>();
+    static final Set<Held> live = ConcurrentHashMap.newKeySet();
+    final Callback callback;
+
+    Held(Object object, Callback callback) {
+      super(object, dead);
+      this.callback = callback;
+      for (Object held = dead.poll(); held != null; held = dead.poll()) live.remove(held);
+      live.add(this);
     }
   }
 
@@ -99,7 +117,9 @@ public final class PeachJava {
     final Object[] values = Arrays.copyOf(convert(parameters, parent.isVarArgs(), arguments), parameters.length + 1);
     values[parameters.length] = callback.id;
     try {
-      return generated.type.getConstructor(own).newInstance(values);
+      final Object object = generated.type.getConstructor(own).newInstance(values);
+      new Held(object, callback);
+      return object;
     } catch (InvocationTargetException error) {
       throw error.getCause();
     }

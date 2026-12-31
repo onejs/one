@@ -240,7 +240,7 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       }
 
       @Override public void computeScroll() {
-        if (once.now()) super.computeScroll();
+        if (scrollStepDue(this, once)) super.computeScroll();
         if (getFlingAnimator().isRunning()) glideGoesOn(this);
       }
 
@@ -328,7 +328,7 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       }
 
       @Override public void computeScroll() {
-        if (once.now()) super.computeScroll();
+        if (scrollStepDue(this, once)) super.computeScroll();
         if (getFlingAnimator().isRunning()) glideGoesOn(this);
       }
 

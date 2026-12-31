@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 #include <ranges>
 #include <cstring>
@@ -20,10 +21,43 @@ namespace {
 
 using namespace peach::css;
 
+double pathLength(std::span<const double> commands) {
+  double length = 0, x = 0, y = 0, startX = 0, startY = 0;
+  const auto to = [&](double nextX, double nextY) {
+    length += std::hypot(nextX - x, nextY - y);
+    x = nextX;
+    y = nextY;
+  };
+  for (size_t i = 0; i + 2 <= commands.size(); i += 2 + size_t(commands[i + 1])) {
+    const auto* a = commands.data() + i + 2;
+    const int op = int(commands[i]);
+    if (op == PEACH_VECTOR_MOVE) startX = x = a[0], startY = y = a[1];
+    else if (op == PEACH_VECTOR_LINE) to(a[0], a[1]);
+    else if (op == PEACH_VECTOR_CLOSE) to(startX, startY);
+    else if (op == PEACH_VECTOR_CUBIC || op == PEACH_VECTOR_QUAD) {
+      const bool cubic = op == PEACH_VECTOR_CUBIC;
+      const double x0 = x, y0 = y;
+      constexpr int steps = 64;
+      for (int step = 1; step <= steps; ++step) {
+        const double t = double(step) / steps, u = 1 - t;
+        const auto at = [&](double from, int axis) {
+          return cubic ? u * u * u * from + 3 * u * u * t * a[axis] + 3 * u * t * t * a[2 + axis] + t * t * t * a[4 + axis]
+                       : u * u * from + 2 * u * t * a[axis] + t * t * a[2 + axis];
+        };
+        to(at(x0, 0), at(y0, 1));
+      }
+    }
+  }
+  return length;
+}
+
 void applyVectorTransform(const ComputedStyle& style, std::span<const double> geometry, double* save,
-                          std::span<const peach_style_entry> motion) {
+                          const VectorPresentation* live) {
+  static const VectorPresentation still;
+  const auto& moving = live ? *live : still;
+  const auto& motion = moving.transforms;
   const auto* origin = style.entry(StyleGroup::Rare, PEACH_FIELD_transformOrigin);
-  if (!origin && motion.empty() && std::ranges::none_of(style.transforms, [](const auto& value) { return bool(value); })) return;
+  if (!origin && moving.empty() && std::ranges::none_of(style.transforms, [](const auto& value) { return bool(value); })) return;
   const auto* mode = style.entry(StyleGroup::Rare, PEACH_FIELD_transformBox);
   double x = 0, y = 0, width = geometry[1], height = geometry[2];
   if (mode && mode->value[0] != PEACH_ENUM_transformBox_view_box) {
@@ -46,9 +80,12 @@ void applyVectorTransform(const ComputedStyle& style, std::span<const double> ge
     height = geometry[6] + inset * 2;
   }
   Records entries;
-  for (const auto& operations : style.transforms)
-    if (operations) entries.insert(entries.end(), operations->begin(), operations->end());
-  if (!style.transforms.back()) {
+  for (size_t group = 0; group < style.transforms.size(); ++group) {
+    const auto& animated = moving.animatedTransforms[group];
+    const auto operations = animated.empty() ? transformEntries(style.transforms[group]) : TransformRecords(animated);
+    entries.insert(entries.end(), operations.begin(), operations.end());
+  }
+  if (!style.transforms.back() && moving.animatedTransforms.back().empty()) {
     entries.insert(entries.end(), {
       {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_0, {save[1], save[2], 0, 0}},
       {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_1, {save[3], save[4], 0, 0}},
@@ -394,11 +431,12 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
   if (!displayed(style) || kind == "defs" || kind == "linearGradient" || kind == "radialGradient" ||
       kind == "stop" || (kind == "symbol" && !referenced) ||
       kind == "clipPath" || kind == "mask" || (clipping && (kind == "image" || kind == "g"))) return;
+  const auto* live = presentation(*node.element);
   std::optional<SvgPaint> clonePaint;
-  if (instance) {
+  if (instance || (live && live->color)) {
     auto& clone = clonePaint.emplace(*style.svgPaint);
     const auto inherit = [&](SvgPaint::Inherited property, auto... members) {
-      if (!(clone.specified & (1u << property))) ((clone.*members = instance->*members), ...);
+      if (instance && !(clone.specified & (1u << property))) ((clone.*members = instance->*members), ...);
     };
     inherit(SvgPaint::Fill, &SvgPaint::fill, &SvgPaint::fillResource);
     inherit(SvgPaint::Stroke, &SvgPaint::stroke, &SvgPaint::strokeResource);
@@ -413,7 +451,8 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
     inherit(SvgPaint::FillRule, &SvgPaint::evenOddFill);
     inherit(SvgPaint::ClipRule, &SvgPaint::evenOddClip);
     inherit(SvgPaint::Visibility, &SvgPaint::hidden);
-    if (!style.declaresColor) clone.color = instance->color;
+    if (instance && !style.declaresColor) clone.color = instance->color;
+    if (live && live->color) clone.color = *live->color;
     for (auto* value : {&clone.fill, &clone.stroke}) {
       uint32_t reads = 0;
       if (*value && !(*value)->currentColorExpression.empty())
@@ -422,7 +461,6 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
   }
   const auto* shadow = clonePaint ? &*clonePaint : nullptr;
   const auto& paint = shadow ? *shadow : *style.svgPaint;
-  const auto* live = presentation(*node.element);
   const auto stroke = presentedStroke(paint, live, inherited);
 
   const double x = size(paint, SvgPaint::X, box.width), y = size(paint, SvgPaint::Y, box.height);
@@ -438,14 +476,14 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
   const auto* overflow = style.entry(StyleGroup::Box, PEACH_FIELD_overflow);
   const bool rect = kind == "rect" || kind == "image";
   const auto start = output.size();
-  const auto alpha = live && live->opacity ? *live->opacity : opacity ? opacity->value[0] : 1;
+  const auto alpha = live && live->opacity ? *live->opacity :
+      live && live->animatedOpacity ? *live->animatedOpacity : opacity ? opacity->value[0] : 1;
   save(clipping ? 1 : alpha, node.words.subspan(2, 6));
   const double strokeWidth = std::max(0.0,
       stroke.width ? *stroke.width : paint.strokeWidth ? points(*paint.strokeWidth, diagonal(box)) : 1);
   const double basis[] = {0, box.width, box.height, x, y, std::max(0.0, width), std::max(0.0, height),
       (paint.stroke && paint.stroke->color[3]) || !paint.strokeResource.empty() ? strokeWidth : 0};
-  applyVectorTransform(style, std::span(basis, rect ? 8 : 3), output.data() + start + 2,
-                       live ? std::span<const peach_style_entry>(live->transforms) : std::span<const peach_style_entry>{});
+  applyVectorTransform(style, std::span(basis, rect ? 8 : 3), output.data() + start + 2, live);
   if (!clipping) filter(style);
 
   const auto& clip = style.clipPath.value_or("");
@@ -497,6 +535,10 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
       const auto start = output.size();
       geometry(node, box);
       if (output.size() != start) {
+        double dashScale = 1;
+        if (const auto text = attr(node, "pathLength"); !clipping && !text.empty())
+          if (const double authored = std::strtod(std::string(text).c_str(), nullptr); authored > 0)
+            dashScale = pathLength(std::span(output).subspan(start)) / authored;
         if (clipping) emit(PEACH_VECTOR_SOLID, {0, 0, 0, 1});
         else brush(paint, false, box);
         emit(PEACH_VECTOR_FILL, {double(clipping ? paint.evenOddClip : paint.evenOddFill),
@@ -507,11 +549,11 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
           const auto record = output.size();
           const auto dashOffset = stroke.offset ? points(*stroke.offset, diag) : paint.dashOffset ? points(*paint.dashOffset, diag) : 0;
           emit(PEACH_VECTOR_STROKE, {strokeWidth, double(paint.lineCap), double(paint.lineJoin), paint.miterLimit,
-                                    stroke.strokeOpacity ? *stroke.strokeOpacity : paint.strokeOpacity.value_or(1), dashOffset});
+                                    stroke.strokeOpacity ? *stroke.strokeOpacity : paint.strokeOpacity.value_or(1), dashOffset * dashScale});
           if (paint.dashes && std::ranges::any_of(*paint.dashes, [&](const auto& dash) { return points(dash, diag) > 0; })) {
             const auto& dashes = *paint.dashes;
             for (size_t index = 0; index < dashes.size() * (1 + dashes.size() % 2); ++index)
-              output.push_back(std::max(0.0, points(dashes[index % dashes.size()], diag)));
+              output.push_back(std::max(0.0, points(dashes[index % dashes.size()], diag)) * dashScale);
             output[record + 1] = output.size() - record - 2;
           }
         }
@@ -672,6 +714,33 @@ void CssVectors::setAnimatedDashOffset(int slot, const std::optional<LengthPair>
   auto& live = presentations_[slot];
   if (live.*channel == offset) return;
   live.*channel = offset;
+  invalidatePresentation(slot, live);
+}
+
+void CssVectors::setAnimatedColor(int slot, const std::optional<Color>& color) {
+  if (!bySlot_.contains(slot) || (!color && !presentations_.contains(slot))) return;
+  auto& live = presentations_[slot];
+  if (live.color == color) return;
+  live.color = color;
+  invalidatePresentation(slot, live);
+}
+
+void CssVectors::setAnimatedOpacity(int slot, std::optional<double> opacity) {
+  if (!opacity && !presentations_.contains(slot)) return;
+  auto& live = presentations_[slot];
+  if (live.animatedOpacity == opacity) return;
+  live.animatedOpacity = opacity;
+  invalidatePresentation(slot, live);
+}
+
+void CssVectors::setAnimatedTransforms(int slot,
+    const std::array<std::optional<TransformRecords>, kTransformProperties.size()>& groups) {
+  if (!presentations_.contains(slot) && std::ranges::none_of(groups, [](const auto& group) { return bool(group); })) return;
+  auto& live = presentations_[slot];
+  for (size_t group = 0; group < groups.size(); ++group) {
+    const auto next = groups[group].value_or(TransformRecords{});
+    live.animatedTransforms[group].assign(next.begin(), next.end());
+  }
   invalidatePresentation(slot, live);
 }
 

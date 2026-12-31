@@ -337,6 +337,8 @@ struct peach_core_impl::CssStyle {
     animations.motions(slot, queries, out);
   }
   CssVectors vectors;
+  // the elements whose color a transition or animation moves, with the color their contents last took
+  std::unordered_map<int, std::optional<Color>> movingColors;
   CssViewport viewport;
   PendingSlots changedParents, changedStyleParents;
   PendingSlots textParents;
@@ -410,6 +412,7 @@ void appendTransformPresentation(const ComputedStyle& computed, const MotionTran
 void applyTransformPresentation(CssHost& host, int slot, const ComputedStyle& computed,
                                 bool& layout, bool& transform) {
   auto& style = *host.style;
+  if (style.vectors.isShape(slot)) return style.vectors.setAnimatedTransforms(slot, motionTransforms(style, slot));
   auto& records = style.transformPresentation;
   records.clear();
   appendTransformPresentation(computed, motionTransforms(style, slot), records);
@@ -838,21 +841,81 @@ Records sampledProperties(const CssStyle& style, int slot, double time) {
   style.transitions.overlaySampled(slot, time, sampled);
   return sampled;
 }
+
+Color colorOf(const ComputedStyle& computed) {
+  const auto* color = computed.entry(StyleGroup::Inherited, PEACH_FIELD_color);
+  return color ? Color{color->value[0], color->value[1], color->value[2], color->value[3]} : Color{0, 0, 0, 1};
+}
+
+// gives a moving color to what the element itself draws in currentColor and to everything that inherits it
+void passColor(CssHost& host, CssStyle& style, const Element& element, const std::optional<Color>& moving,
+               bool own, const Records& sampled, bool& layout, bool& transform) {
+  const auto& computed = *element.computed;
+  const int slot = element.node.slot;
+  const Color color = moving.value_or(colorOf(computed));
+  Records records;
+  if (!own) records.push_back({PEACH_FIELD_color, PEACH_STYLE_NUMBER, {color[0], color[1], color[2], color[3]}});
+  if (computed.paintColors) {
+    const auto& text = computed.text();
+    const bool dark = text.followsColorSchemePreference() ? cssQueryEnvironment(host).dark : (text.schemes & 4) != 0;
+    for (const auto& [field, value] : *computed.paintColors) {
+      if (value.currentColorExpression.empty() ||
+          std::ranges::find(sampled, field, &peach_style_entry::field) != sampled.end()) continue;
+      uint32_t reads = 0;
+      if (const auto paint = resolveColor(value.currentColorExpression, color, dark, reads))
+        records.push_back({field, PEACH_STYLE_NUMBER, {(*paint)[0], (*paint)[1], (*paint)[2], (*paint)[3]}});
+    }
+  }
+  if (element.html) {
+    std::ranges::sort(records, {}, &peach_style_entry::field);
+    if (!records.empty()) host.apply(slot, records, layout, transform);
+  } else style.vectors.setAnimatedColor(slot, moving);
+  const peach_style_entry text[]{{PEACH_FIELD_color, PEACH_STYLE_NUMBER, {color[0], color[1], color[2], color[3]}}};
+  for (int child = style.nextText(slot); child >= 0; child = style.nextText(child))
+    host.apply(child, text, layout, transform);
+  for (const auto* child = style.document.elementAt(element.first); child; child = style.document.elementAt(child->next))
+    if (child->computed && !child->computed->declaresColor && !style.movingColors.contains(child->node.slot) &&
+        colorOf(*child->computed) == colorOf(computed))
+      passColor(host, style, *child, moving, false, {}, layout, transform);
+}
+
+void passMovingColors(CssHost& host, CssStyle& style, double time, bool restyled, bool& layout, bool& transform) {
+  std::erase_if(style.movingColors, [&](auto& entry) {
+    auto& [slot, last] = entry;
+    const auto* element = style.document.elementAt(slot);
+    if (!element || !element->computed) return true;
+    const auto sampled = sampledProperties(style, slot, time);
+    const auto found = std::ranges::find(sampled, uint32_t(PEACH_FIELD_color), &peach_style_entry::field);
+    const auto moving = found == sampled.end() ? std::nullopt
+        : std::optional(Color{found->value[0], found->value[1], found->value[2], found->value[3]});
+    if (restyled || moving != last) passColor(host, style, *element, moving, true, sampled, layout, transform);
+    last = moving;
+    return !style.animations.moves(slot, PEACH_FIELD_color) && !style.transitions.moves(slot, PEACH_FIELD_color);
+  });
+}
 }  // namespace
 
 void CssHost::apply(int slot, std::span<const peach_style_entry> entries, bool& layout, bool& transform,
                     const std::shared_ptr<const ComputedStyle>& initial) {
-  if (entries.size() == 1 && entries.front().field == PEACH_FIELD_strokeDashoffset) {
-    const auto& entry = entries.front();
-    std::optional<LengthPair> offset;
-    if (entry.unit != PEACH_STYLE_UNSET)
-      offset = LengthPair{entry.value[0], entry.value[1], entry.value[1] != 0};
-    style->vectors.setAnimatedDashOffset(slot, offset, &VectorPresentation::transition);
+  const auto first = entries.empty() ? 0 : entries.front().field;
+  if ((first == PEACH_FIELD_strokeDashoffset || first == PEACH_FIELD_opacity || first == PEACH_FIELD_color) &&
+      drawnBySvg(slot)) {
+    for (const auto& entry : entries) {
+      const bool set = entry.unit != PEACH_STYLE_UNSET;
+      if (entry.field == PEACH_FIELD_strokeDashoffset)
+        style->vectors.setAnimatedDashOffset(slot,
+            set ? std::optional(LengthPair{entry.value[0], entry.value[1], entry.value[1] != 0}) : std::nullopt,
+            &VectorPresentation::transition);
+      else if (entry.field == PEACH_FIELD_opacity)
+        style->vectors.setAnimatedOpacity(slot, set ? std::optional(entry.value[0]) : std::nullopt);
+    }
     return;
   }
   peach_layout::applyCssLengthCalculations(slot, entries);
   applyEntries(slot, entries, layout, transform, initial);
 }
+
+bool CssHost::drawnBySvg(int slot) const { return style && style->vectors.isShape(slot); }
 
 void CssHost::setAnimatedDashOffset(int slot, const std::optional<LengthPair>& offset) {
   if (style) style->vectors.setAnimatedDashOffset(slot, offset);
@@ -891,6 +954,7 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     style->queries.retire(node);
     style->animations.retire(slot, style->values);
     style->transitions.retire(slot);
+    if (!style->movingColors.empty()) style->movingColors.erase(slot);
     style->motionEvents.retire(slot);
     style->vectors.retire(slot);
     if (auto* element = style->document.element(node)) {
@@ -1473,10 +1537,21 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       if (!style->motionScratch.empty() || style->motionEvents.watches(node.slot))
         style->motionEvents.restyled(node.slot);
     }
+    if ((animates || transitions) && (style->transitions.moves(node.slot, PEACH_FIELD_color) ||
+        style->animations.moves(node.slot, PEACH_FIELD_color)))
+      style->movingColors.try_emplace(node.slot);
     if (vectorShape) {
       if (after.counters) style->counterSources.insert(node.slot);
       else if (!style->counterSources.empty()) style->counterSources.erase(node.slot);
-      if (!presentation.empty()) host.apply(node.slot, presentation, context.layout, context.transform);
+      if (animates || transitions) {
+        if (transformMotion || transformAnimation)
+          applyTransformPresentation(host, node.slot, after, context.layout, context.transform);
+        // a value that has stopped moving goes back to the style's own
+        if (!style->animations.moves(node.slot, PEACH_FIELD_opacity) && !style->transitions.moves(node.slot, PEACH_FIELD_opacity))
+          style->vectors.setAnimatedOpacity(node.slot, std::nullopt);
+        else if (!animated.empty()) host.apply(node.slot, animated, context.layout, context.transform);
+        if (!presentation.empty()) host.apply(node.slot, presentation, context.layout, context.transform);
+      }
       return;
     }
     if (drawsOwnControl(before) != drawsOwnControl(&after)) deriveDomElement(host, *style, node.slot);
@@ -1735,6 +1810,11 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     }
   }
   style->textParents.clear();
+  if (!style->movingColors.empty()) {
+    passMovingColors(host, *style, applied.now, true, applied.layout, applied.transform);
+    if (style->vectors.hasPendingChanges())
+      style->vectors.apply(host, style->document, applied.layout, applied.transform);
+  }
   style->skipTransitions.clear();
   host.finishRestyle(applied.layout, applied.transform);
   if (cssStyleAnimating(style))
@@ -1765,6 +1845,7 @@ bool peach_core_impl::cssStyleFrame(CssHost& host, double time) {
   const bool animationLayout = style->animations.advance(host, time, style->transformChanges);
   bool layout = style->transitions.advance(host, time, style->transformChanges);
   bool transform = false;
+  passMovingColors(host, *style, time, false, layout, transform);
   std::sort(style->transformChanges.begin(), style->transformChanges.end());
   const auto slots = std::ranges::unique(style->transformChanges);
   for (int slot : std::ranges::subrange(style->transformChanges.begin(), slots.begin())) {

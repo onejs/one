@@ -580,12 +580,16 @@ const BackdropGroupCapture* backdropGroupSample(SkSurface* surface, int damageId
     if (!peach_core_scene::sceneReplayed(slot)) {
         auto& inputs = backdropGroupInputs[slot];
         inputs[0] = (static_cast<int>(inputs[0]) & 2) |
-            (peach_backdrop_group_sample(slot, dpr, surface->width(), surface->height(), inputs.data() + 1) ? 1 : 0);
+            (peach_backdrop_group_sample(slot, inputs.data() + 1) ? 1 : 0);
     }
     const auto inputs = backdropGroupInputs.find(slot);
     if (inputs != backdropGroupInputs.end() && (static_cast<int>(inputs->second[0]) & 1)) {
         const double* synth = inputs->second.data() + 1;
-        const double left = synth[0], top = synth[1], right = synth[2], bottom = synth[3];
+        // both backdrop bands travel in points. the viewer can paint at a different scale from the host.
+        const double left = jsMax(0, std::floor(synth[0] * dpr));
+        const double top = jsMax(0, std::floor(synth[1] * dpr));
+        const double right = jsMin(surface->width(), std::ceil(synth[2] * dpr));
+        const double bottom = jsMin(surface->height(), std::ceil(synth[3] * dpr));
         const double w = right - left, h = bottom - top;
         if (!(w > 0) || !(h > 0)) return nullptr;
         addSurfaceSample(damageId, dpr, left, top, right, bottom);

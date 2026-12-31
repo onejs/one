@@ -16,7 +16,7 @@ double resolveOrigin(double mode, double value, double offset, double size);
 // translate when `self`, then every ancestor's origin minus its scroll plus
 // its translate, stopping at a portal view, which adds its origin and translate
 void absolutePosition(int slot, bool self, double& outX, double& outY,
-                      bool ignorePresentation = false, double (*sticky)(int) = nullptr);
+                      bool ignorePresentation = false, ScreenPoint (*sticky)(int) = nullptr);
 
 // the node's visual bounds: the layout box at its absolute position without
 // its own translate, through its own ops about its transform origin. none for
@@ -33,6 +33,10 @@ peach_damage::Damage localDamage(int slot, double left, double top, double right
 // node-local ink through every presented ancestor transform and content clip.
 peach_damage::Damage visualDamage(int slot, double left, double top, double right,
                                   double bottom, bool clip = true, int isolatedRoot = -1);
+
+// same as visualDamage, skipping `slot`'s own transform (for a box already in superlayer-aligned local space).
+peach_damage::Damage visualDamageSkipSelf(int slot, double left, double top, double right,
+                                          double bottom, bool clip = true);
 
 peach_damage::Damage backingDamage(int slot, const peach_damage::Damage& local, int root);
 

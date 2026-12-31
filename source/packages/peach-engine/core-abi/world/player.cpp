@@ -70,13 +70,17 @@ struct Player {
     host.invoke(std::exchange(inputWake, nullptr));
   }
 
+  // perf: a capped view publishes each pose, so light probe and taa frames between
+  // its ticks draw the same picture twice. they wait until the simulation sleeps.
+  bool settling() const { return renderer->settling() && (!onDemand || inputWake); }
+
   bool frame(double time) {
     if (!active || !settings || !renderer) return false;
     const bool running = (!onDemand && settings->speed > 0) || interaction.hasCameraMotion();
     const auto ticks = readTicks(world.get());
     if (!ticks.current) return running;
     const bool changed = dirty || running || ticks.current->number != lastRenderedTick;
-    if (!changed && !renderer->settling()) return false;
+    if (!changed && !settling()) return false;
     const auto texture = host.acquire(node, device, width, height);
     if (!texture) return running;
     if (changed) renderer->wake();
@@ -100,7 +104,7 @@ struct Player {
         std::atan2(-result->camera.forward[0], -result->camera.forward[2]), double(result->tilesUsed),
         double(result->lightsDropped), double(result->cachedSkips)});
     wakeInput();
-    return running || renderer->settling();
+    return running || settling();
   }
 
   JSValueRef call(JSContextRef context, size_t count, const JSValueRef args[], JSValueRef* exception);
@@ -250,6 +254,7 @@ JSValueRef Player::call(JSContextRef context, size_t count, const JSValueRef arg
       }
       JSValueProtect(host.context, callback);
       inputWake = callback;
+      if (renderer && settling()) wake();
       return JSValueMakeBoolean(context, true);
     }
     case 12: {

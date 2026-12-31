@@ -443,7 +443,16 @@ export function generateCapabilities(check = false) {
         [],
         ['svgRootSourceKeys', 'svgSourceKeys'],
       ),
-      ...['gradientUnits', 'clipPathUnits', 'maskUnits', 'maskContentUnits', 'opacity'],
+      ...[
+        'clipPath',
+        'clipPathUnits',
+        'gradientUnits',
+        'mask',
+        'maskContentUnits',
+        'maskUnits',
+        'opacity',
+        'pathLength',
+      ],
     ]),
     pseudoClasses: sorted([
       ...keys(web + 'pcssContract.ts', [], ['pseudoStates']),

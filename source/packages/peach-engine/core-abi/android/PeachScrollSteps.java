@@ -9,6 +9,7 @@ import java.util.ArrayList;
 final class PeachScrollSteps {
   private final ArrayList<View> coasting = new ArrayList<>();
   private final Runnable requestFrame;
+  private boolean stepping;
 
   PeachScrollSteps(Runnable requestFrame) { this.requestFrame = requestFrame; }
 
@@ -26,11 +27,20 @@ final class PeachScrollSteps {
     for (int i = coasting.size() - 1; i >= 0; i--) {
       View scroll = coasting.remove(i);
       if (!scroll.isAttachedToWindow()) continue;
+      stepping = true;
       scroll.computeScroll();
+      stepping = false;
       // the step's own ask is answered in the frame after this one
       scroll.invalidate();
     }
     return !coasting.isEmpty();
+  }
+
+  // the frame after a late one can have the same time. the step refused then is due in the next
+  boolean due(View scroll, Once once) {
+    if (once.now()) return true;
+    if (stepping) goesOn(scroll);
+    return false;
   }
 
   // the view is asked for its step again as it is drawn. a second one would move it on, since some of

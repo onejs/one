@@ -424,6 +424,8 @@ peach_wheel_result wheelInput(peach_core*, peach_surface, peach_node subtree,
     double x, double y, double dx, double dy, double time, uint32_t* held);
 peach_node scrollAt(peach_core*, peach_surface, peach_node subtree, double x, double y,
     uint32_t horizontal, double* offset, double* viewport, double* extent);
+// whether scrolling the box moves the slot, itself included
+bool scrollsWith(peach_core*, int box, int slot);
 peach_surface nodeSurface(peach_core* core, peach_node handle);
 // normalized rgba in unit 0
 bool validColor(const peach_closure_style_entry& entry);
@@ -529,6 +531,8 @@ int layerParent(peach_core* core, int slot);
 void refreshCssStickyLayout(peach_core* core);
 void positionCssSticky(peach_core* core, int changedScroll = -1);
 void shiftScroll(peach_core* core, int slot, bool horizontal, double delta, double velocity);
+// a scroll by the page's own code
+void programScroll(peach_core* core, int slot, double x, double y, bool allowOverflow);
 void captureScrollAnchors(peach_core* core, const peach_core_scene::Txn* txn = nullptr);
 void captureScrollAnchors(peach_core*, std::span<const peach_layout::NativeFrame>,
                           std::unordered_set<int>& visited);

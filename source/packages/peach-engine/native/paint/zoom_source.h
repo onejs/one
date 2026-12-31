@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 #include "../animation/transitions/types.h"
+#include "../core/peach_core.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
@@ -26,6 +27,7 @@ sk_sp<SkImage> snapshotSource(SkSurface* surface, double dpr, const SourceQuad& 
 class SourceBacking {
  public:
   using Refresh = void (*)(bool card);
+  using PresentedCard = bool (*)(peach_node host, bool fullScreen);
   explicit SourceBacking(int host) : host_(host) { requests_.push_back(this); }
   ~SourceBacking() { std::erase(requests_, this); }
   SourceBacking(const SourceBacking&) = delete;
@@ -44,11 +46,13 @@ class SourceBacking {
     for (auto* request : requests_) request->preRemoval_.reset();
   }
   static void captureBeforeRemoval();
-  static void setRefresh(Refresh refresh, bool (*presentedCard)(bool fullScreen) = nullptr) {
+  static void setRefresh(Refresh refresh, PresentedCard presentedCard = nullptr) {
     refresh_ = refresh;
     presentedCard_ = presentedCard;
   }
-  static bool canUsePresentedCard(bool fullScreen) { return presentedCard_ && presentedCard_(fullScreen); }
+  static bool canUsePresentedCard(peach_node host, bool fullScreen) {
+    return presentedCard_ && presentedCard_(host, fullScreen);
+  }
   // inline: frame/surface_render.cpp calls it from builds that do not compile this paint unit
   static void retain(int root, SkSurface* surface, double dpr) {
     for (auto* request : requests_) {
@@ -65,7 +69,7 @@ class SourceBacking {
 
  private:
   inline static std::vector<SourceBacking*> requests_;
-  inline static bool (*presentedCard_)(bool fullScreen) = nullptr;
+  inline static PresentedCard presentedCard_ = nullptr;
   inline static Refresh refresh_ = nullptr;
   int host_, root_ = -1;
   double dpr_ = 1;

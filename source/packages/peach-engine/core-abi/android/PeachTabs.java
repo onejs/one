@@ -3,9 +3,10 @@ package dev.peach.core;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
+import android.graphics.Picture;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.CancellationSignal;
 import android.view.ContextThemeWrapper;
@@ -216,6 +217,10 @@ final class PeachTabs extends FrameLayout {
     final boolean indicatorEnabled;
     final double iconSize;
     final int visibility;
+    final String fontFamily;
+    final int fontWeight;
+    final double labelSize, selectedLabelSize;
+    final boolean italic;
     final Integer[] text = new Integer[4], icons = new Integer[4];
 
     Appearance(PeachContainerRecord record) {
@@ -227,6 +232,11 @@ final class PeachTabs extends FrameLayout {
       indicatorEnabled = record.flag();
       iconSize = record.number();
       visibility = (int) record.number();
+      fontFamily = record.string();
+      labelSize = record.number();
+      selectedLabelSize = record.number();
+      fontWeight = (int) record.number();
+      italic = record.flag();
       for (int index = 0; index < text.length; index++) {
         text[index] = record.color();
         icons[index] = record.color();
@@ -270,6 +280,7 @@ final class PeachTabs extends FrameLayout {
   private final PeachImageLoader images;
   private final BiConsumer<String, String> emit;
   private final LongFunction<View> mountedView;
+  private final PeachText.TypefaceResolver typefaces;
   private final HashMap<Long, TabItem> itemsByNode = new HashMap<>();
   // each item's icon view, which the item draws again when its content changes
   private final HashMap<View, TabItem> iconViews = new HashMap<>();
@@ -288,8 +299,9 @@ final class PeachTabs extends FrameLayout {
   final FrameLayout content;
 
   PeachTabs(Context context, Runnable takeTouch, PeachImageLoader images,
-      LongFunction<View> mountedView, BiConsumer<String, String> emit) {
+      LongFunction<View> mountedView, PeachText.TypefaceResolver typefaces, BiConsumer<String, String> emit) {
     super(context);
+    this.typefaces = typefaces;
     content = new FrameLayout(context);
     addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     this.images = images;
@@ -488,9 +500,12 @@ final class PeachTabs extends FrameLayout {
       if (!item.changeIcon("node:" + node)) return;
       if (view == null || view.getWidth() == 0 || view.getHeight() == 0) return;
       // the icon view's pixels, which the bar tints like any item icon
-      Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-      view.draw(new Canvas(bitmap));
-      item.icon = new BitmapDrawable(getResources(), bitmap);
+      Picture picture = new Picture();
+      view.draw(picture.beginRecording(view.getWidth(), view.getHeight()));
+      picture.endRecording();
+      // a decoded image is a hardware bitmap, which only a picture can draw into a software one
+      item.icon = new BitmapDrawable(getResources(), Bitmap.createBitmap(picture, view.getWidth(),
+          view.getHeight(), Bitmap.Config.ARGB_8888));
       return;
     }
     String name = props.icon;
@@ -537,14 +552,23 @@ final class PeachTabs extends FrameLayout {
   private void updateAppearance() {
     Appearance appearance = selected == null ? null : selected.props.appearance;
     if (appearance == null) {
-      bar.setAppearance(new PeachNavigationBar.Colors(null, null, null, null, null, null), 0, 0);
+      bar.setAppearance(new PeachNavigationBar.Colors(null, null, null, null, null, null),
+          new PeachNavigationBar.LabelFont(null, 0, 0), 0, 0);
       return;
     }
     // the record's states run disabled, selected, focused, enabled
     bar.setAppearance(new PeachNavigationBar.Colors(appearance.background,
         appearance.indicatorEnabled ? appearance.indicator : Integer.valueOf(0x00000000),
         appearance.icons[1], appearance.icons[3], appearance.text[1], appearance.text[3]),
-        appearance.iconSize, appearance.visibility);
+        labelFont(appearance), appearance.iconSize, appearance.visibility);
+  }
+
+  private PeachNavigationBar.LabelFont labelFont(Appearance appearance) {
+    // material's labels are medium
+    int weight = appearance.fontWeight == 0 ? 500 : appearance.fontWeight;
+    Typeface face = appearance.fontFamily == null && appearance.fontWeight == 0 && !appearance.italic
+        ? null : typefaces.resolve(appearance.fontFamily, weight, appearance.italic);
+    return new PeachNavigationBar.LabelFont(face, appearance.labelSize, appearance.selectedLabelSize);
   }
 
   private void lifecycle(String event, Screen screen) {

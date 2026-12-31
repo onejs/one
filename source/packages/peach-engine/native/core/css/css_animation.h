@@ -29,6 +29,7 @@ public:
                              const peach::css::StyleInputs&, bool& transformChanged, bool vectorShape = false);
   bool advance(CssHost&, double time, std::vector<int>& transformSlots);
   std::span<const peach_style_entry> sampled(int slot) const;
+  bool moves(int slot, uint32_t field) const;
   std::span<const peach_style_entry> sampledPaint(int slot, uint32_t field) const;
   std::optional<std::string_view> sampledClip(int slot) const;
   std::optional<TransformRecords> transforms(int slot, size_t group) const;
