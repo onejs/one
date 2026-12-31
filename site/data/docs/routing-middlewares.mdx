@@ -83,6 +83,30 @@ export default createMiddleware(async ({ request, next }) => {
 
 Preflight `OPTIONS` requests behave the same in `one dev` and `one serve`.
 
+### Content Security Policy
+
+This policy allows what One's pages use from your own origin:
+
+```ts fileName=routes/_middleware.ts
+import { createMiddleware, setResponseHeaders } from 'one'
+
+export default createMiddleware(async ({ next }) => {
+  setResponseHeaders((headers) => {
+    headers.set(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'",
+    )
+  })
+  return await next()
+})
+```
+
+- `'unsafe-inline'` in `script-src` lets the page run the inline scripts that start it. They hold the page's data, so a policy with hashes instead needs them for each response.
+- `'unsafe-inline'` in `style-src` covers inline `<style>` tags and `style` attributes.
+- `'wasm-unsafe-eval'` lets `UI.VirtualList`, gestures and the game APIs run WebAssembly. Without it, a page with a `UI.VirtualList` fails to render in the browser.
+
+Add the other origins your app loads from, such as `connect-src` for an API or `img-src` for remote images.
+
 ## Shared context
 
 `context` is a `Record<string, unknown>` that parent and child middleware share for one request. Values read back as `unknown`, so check them where you read them:
