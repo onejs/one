@@ -31,6 +31,7 @@ import android.os.Build;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.function.IntFunction;
 
 final class PeachBackground extends LayerDrawable {
@@ -70,6 +71,8 @@ final class PeachBackground extends LayerDrawable {
   private float outlineWidth, outlineOffset;
   private int outlineStyle;
   float blurSigma;
+  private RectF fadeArea;
+  private int fadeAlpha;
   private double[] border;
   // box shadows: x, y, blur sigma, spread, rgba, inset
   private ArrayList<double[]> shadows;
@@ -548,8 +551,32 @@ final class PeachBackground extends LayerDrawable {
     return radius > 0 ? RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL) : null;
   }
 
+  void setFade(RectF area, float opacity) {
+    int alpha = Math.round(opacity * 255);
+    if (Objects.equals(fadeArea, area) && (area == null || fadeAlpha == alpha)) return;
+    fadeArea = area;
+    fadeAlpha = alpha;
+    invalidateSelf();
+  }
+
   static <T extends View & Content> void drawView(T view, Canvas canvas) {
     PeachBackground bg = from(view);
+    if (bg == null || bg.fadeArea == null) {
+      drawUnfaded(view, bg, canvas);
+      return;
+    }
+    int scrollX = view.getScrollX(), scrollY = view.getScrollY();
+    RectF area = bg.fadeArea;
+    int saved = canvas.saveLayerAlpha(area.left + scrollX, area.top + scrollY,
+        area.right + scrollX, area.bottom + scrollY, bg.fadeAlpha);
+    try {
+      drawUnfaded(view, bg, canvas);
+    } finally {
+      canvas.restoreToCount(saved);
+    }
+  }
+
+  private static <T extends View & Content> void drawUnfaded(T view, PeachBackground bg, Canvas canvas) {
     if (bg == null || !bg.clipsContent()) {
       view.drawContent(canvas);
       return;

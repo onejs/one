@@ -57,7 +57,7 @@ void* peach_frame_record_ptr(void);
 void peach_frame_set_mode(uint32_t mode);
 uint32_t peach_frame_mode(void);
 void peach_frame_register_producer(uint32_t producer_id, int active);
-uint64_t peach_frame_begin_tick(double display_time_ms, double deadline_ms, double interval_ms);
+uint64_t peach_frame_begin_tick(double display_time_ms, double interval_ms);
 void peach_frame_enter_producer(uint64_t frame_number, double display_time_ms);
 // finite deadlines merge into the record, +infinity requests the next display tick.
 void peach_frame_answer(uint32_t producer_id, uint64_t frame_number, double next_due_ms);

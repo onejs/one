@@ -8,10 +8,14 @@ import type { RequestListener } from 'node:http'
 export async function serveProduction(outdir: string, port: number, host: string) {
   process.env.NODE_ENV = 'production'
   const file = join(outdir, 'server/serve.mjs')
-  if (!existsSync(file))
+  if (!existsSync(file)) {
+    const directory = relative(process.cwd(), outdir) || '.'
     throw new Error(
-      `No production build in ${relative(process.cwd(), outdir) || '.'}. Run one build first.`,
+      existsSync(join(outdir, 'server/server.mjs'))
+        ? `The build in ${directory} is a Cloudflare Worker. Run it with wrangler dev.`
+        : `No production build in ${directory}. Run one build first.`,
     )
+  }
   const { default: handle }: { default: RequestListener } = await import(
     pathToFileURL(file).href
   )

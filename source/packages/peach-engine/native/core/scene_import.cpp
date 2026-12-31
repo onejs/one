@@ -869,6 +869,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   const bool storeFrameInline = freshTree && (fastApplyFlags & kFastSkipCreatedFrame) != 0;
   const bool directValidate = (fastApplyFlags & kFastDirectValidate) != 0;
   const bool stripRemote = (fastApplyFlags & kFastStripRemote) != 0;
+  const bool nonVisualNames = (fastApplyFlags & kNonVisualNames) != 0;
   const bool trackDigests = (fastApplyFlags & kFastIncrementalFull) != 0;
   const bool trackFullDigests = full && trackDigests;
   const auto hashState = [](PacketNode& edit, const Record& record) {
@@ -1969,26 +1970,28 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           if ((!incrementalFull || edit.restUnchanged) && classifyLayerMotion && edit.old &&
               (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE ||
                record.type == PEACH_SCENE_SCROLL_POSITION || record.type == PEACH_SCENE_SCROLL ||
-               record.type == PEACH_SCENE_SCROLL_PAINT || record.type == PEACH_SCENE_PAINT_PROPS)) {
+               record.type == PEACH_SCENE_SCROLL_PAINT || record.type == PEACH_SCENE_PAINT_PROPS ||
+               (record.type == PEACH_SCENE_IMAGE && !incrementalFull && !edit.has(PEACH_SCENE_NODE)))) {
             const int slot = table_.resolve(edit.old);
             if (slot >= 0) {
               const int kind = classifyLayerMotion(user, slot, record.type, record.bytes, record.length);
               if (kind == 2) { record.unchanged = true; continue; }
               if (kind == 1) { record.layerMotionOnly = true; continue; }
+              if (kind == kAwaitingPixels) { record.awaitingPixels = true; continue; }
             }
           }
           if (!incrementalFull && record.type == PEACH_SCENE_PAINT_PROPS && edit.old &&
               edit.has(PEACH_SCENE_CHILDREN)) {
             const bool same = peach_paint_record::sameOwnPaintProps(*table_.record(edit.old),
                 table_.resolve(edit.old), record.bytes, record.length, true, false,
-                stripRemote, record.hint);
+                stripRemote, record.hint, nonVisualNames);
             record.samePaintProps = same ? 2 : 1;
             if (same) continue;
           }
           edit.hasOtherVisual = true;
         }
         for (const auto& record : records) {
-          if (record.unchanged || record.type == PEACH_SCENE_HIT ||
+          if (record.unchanged || record.awaitingPixels || record.type == PEACH_SCENE_HIT ||
               record.type == PEACH_SCENE_GUEST_VIEW ||
               record.type == PEACH_SCENE_SHARED_LAYOUT) continue;
           auto& edit = packetNodes_[record.nodeIndex];
@@ -2015,7 +2018,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
                 ? record.samePaintProps == 2
                 : peach_paint_record::sameOwnPaintProps(*table_.record(edit.old),
                     table_.resolve(edit.old), record.bytes, record.length, true, false,
-                    stripRemote, record.hint);
+                    stripRemote, record.hint, nonVisualNames);
             if (same) continue;
           }
           if (record.type == PEACH_SCENE_CHILDREN && edit.old && !hasRetained) {

@@ -43,7 +43,7 @@ import { postcssPlugin } from './postcss'
 import { rawResource } from './rawResource'
 import { createRouteDiscovery } from './routeDiscovery'
 import { createServerFileUrls } from './serverFileUrls'
-import { mapSpaDocuments, renderSpaDocument } from './spaDocument'
+import { hasStaticShell, mapSpaDocuments, renderSpaDocument } from './spaDocument'
 import { virtualNamespace } from './types'
 import { createUrlResource, emitUrlAssets, urlAssetExtensions } from './urlResource'
 import { userBunPlugins } from './userBunPlugins'
@@ -108,8 +108,7 @@ export async function buildServer(
   if (staticExport) {
     const serverRoute = info.manifest.pages.find(
       ({ mode, layouts }) =>
-        mode === 'ssr' ||
-        (mode === 'spa' && layouts.some(({ mode }) => mode === 'ssg' || mode === 'ssr')),
+        mode === 'ssr' || (mode === 'spa' && layouts.some(({ mode }) => mode === 'ssr')),
     )
     if (serverRoute)
       throw new Error(
@@ -365,7 +364,7 @@ const getSetupPromise=${setupPromise};
   if (options.staticAssets && client) {
     const { directory, reserved } = options.staticAssets
     const documents: NonNullable<Parameters<typeof mapSpaDocuments>[1]> = new Map()
-    mapSpaDocuments(info, documents)
+    mapSpaDocuments(info, documents, staticExport)
     const written = await Promise.allSettled(
       Array.from(documents, async ([path, route]) => {
         const output = join(directory, path)
@@ -389,7 +388,10 @@ const getSetupPromise=${setupPromise};
   }
   if (
     options.staticAssets &&
-    (sitemap || info.manifest.pages.some((route) => route.mode === 'ssg'))
+    (sitemap ||
+      info.manifest.pages.some(
+        (route) => route.mode === 'ssg' || (staticExport && hasStaticShell(route)),
+      ))
   ) {
     const { directory, reserved } = options.staticAssets
     const configuredConcurrency =
@@ -419,7 +421,7 @@ const worker=process.connected;
 if(worker)process.once('disconnect',()=>process.exit(1));
 const jobs=worker?await Bun.stdin.json():undefined;
 const info=JSON.parse(await readFile(join(import.meta.dir,'build-info.json'),'utf8'));
-const options={assets:join(import.meta.dir,'assets'),info,pages,compressHtml:${compressHtml},native:${native},createRenderer:createServerApp,runWithAsyncLocalContext:runWithResponseHeaders};
+const options={assets:join(import.meta.dir,'assets'),info,pages,compressHtml:${compressHtml},native:${native},shells:${staticExport},createRenderer:createServerApp,runWithAsyncLocalContext:runWithResponseHeaders};
 ${serverSetup ? 'await getSetupPromise();' : ''}
 if(worker){
   await renderStaticPagesInWorker(options,jobs);

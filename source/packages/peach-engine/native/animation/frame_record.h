@@ -19,7 +19,7 @@
 namespace peach::animation {
 
 inline constexpr uint32_t kFrameRecordMagic = 0x5046524Du;  // 'PFRM'
-inline constexpr uint32_t kFrameRecordVersion = 1u;
+inline constexpr uint32_t kFrameRecordVersion = 2u;
 inline constexpr uint32_t kFrameRecordBytes = 128u;
 
 enum FrameMode : uint32_t {
@@ -74,7 +74,8 @@ struct alignas(64) FrameRecord {
   std::atomic<uint32_t> registered_mask{0u};
   std::atomic<uint64_t> frame_number{0u};
   std::atomic<uint64_t> display_time_bits{0u};
-  std::atomic<uint64_t> deadline_bits{0u};
+  // perf: compositor-only ticks have no app answer. keep idle compilation eligible between taps.
+  std::atomic<uint64_t> producer_frame{0u};
   std::atomic<uint64_t> interval_bits{0u};
   std::atomic<uint32_t> tick_wake{0u};
   // Even-odd seqlock sequence guarding coherent (frame_number, display_time_bits) snapshots.
@@ -95,9 +96,6 @@ struct alignas(64) FrameRecord {
 
   double loadDisplayTimeMs() const noexcept {
     return bitsToDouble(display_time_bits.load(std::memory_order_acquire));
-  }
-  double loadDeadlineMs() const noexcept {
-    return bitsToDouble(deadline_bits.load(std::memory_order_acquire));
   }
   double loadIntervalMs() const noexcept {
     return bitsToDouble(interval_bits.load(std::memory_order_acquire));
@@ -140,7 +138,7 @@ static_assert(kShellDragStartOffset == 264);
 inline constexpr size_t kFramePageBytes = kShellDragStartOffset + sizeof(uint64_t);
 static_assert(offsetof(FrameRecord, frame_number) == 16);
 static_assert(offsetof(FrameRecord, display_time_bits) == 24);
-static_assert(offsetof(FrameRecord, deadline_bits) == 32);
+static_assert(offsetof(FrameRecord, producer_frame) == 32);
 static_assert(offsetof(FrameRecord, interval_bits) == 40);
 static_assert(offsetof(FrameRecord, tick_wake) == 48);
 static_assert(offsetof(FrameRecord, publish_seq) == 52);

@@ -497,6 +497,11 @@ class FrameProgram {
   FrameProgram(const FrameProgram&) = delete;
   FrameProgram& operator=(const FrameProgram&) = delete;
 
+  static bool clearsOnly(const std::vector<Layer>& rows) {
+    return rows.size() >= 2 && rows.front().fields[kKind] == kGroupLayer &&
+           invisibleEnd(rows, 0, rows.size()) == rows.size() - 1;
+  }
+
   // encodes the layers into the target texture (width by height pixels, usable as a copy
   // source and a texture binding), clearing it. textures[i] is the backing of layers[i], null to skip it. a group draws
   // the rows up to its end into an offscreen around its bounds, blurs it for a blur group,
@@ -523,8 +528,7 @@ class FrameProgram {
     staging_.clear();
     materialOps_.clear();
     backdropTrackers_.clear();
-    backdropMaxDepth_.clear();
-    nextBackdropSlot_ = 0;
+    backdropExtents_.clear();
     inkRows_.clear();
     displacementOps_.clear();
     colorMatrixOps_.clear();
@@ -600,9 +604,9 @@ class FrameProgram {
     for (const Op& op : ops_) {
       if (op.material >= 0) {
         const MaterialOp& m = materialOps_[op.material];
-        const int minDepth =
-            m.backdropSlot < backdropMaxDepth_.size() ? backdropMaxDepth_[m.backdropSlot] : 0;
-        glass_.encode(encoder, m.ordinal, m.backdropSlot, minDepth, m.generation, *m.material,
+        const GlassExtent extent =
+            m.backdropSlot < backdropExtents_.size() ? backdropExtents_[m.backdropSlot] : GlassExtent{};
+        glass_.encode(encoder, m.ordinal, m.backdropSlot, extent, m.generation, *m.material,
                       layers[m.row].fields, m.affine, m.clip, m.under, m.underTexture, m.underX,
                       m.underY, m.into, m.width, m.height,
                       {m.scratch.texture, m.scratch.view, m.scratch.width, m.scratch.height}, m.layered,
@@ -927,6 +931,27 @@ class FrameProgram {
     bool active() const { return rect[2] > 0.0f && rect[3] > 0.0f; }
   };
 
+  static size_t groupEnd(const std::vector<Layer>& layers, size_t group, size_t end,
+                         bool keepMaterials = false) {
+    int depth = 1;
+    for (size_t at = group + 1; at < end; at++) {
+      const double kind = layers[at].fields[kKind];
+      if (kind == kGroupLayer) ++depth;
+      else if (kind == kGroupEnd && --depth == 0) return at;
+      else if (keepMaterials && kind == kMaterialLayer) return group;
+    }
+    return end;
+  }
+
+  // perf: a hidden surface drops its final quad. skip building and blurring the
+  // whole surface on tab switches unless another layer could use its ink or capture.
+  static size_t invisibleEnd(const std::vector<Layer>& layers, size_t at, size_t end) {
+    const auto& layer = layers[at];
+    if (layer.fields[kTexture] == kSurfaceGroup && layer.fields[kOpacity] <= 0 && !shadowed(layer))
+      return groupEnd(layers, at, end, true);
+    return at;
+  }
+
   // the rows from `at` up to `end` (or their group's end) into `target`, as passes in ops_;
   // `scissor` is in surface pixels
   void build(const std::vector<Layer>& layers, const std::vector<WGPUTextureView>& textures, size_t& at,
@@ -950,6 +975,10 @@ class FrameProgram {
         material(current, at, target, scissor, cut);
       } else if (kind == kGroupLayer) {
         const double effect = layer.fields[kTexture];
+        if (const size_t close = invisibleEnd(layers, at, end); close != at) {
+          at = close;
+          continue;
+        }
         if (effect == kBlurGroup && layer.fields[kEffectParams] <= 0.0 &&
             layer.fields[kOpacity] == 1.0 && layer.fields[kShadowSigma] == 0.0 &&
             layer.fields[kShadowColor + 3] == 0.0 && layer.fields[kRecolor + 10] <= 0.0 &&
@@ -966,17 +995,11 @@ class FrameProgram {
           std::array<uint32_t, 4> childScissor{};
           Cut childCut{};
           if (passthroughClipDifferenceGroup(layer, scissor, target, childScissor, childCut)) {
-            ++at;
             if (childScissor[2] == 0 || childScissor[3] == 0) {
-              int depth = 1;
-              while (at < end && depth > 0) {
-                const double k = layers[at].fields[kKind];
-                if (k == kGroupLayer) ++depth;
-                else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
-                ++at;
-              }
+              at = groupEnd(layers, at, end);
               continue;
             }
+            ++at;
             const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
             if (passClear) current.clear = false;
             else flush();
@@ -987,17 +1010,11 @@ class FrameProgram {
         if (effect == kPlainGroup && (!reading_[at] || !target.reads || target.reads == target.view)) {
           std::array<uint32_t, 4> childScissor{};
           if (passthroughPlainGroup(plainGroupQuad(layer), scissor, childScissor)) {
-            ++at;
             if (childScissor[2] == 0 || childScissor[3] == 0) {
-              int depth = 1;
-              while (at < end && depth > 0) {
-                const double k = layers[at].fields[kKind];
-                if (k == kGroupLayer) ++depth;
-                else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
-                ++at;
-              }
+              at = groupEnd(layers, at, end);
               continue;
             }
+            ++at;
             const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
             if (passClear) current.clear = false;
             else flush();
@@ -1029,14 +1046,8 @@ class FrameProgram {
             effect != kClipDifferenceGroup)
           seeds_[target.seed].whole = true;
         if (effect == kBackdropFilterGroup) {
-          const size_t group = at++;
-          int depth = 1;
-          while (at < end && depth > 0) {
-            const double k = layers[at].fields[kKind];
-            if (k == kGroupLayer) ++depth;
-            else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
-            ++at;
-          }
+          const size_t group = at;
+          at = groupEnd(layers, group, end);
           const std::array<uint32_t, 4> bounds = groupBounds(layer, 0);
           const std::array<uint32_t, 4> srcRect = local(target, bounds);
           const double bSigma = layer.fields[kEffectParams];
@@ -1631,23 +1642,22 @@ class FrameProgram {
       return;
     }
     placement(layer, scissor, m.affine, m.clip);
-    int halo = 0, depth = 0;
-    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area, &halo,
-                     &depth))
+    double halo = 0;
+    int depth = 0;
+    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area, halo, depth))
       return;
     if (cut.active() && m.area[2] > cut.rect[0] && m.area[0] < cut.rect[0] + cut.rect[2] &&
         m.area[3] > cut.rect[1] && m.area[1] < cut.rect[1] + cut.rect[3]) {
       m.layered = true;
     }
-    // share one full-screen blur pyramid across non-overlapping uikit glasses over the same
+    // share one blur pyramid across non-overlapping uikit glasses over the same
     // underTexture whenever nothing drawn since that pyramid's capture enters this glass's support
     if (m.material->variable.empty()) {
       auto& tracker = backdropTrackers_[m.underTexture];
-      bool canReuse = !backdropMaxDepth_.empty() && tracker.slot < backdropMaxDepth_.size() &&
-                      tracker.generation != 0 && !tracker.dirtyAll;
+      bool canReuse = tracker.slot < backdropExtents_.size() && tracker.generation != 0 && !tracker.dirtyAll;
       if (canReuse) {
-        const int rl = m.area[0] - halo, rt = m.area[1] - halo;
-        const int rr = m.area[2] + halo, rb = m.area[3] + halo;
+        const double rl = m.area[0] - halo, rt = m.area[1] - halo;
+        const double rr = m.area[2] + halo, rb = m.area[3] + halo;
         for (const auto& d : tracker.dirty) {
           if (d[0] < rr && d[2] > rl && d[1] < rb && d[3] > rt) {
             canReuse = false;
@@ -1659,15 +1669,18 @@ class FrameProgram {
         m.backdropSlot = tracker.slot;
         m.generation = tracker.generation;
       } else {
-        m.backdropSlot = nextBackdropSlot_++;
+        m.backdropSlot = backdropExtents_.size();
         m.generation = generation;
         tracker.slot = m.backdropSlot;
         tracker.generation = m.generation;
         tracker.dirtyAll = false;
         tracker.dirty.clear();
-        backdropMaxDepth_.push_back(0);
+        backdropExtents_.emplace_back();
       }
-      if (depth > backdropMaxDepth_[m.backdropSlot]) backdropMaxDepth_[m.backdropSlot] = depth;
+      auto& extent = backdropExtents_[m.backdropSlot];
+      extent.depth = std::max(extent.depth, depth);
+      extent.right = std::max(extent.right, m.area[2] + halo);
+      extent.bottom = std::max(extent.bottom, m.area[3] + halo);
     }
     markTargetDirty(m.target, m.area);
     // what it samples: a variable blur its crop of its own target's reads or of its group's
@@ -2442,8 +2455,7 @@ class FrameProgram {
   // this encode's material rows and what they read
   std::vector<MaterialOp> materialOps_;
   std::unordered_map<WGPUTexture, BackdropTracker> backdropTrackers_;
-  std::vector<int> backdropMaxDepth_;
-  size_t nextBackdropSlot_ = 0;
+  std::vector<GlassExtent> backdropExtents_;
   std::unordered_map<uint32_t, size_t> inkRows_;
   std::vector<DisplacementOp> displacementOps_;
   const GlassMaterials* materials_ = nullptr;

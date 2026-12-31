@@ -80,6 +80,11 @@ constexpr int kGlassBlockFloats = 384;
 constexpr uint64_t kGlassBlockBytes = kGlassBlockFloats * sizeof(float);
 constexpr int kGlassUniformFloats = kGlassBlockFloats - 32;
 
+struct GlassExtent {
+    double right = 0, bottom = 0;
+    int depth = 0;
+};
+
 // the composite under a presentation level, which its glass reads. the caller owns the texture
 // and bumps `generation` whenever its pixels change; the pyramids are the program's
 struct GlassBackdrop {
@@ -231,8 +236,8 @@ class GlassProgram {
         return source(effect, shape).layout;
     }
 
-    // the pyramid's capture factor and required depth for `glass`, without encoding
-    bool backdropSpec(const GlassDraw& glass, double& factor, int& depth) {
+    // the furthest sample beyond the drawn area in device pixels, and how many levels it reads
+    bool backdropSpec(const GlassDraw& glass, double& halo, int& depth) {
         using namespace peach_glass_input;
         const double* in = glass.in;
         if (in[kInShapeArrow] != 0) return false;
@@ -260,8 +265,14 @@ class GlassProgram {
             if (idx < cornersOffset + 4) return static_cast<double>(static_cast<float>(values[radiusOffset]));
             return static_cast<double>(static_cast<float>(values[idx - 4]));
         };
-        factor = in[kInCapture + 2];
+        const double factor = in[kInCapture + 2];
         depth = sampledDepthFor(materialRadiusBound(parameter));
+        const double shift = std::max({std::abs(parameter("refr")), std::abs(parameter("refr", 2)),
+                                       std::abs(parameter("bleed"))});
+        const double* m = glass.matrix;
+        const double scale = std::max(std::abs(m[0]) + std::abs(m[1]), std::abs(m[3]) + std::abs(m[4]));
+        // refraction, capture, 4.43-texel reduction taps and bilinear sampling at the deepest level
+        halo = shift * scale + 4.0 + (depth <= 1 ? factor : 5.5 * factor * (1 << (depth - 1)));
         return factor > 0;
     }
 
@@ -270,7 +281,7 @@ class GlassProgram {
     // an input this program does not draw: a popover arrow
     bool encode(WGPUCommandEncoder encoder, WGPUTexture target, WGPUTextureView targetView,
                 uint32_t width, uint32_t height, const GlassDraw& glass, GlassBackdrop& backdrop,
-                int minDepth = 0) {
+                const GlassExtent& extent) {
         using namespace peach_glass_input;
         const double* in = glass.in;
         if (in[kInShapeArrow] != 0 || !backdrop.view) return false;
@@ -317,10 +328,18 @@ class GlassProgram {
                 field = sampledField(in, parameter);
                 if (!field) break;
             }
-            const double radiusBound = materialRadiusBound(parameter);
             const double* capture = in + kInCapture;
-            const GlassBackdrop::Pyramid* pyramid = current(
-                    backdrop, capture[2], capture[3], std::max(sampledDepthFor(radiusBound), minDepth));
+            const int depth = extent.depth;
+            // perf: trim the shared scroll backdrop to its readers. exact halves keep the texel
+            // grid and normalized coordinates unchanged through every reduction and atlas lookup.
+            const auto span = [&](uint32_t size, double needed) {
+                const int unit = 1 << (std::max(depth, 7) - 1);
+                int n = (static_cast<int>(std::ceil(size / capture[2])) + unit - 1) & ~(unit - 1);
+                while (n % (1 << depth) == 0 && 0.5 * n * capture[2] >= needed) n /= 2;
+                return n;
+            };
+            const GlassBackdrop::Pyramid* pyramid = current(backdrop, capture[2], capture[3], depth,
+                    span(backdrop.width, extent.right), span(backdrop.height, extent.bottom));
 
             // the lod clamp of the glass's own capture, whose chain halves to a texel, and its
             // uv over the shared pyramid's padded level0
@@ -994,32 +1013,24 @@ class GlassProgram {
     }
 
     // LevelBackdrops::pyramid: the backdrop's pyramid at `factor` device pixels per texel and
-    // capture tap `tap`, current with its generation through `depth` levels; a sized one
-    // (VariableBlur's) is `width` by `height` texels captured from (x, y)
+    // capture tap `tap`, current with its generation through `depth` levels from (x, y)
     const GlassBackdrop::Pyramid* current(GlassBackdrop& backdrop, double factor, double tap, int depth,
-                                          int width = 0, int height = 0, double x = 0, double y = 0) {
+                                          int width, int height, double x = 0, double y = 0) {
         using namespace peach_glass_input;
         auto& pyramids = backdrop.pyramids;
         auto found = std::find_if(pyramids.begin(), pyramids.end(), [&](const GlassBackdrop::Pyramid& entry) {
             return entry.factor == factor && entry.tap == tap && entry.x == x && entry.y == y &&
-                   (!width || (entry.width == width && entry.height == height && entry.depth == depth));
+                   entry.width == width && entry.height == height && entry.depth == depth;
         });
-        if (found != pyramids.end() && found->depth < depth) {
-            releasePyramid(*found);
-            pyramids.erase(found);
-            found = pyramids.end();
-        }
         if (found == pyramids.end()) {
-            // sizes halve exactly through six reductions, so a deeper lookup later rarely rebuilds
-            const int unit = 1 << (std::max(depth, 7) - 1);
             GlassBackdrop::Pyramid made;
             made.factor = factor;
             made.tap = tap;
             made.depth = depth;
             made.x = x;
             made.y = y;
-            made.width = width ? width : (static_cast<int>(std::ceil(backdrop.width / factor)) + unit - 1) & ~(unit - 1);
-            made.height = height ? height : (static_cast<int>(std::ceil(backdrop.height / factor)) + unit - 1) & ~(unit - 1);
+            made.width = width;
+            made.height = height;
             made.generation = backdrop.generation - 1;
             if (pyramids.size() >= 2) {
                 releasePyramid(pyramids.front());
@@ -1073,17 +1084,19 @@ class GlassProgram {
         GlassGeometry g = whole(split * p.width, split * p.height, split * p.width, split * p.height);
         g.invA[0] = 1.0f / backdrop.width;
         g.invA[1] = 1.0f / backdrop.height;
+        // perf: capture and reductions cover their targets. skip loading last
+        // frame's pixels on scroll, except where the atlas holds earlier levels.
         // backdrop.view belongs to the caller for this encode only, so keep its bind group ephemeral
         draw(p.twice ? p.twiceView : p.level0View, GlassEffect::kCapture, GlassShape::kSingle,
              WGPUTextureFormat_RGBA8Unorm, Blend::kReplace, g, capture, 4, backdrop.view, nullptr, nullptr, nullptr,
-             false, false);
+             true, false);
         if (p.twice) {
             const double halved[4] = {0, 0, 2, 0};
             GlassGeometry hg = whole(p.width, p.height, p.width, p.height);
             hg.invA[0] = 0.5f / p.width;
             hg.invA[1] = 0.5f / p.height;
             draw(p.level0View, GlassEffect::kCapture, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm,
-                 Blend::kReplace, hg, halved, 4, p.twiceView, nullptr, nullptr, nullptr, false);
+                 Blend::kReplace, hg, halved, 4, p.twiceView, nullptr, nullptr, nullptr, true);
         }
         // p.rects are fixed for this pyramid's lifetime, so the unused bottom half of p.atlas only
         // needs zeroing once on allocation; depth == 2 covers the entire atlas in one pass.
@@ -1123,7 +1136,7 @@ class GlassProgram {
             WGPUTexture level = p.levels[i - 1];
             WGPUTextureView view = p.levelViews[i - 1];
             draw(view, GlassEffect::kDownsample, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace,
-                 dg, sizes, 4, prevView, nullptr, nullptr, nullptr, false);
+                 dg, sizes, 4, prevView, nullptr, nullptr, nullptr, true);
             WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             from.texture = level;
             WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;

@@ -504,6 +504,7 @@ class LayerTree {
   uint64_t errors() const { return errors_; }
   // the layers the tree holds, the frame layer among them
   size_t layers() const { return layers_.size(); }
+  bool frameOnly() const { return layers_.size() == 1 && layers_.contains(kFrameLayer); }
   bool model(uint32_t id, LayerModel& out) const {
     const auto found = layers_.find(id);
     if (found == layers_.end()) return false;

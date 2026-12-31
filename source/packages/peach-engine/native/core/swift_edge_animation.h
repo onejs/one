@@ -450,6 +450,11 @@ void retire(peach_node node);
 // a removed view still drawing its exit at its last frame
 bool exiting(peach_node node);
 
+// commits count up, so a leaving view can tell the animated sizes and paddings already running
+// when it was removed from those that started later. zero when `node` is not leaving
+uint64_t leftAt(peach_node node);
+void eachDimension(void (*visit)(peach_node node, uint64_t started));
+
 // one display tick on the controls clock; true while a channel moves
 bool frame(double now, bool missedDisplay = false);
 bool hasFiniteMotion(bool (*visible)(peach_node));

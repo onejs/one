@@ -1,8 +1,8 @@
 # One
 
-The fastest cross-platform framework: native apps and the web from one binary.
+One is a React framework for websites, web apps and native apps. You write HTML, CSS and React. On the web it renders ordinary DOM, with static pages, server rendering and API routes. On iOS, macOS, Android and Linux the same pages run as native apps with real system controls and no WebView.
 
-One runs React on its own engine. Apps compile to machine code on Bun's ahead-of-time engine, combine real UIKit, SwiftUI, AppKit, Material 3 / Compose, and GTK controls with HTML/CSS, Skia 2D Canvas, and WGSL shaders across iOS, macOS, Android, and Linux, reach native OS APIs directly, and ship the same code to the web.
+Use it for the web alone with `native: false`, or build the web and native apps from one codebase. It works with any backend and does not need Tamagui or a sync engine.
 
 [Website](https://onestack.dev) · [Documentation](https://onestack.dev/docs) · [Quick start](packages/one/docs/quick-start.md)
 

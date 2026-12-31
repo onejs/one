@@ -154,7 +154,8 @@ export type TestCase = {
 export type Expectation = {
   toBe(expected: unknown): void
   toEqual(expected: unknown): void
-  toExist(): Promise<void>
-  toHaveCount(expected: number): Promise<void>
-  toHaveText(expected: string): Promise<void>
+  // with `timeoutMs`, looks again until it holds or that long has passed
+  toExist(options?: { timeoutMs?: number }): Promise<void>
+  toHaveCount(expected: number, options?: { timeoutMs?: number }): Promise<void>
+  toHaveText(expected: string, options?: { timeoutMs?: number }): Promise<void>
 }

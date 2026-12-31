@@ -831,8 +831,7 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, doubl
   const double intervalMs = loop->displayIntervalMs > 0
                                 ? loop->displayIntervalMs
                                 : (previous < displayTimeMs ? displayTimeMs - previous : 1000.0 / 60.0);
-  const uint64_t frame = loop->clock.begin(
-      displayTimeMs, loop->fixed ? 0.0 : displayTimeMs + intervalMs * 0.85, intervalMs);
+  const uint64_t frame = loop->clock.begin(displayTimeMs, intervalMs);
   loopAdvance(loop, displayTimeMs);
   // 1. the host's deliveries, then (with javascript) the app's frame callbacks,
   // the framework's frame turn and the runtime turn

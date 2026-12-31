@@ -1429,12 +1429,19 @@ public:
         sk_sp<SkImage> base;
         uint32_t generation = 0;
         SkColor4f scrim = {0, 0, 0, 0};
+        uint32_t baseId = 0;
+        SkISize size = SkISize::MakeEmpty();
         std::vector<Shared> pyramids;
         // refraction blurs of the whole base, by radii, scales and appearance
         std::vector<std::pair<std::array<double, 5>, sk_sp<SkImage>>> blurs;
     };
 
-    void frame() { active_ = -1; }
+    void frame() {
+        // perf: only the active level needs the full-screen image. its id and size
+        // suffice to reuse the blurs and pyramids between frames.
+        if (active_ >= 0) levels_[active_].base.reset();
+        active_ = -1;
+    }
     void clear() {
         levels_.clear();
         active_ = -1;
@@ -1456,24 +1463,25 @@ public:
     // generation moves sits over exactly this base
     void base(SkSurface* surface, int level, sk_sp<SkImage> image, const SkIRect* changed,
               bool repainted) {
+        this->frame();
         const uintptr_t id = reinterpret_cast<uintptr_t>(surface);
         auto found = std::find_if(levels_.begin(), levels_.end(), [&](const Level& entry) {
             return entry.surface == id && entry.level == level;
         });
         if (!image) {
             if (found != levels_.end()) levels_.erase(found);
-            active_ = -1;
             return;
         }
         if (found == levels_.end()) {
             levels_.push_back({id, level, nullptr, 0, {}});
             found = std::prev(levels_.end());
         }
-        if (found->base && (found->base->width() != image->width() ||
-                            found->base->height() != image->height())) {
+        if (found->size != image->dimensions()) {
             found->pyramids.clear();
+            found->size = image->dimensions();
         }
-        if (repainted || found->base.get() != image.get()) {
+        if (repainted || found->baseId != image->uniqueID()) {
+            found->baseId = image->uniqueID();
             found->blurs.clear();
             for (Shared& shared : found->pyramids) {
                 if (changed) shared.dirty.join(*changed);

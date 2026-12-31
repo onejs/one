@@ -1,7 +1,8 @@
-import { deepStrictEqual, strictEqual } from 'node:assert'
+import { AssertionError, deepStrictEqual, strictEqual } from 'node:assert'
 import { describeAccessibility } from './accessibility'
 import { testTargets } from './types'
 import type {
+  Clock,
   Driver,
   Expectation,
   Locator,
@@ -38,6 +39,10 @@ type TestSession = {
 }
 const sessionKey = Symbol.for('one.test.session')
 const roleDiagnostics = new WeakMap<Locator, () => Promise<string>>()
+const sources = new WeakMap<
+  Locator,
+  { selector: Selector; clock: Clock; virtual: boolean }
+>()
 
 export function testSession(session?: TestSession): TestSession {
   const globals: typeof globalThis & { [sessionKey]?: TestSession } = globalThis
@@ -77,6 +82,7 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
       text: () => driver.text(selector),
     }
     selectors.set(node, selector)
+    sources.set(node, { selector, clock: driver.clock, virtual: target === 'headless' })
     if ('role' in selector) {
       roleDiagnostics.set(node, async () => {
         const { role, name } = selector
@@ -265,21 +271,61 @@ function isLocator(value: unknown): value is Locator {
   )
 }
 
+function explain(error: Error, note: string) {
+  const stack = error.stack
+  error.message += '\n' + note
+  if (stack) error.stack = stack + '\n' + note
+}
+
+// headless time is virtual, so a wait costs the same frames on every run. elsewhere the reads count too
+async function within(
+  locator: Locator,
+  timeoutMs: number,
+  assertion: (locator: Locator) => Promise<void>,
+) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
+    throw new RangeError('Use a finite, nonnegative timeoutMs')
+  const source = sources.get(locator)
+  if (!source) throw new Error('Use a locator from this test app')
+  const { selector, clock, virtual } = source
+  const start = performance.now()
+  let waited = 0
+  for (;;) {
+    try {
+      return await assertion(locator)
+    } catch (error) {
+      if (!virtual) waited = performance.now() - start
+      if (waited >= timeoutMs) {
+        if (error instanceof Error) {
+          const last =
+            error instanceof AssertionError
+              ? `, last found ${JSON.stringify(error.actual)}`
+              : ''
+          explain(error, `Waited ${timeoutMs} ms for ${JSON.stringify(selector)}${last}`)
+        }
+        throw error
+      }
+    }
+    const step = Math.min(virtual ? 1000 / 60 : 50, timeoutMs - waited)
+    await clock.advance(step)
+    waited += step
+  }
+}
+
 export function expect(actual: unknown): Expectation {
-  async function assertLocator(assertion: (locator: Locator) => Promise<void>) {
+  async function assertLocator(
+    assertion: (locator: Locator) => Promise<void>,
+    { timeoutMs = 0 }: { timeoutMs?: number } = {},
+  ) {
     if (!isLocator(actual)) throw new TypeError('Expected a One test locator')
     try {
-      await assertion(actual)
+      await (timeoutMs === 0 ? assertion(actual) : within(actual, timeoutMs, assertion))
     } catch (error) {
       if (error instanceof Error) {
         const diagnostic = await roleDiagnostics
           .get(actual)?.()
           .catch(() => undefined)
-        if (diagnostic) {
-          const stack = error.stack
-          error.message += '\n' + diagnostic
-          if (stack) error.stack = stack + '\n' + diagnostic
-        }
+        if (diagnostic) explain(error, diagnostic)
       }
       throw error
     }
@@ -287,17 +333,17 @@ export function expect(actual: unknown): Expectation {
   return {
     toBe: (expected: unknown) => strictEqual(actual, expected),
     toEqual: (expected: unknown) => deepStrictEqual(actual, expected),
-    toExist: () =>
+    toExist: (options) =>
       assertLocator(async (locator) => {
         strictEqual(await locator.count(), 1, 'Expected exactly one matching element')
-      }),
-    toHaveCount: (expected) =>
+      }, options),
+    toHaveCount: (expected, options) =>
       assertLocator(async (locator) => {
         strictEqual(await locator.count(), expected)
-      }),
-    toHaveText: (expected) =>
+      }, options),
+    toHaveText: (expected, options) =>
       assertLocator(async (locator) => {
         strictEqual(await locator.text(), expected)
-      }),
+      }, options),
   }
 }

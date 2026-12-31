@@ -4,8 +4,18 @@ import { controlSelectionCss } from '../../one-v3/src/style/controlSelection'
 import { routeBuildKey } from './webServerContract'
 import type { WebClientAssets } from './types'
 import type { WebServerBuild } from './webServerContract'
+import type { PageRoute } from '@one/route-manifest'
 
 export const spaDocumentPath = '/__one/spa.html'
+
+// an spa page whose +ssg layouts a static export renders
+export function hasStaticShell({ mode, layouts }: PageRoute) {
+  return mode === 'spa' && layouts.some(({ mode }) => mode === 'ssg')
+}
+
+export function hasOnePath({ segments }: PageRoute) {
+  return !segments.some((segment) => 'optional' in segment || segment.kind === 'notFound')
+}
 
 type DocumentAssets = Pick<WebServerBuild['routeToBuildInfo'][string], 'preloads' | 'css'>
 
@@ -16,6 +26,7 @@ function escapeAttribute(value: string) {
 export function mapSpaDocuments(
   info: WebServerBuild,
   documents?: Map<string, DocumentAssets | undefined>,
+  staticExport = false,
 ) {
   let found = false
   for (const route of info.manifest.pages) {
@@ -23,7 +34,9 @@ export function mapSpaDocuments(
       route.slot ||
       route.intercept ||
       route.mode !== 'spa' ||
-      route.layouts.some(({ mode }) => mode === 'ssg' || mode === 'ssr')
+      (staticExport
+        ? hasStaticShell(route) && hasOnePath(route)
+        : route.layouts.some(({ mode }) => mode === 'ssg' || mode === 'ssr'))
     ) {
       continue
     }

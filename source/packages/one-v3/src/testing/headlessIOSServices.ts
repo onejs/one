@@ -1,12 +1,15 @@
 import type { FileDirectories } from '../platform/file-system/contracts'
 import type { OneSDKHandle } from '../platform/sdk/handle'
 import type { OneSDKValue, SDKNative } from '../platform/sdk/wireContract'
+import type { SecureStoreDriver } from '../platform/secure-store/nativeSecureStore'
+import type { SecureStoreOptions } from '../platform/secure-store/types'
 import type { OneAdaptive } from '../platform/specs/OneAdaptive.nitro'
 import type { OneFileSystem } from '../platform/specs/OneFileSystem.nitro'
 import type { OneHaptics } from '../platform/specs/OneHaptics.nitro'
 import type { OneNetwork } from '../platform/specs/OneNetwork.nitro'
 import type { OneNotifications } from '../platform/specs/OneNotifications.nitro'
 import type { OneScreenCapture } from '../platform/specs/OneScreenCapture.nitro'
+import type { OneSecureStore } from '../platform/specs/OneSecureStore.nitro'
 import type { OneUpdates } from '../platform/specs/OneUpdates.nitro'
 import type { TestEvent } from './types'
 import type { PeachDevice, StorageHost } from '@one/runtime/web/coreContract'
@@ -213,8 +216,27 @@ export function headlessIOSServices(
     performAndroidHaptics() {},
   }
 
+  const secrets = new Map<string, string>()
+  const secret = (key: string, options: SecureStoreOptions) => {
+    if (options.requireAuthentication || options.accessGroup !== undefined)
+      throw new Error(
+        'Headless iOS SecureStore has no authentication or access groups. Test those on a device',
+      )
+    return JSON.stringify([options.keychainService ?? '', key])
+  }
+  const secureStore: SecureStoreDriver & Pick<OneSecureStore, 'name'> = {
+    name: 'OneSecureStore',
+    getItemSync: (key, options) => secrets.get(secret(key, options)),
+    setItemSync: (key, value, options) => void secrets.set(secret(key, options), value),
+    deleteItemSync: (key, options) => void secrets.delete(secret(key, options)),
+    getItem: async (key, options) => secureStore.getItemSync(key, options),
+    setItem: async (key, value, options) => secureStore.setItemSync(key, value, options),
+    deleteItem: async (key, options) => secureStore.deleteItemSync(key, options),
+  }
+
   return {
     createHybridObject(name: string) {
+      if (name === 'OneSecureStore') return secureStore
       if (name === 'OneSDK') return sdk
       if (name === 'OneFileSystem') return fileSystem
       if (name === 'OneScreenCapture') return screenCapture

@@ -258,24 +258,11 @@ half liquidGlassMergeContour(float dist, float2 normal) {
 }
 
 
-half3 sampleBackdrop(float2 sampleCoord) {
-  float2 outsideVec = max(max(iVisibleMin - sampleCoord, sampleCoord - iVisibleMax), float2(0.0));
-  float outsideDist = length(outsideVec);
-  half3 sampled = bg.eval(sampleCoord).rgb;
-  if (outsideDist <= 0.0) {
-    return sampled;
-  }
+)softglass";
 
-  float outsideWeight = 1.0 - smoothstep(0.0, max(iCapturePadding, 1.0), outsideDist) * 0.65;
-  half3 clamped = bg.eval(clamp(sampleCoord, iVisibleMin, iVisibleMax)).rgb;
-  return mix(clamped, sampled, half(outsideWeight));
-}
+constexpr const char* kFace = R"softglass(
 
-half3 contourPage(float2 pixelCoord, float outside, float2 p, float2 halfSize) {
-  float2 corner = halfSize - float2(cornerRadiusAt(p));
-  float2 toEdge = p - clamp(p, -corner, corner);
-  float2 normal = length(toEdge) > 0.001 ? normalize(toEdge) : float2(0.0);
-  if (iContinuousCorners > 0.5 || iArrowProfile.x > 0.0) normal = glassShape(p, halfSize).yz;
+half3 contourPage(float2 pixelCoord, float outside, float2 normal, float2 halfSize) {
   half3 page = sharpBg.eval(pixelCoord).rgb;
   if (iContourHighlight.x > 0.0) {
     float width = max(abs(normal.x) + abs(normal.y), 0.001);
@@ -307,34 +294,6 @@ half3 contourPage(float2 pixelCoord, float outside, float2 p, float2 halfSize) {
 }
 
 
-half4 liquidGlassBackdropScheme(
-  float2 size,
-  float2 screenPixelPos,
-  float2 localToPixelX,
-  float2 localToPixelY,
-  float lightAppearance
-) {
-  half3 surfaceTotal = half3(0.0);
-  for (int sy = 0; sy < 3; sy++) {
-    for (int sx = 0; sx < 3; sx++) {
-      float2 grid = float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371);
-      float2 local = fract(grid) * size;
-      if (iHasSharedMaterialProbe > 0.5) {
-        surfaceTotal += materialProbeBg.eval(
-          fract(grid) * iSharedMaterialProbeSize
-        ).rgb;
-      } else {
-        surfaceTotal += sampleBackdrop(
-          screenPixelPos + local.x * localToPixelX + local.y * localToPixelY
-        );
-      }
-    }
-  }
-  half3 mean = surfaceTotal * half(1.0 / 9.0);
-  return half4(mean, half(1.0));
-}
-
-
 half4 main(float2 fragCoord) {
   float2 halfSize = iSize * 0.5;
   float2 localCoord = fragCoord;
@@ -342,7 +301,8 @@ half4 main(float2 fragCoord) {
 
   float cornerR = cornerRadiusAt(localCoord - halfSize);
   float2 q = abs(localCoord - halfSize) - halfSize + float2(cornerR);
-  float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR;
+  float ownDist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR;
+  float dist = ownDist;
   float3 continuousShape = float3(dist, 0, 0);
   if (iContinuousCorners > 0.5 || iArrowProfile.x > 0.0) {
     continuousShape = glassShape(localCoord - halfSize, halfSize);
@@ -355,7 +315,6 @@ half4 main(float2 fragCoord) {
 )softglass"
     // ownership uses the same field for this shape and its peers.
 R"softglass(
-    float ownDist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR;
     float2 ownNormal = liquidGlassRRectNormal(localCoord - halfSize, halfSize, cornerR);
     float2 mergeGradient = float2(0.0);
     bool started = false;
@@ -396,9 +355,6 @@ R"softglass(
   if (mask <= 0.0) {
     if (iMergeCount > 0.0) return half4(0.0, 0.0, 0.0, liquidGlassMergeContour(dist, mergeNormal));
     if (!contourRing || dist >= 2.2 * pixelWidth) return half4(0.0);
-    return half4(contourPage(
-      iScreenPixelPos + fragCoord.x * iLocalToPixelX + fragCoord.y * iLocalToPixelY,
-      dist / pixelWidth, localCoord - halfSize, halfSize), 1.0);
   }
 
   float2 innerHalfSize = halfSize - float2(cornerR);
@@ -408,18 +364,23 @@ R"softglass(
   float edgeLen = length(toEdge);
   float2 surfaceNormal = (edgeLen > 0.001) ? normalize(toEdge) : float2(0.0);
   if (iContinuousCorners > 0.5 || iArrowProfile.x > 0.0) surfaceNormal = continuousShape.yz;
+)softglass"
+  // perf: keep the original contour normal across the merge. evaluating the popover
+  // outline again in each edge branch duplicated its full distance calculation.
+R"softglass(
+  float2 contourNormal = surfaceNormal;
+  if (mask <= 0.0) {
+    return half4(contourPage(
+      iScreenPixelPos + fragCoord.x * iLocalToPixelX + fragCoord.y * iLocalToPixelY,
+      dist / pixelWidth, contourNormal, halfSize), 1.0);
+  }
   if (merged) {
     edgeLen = 1.0;
     surfaceNormal = mergeNormal;
   }
 
-  half4 surfaceProbe = liquidGlassBackdropScheme(
-    iSize,
-    iScreenPixelPos,
-    iLocalToPixelX,
-    iLocalToPixelY,
-    iLightAppearance
-  );
+  half3 localMean;
+  half3 surfaceProbe = liquidGlassBackdropScheme(localMean);
   float lightScheme = iLightAppearance;
   float lightMaterial = iAdaptiveContrast * iMeasuredTransfer * lightScheme;
   float lightSurface = lightMaterial * smoothstep(
@@ -558,20 +519,7 @@ R"softglass(
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
-  half darkSurfaceLuma = darkLuma;
-  if (iDarkContextLean > 0.0) {
-    half3 leanTotal = half3(0.0);
-    for (int sy = 0; sy < 3; sy++) {
-      for (int sx = 0; sx < 3; sx++) {
-        float2 leanLocal =
-          fract(float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371)) * iSize;
-        leanTotal += sampleBackdrop(
-          iScreenPixelPos + leanLocal.x * iLocalToPixelX + leanLocal.y * iLocalToPixelY
-        );
-      }
-    }
-    darkSurfaceLuma = dot(leanTotal * half(1.0 / 9.0), LUMA709);
-  }
+  half darkSurfaceLuma = iDarkContextLean > 0.0 ? dot(localMean, LUMA709) : darkLuma;
   half lightLuma = darkLuma;
   half lightCurveIn =
     lightLuma + half(iDarkContextLean) * (half(1.0) - half(foldMix)) *
@@ -793,7 +741,7 @@ R"softglass(
   alpha += iRefractionInset * 0.0;
   if (contourRing && alpha < 1.0) {
     return half4(finalColor * half(alpha) +
-        contourPage(pixelCoord, dist / pixelWidth, p, halfSize) * half(1.0 - alpha), 1.0);
+        contourPage(pixelCoord, dist / pixelWidth, contourNormal, halfSize) * half(1.0 - alpha), 1.0);
   }
   if (iMergeCount > 0.0 && alpha < 1.0) {
     return half4(finalColor * half(alpha),
@@ -806,7 +754,8 @@ R"softglass(
 
 inline sk_sp<SkRuntimeEffect> effect() {
     static const sk_sp<SkRuntimeEffect> compiled = peach_uikit_glass::compile(
-            std::string(peach_uikit_glass::kContinuousSdf) + peach_uikit_glass::kPopoverShapeSdf + kProgram, false);
+            std::string(peach_uikit_glass::kContinuousSdf) + peach_uikit_glass::kPopoverShapeSdf + kProgram +
+            peach_glass::kLensBackdrop + kFace, false);
     return compiled;
 }
 }

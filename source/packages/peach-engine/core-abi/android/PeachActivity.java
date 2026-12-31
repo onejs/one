@@ -445,6 +445,7 @@ public class PeachActivity extends PeachActivityBase {
   private WeakReference<PeachEditText> lastKeyboardEditor = new WeakReference<>(null);
   private MotionEvent dispatchingTouch;
   private float dispatchingTouchX;
+  private long[] pressPath;
   private float pressX, pressY;
   private long touchRoot;
   private float dispatchingTouchY;
@@ -1672,6 +1673,7 @@ public class PeachActivity extends PeachActivityBase {
       pressX = event.getRawX();
       pressY = event.getRawY();
       panX = panY = 0;
+      pressPath = null;
       // child dispatch can offset the motion event in place.
       dispatchingTouchX = event.getX();
       dispatchingTouchY = event.getY();
@@ -1730,16 +1732,27 @@ public class PeachActivity extends PeachActivityBase {
 
   final boolean allowsNativeScrollPan(long node, View scroll, boolean horizontal) {
     if (!attached || (panX == 0 && panY == 0)) return true;
-    if ((Math.abs(panX) > Math.abs(panY)) != horizontal) return false;
+    if ((Math.abs(panX) > Math.abs(panY)) != horizontal || !pressedInside(node)) return false;
     int direction = (horizontal ? panX : panY) > 0 ? -1 : 1;
     boolean canScroll = horizontal ? scroll.canScrollHorizontally(direction)
         : scroll.canScrollVertically(direction);
     return allowsScrollPan(node, panX, panY, canScroll);
   }
 
+  // android offers a touch to every scroller under it, even one that is inert or behind another box
+  private boolean pressedInside(long node) {
+    if (pressPath == null) {
+      float density = getResources().getDisplayMetrics().density;
+      pressPath = hitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density);
+    }
+    if (pressPath.length == 0) return true;
+    for (long hit : pressPath) if (hit == node) return true;
+    return false;
+  }
+
   final boolean allowsPullToRefresh(long node) {
     return !attached || (panX == 0 && panY == 0)
-        || (panY >= Math.abs(panX) && allowsScrollPan(node, panX, panY, true));
+        || (panY >= Math.abs(panX) && pressedInside(node) && allowsScrollPan(node, panX, panY, true));
   }
 
   protected final void takeNativeScrollTouch(long node) {

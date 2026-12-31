@@ -696,8 +696,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_register_producer(uint32_t producer_id, in
   }
 }
 
-EMSCRIPTEN_KEEPALIVE uint64_t peach_frame_begin_tick(double display_time_ms, double deadline_ms,
-                                                     double interval_ms) {
+EMSCRIPTEN_KEEPALIVE uint64_t peach_frame_begin_tick(double display_time_ms, double interval_ms) {
   using peach::animation::FrameRecord;
   auto& state = peach::animation::clockState();
   auto& rec = state.record();
@@ -707,11 +706,9 @@ EMSCRIPTEN_KEEPALIVE uint64_t peach_frame_begin_tick(double display_time_ms, dou
       state.frAddU64(offsetof(FrameRecord, frame_number), rec.frame_number, 1u) + 1u;
   const bool det = state.frLoadU32(offsetof(FrameRecord, mode), rec.mode) ==
                    peach::animation::kFrameModeDeterministic;
-  const double effective_deadline = det ? std::numeric_limits<double>::infinity() : deadline_ms;
   state.frStoreU64(offsetof(FrameRecord, display_time_bits), rec.display_time_bits,
                    FrameRecord::doubleToBits(display_time_ms));
-  state.frStoreU64(offsetof(FrameRecord, deadline_bits), rec.deadline_bits,
-                   FrameRecord::doubleToBits(effective_deadline));
+  state.frStoreU64(offsetof(FrameRecord, producer_frame), rec.producer_frame, next_n);
   if (std::isfinite(interval_ms) && interval_ms > 0.0) {
     state.frStoreU64(offsetof(FrameRecord, interval_bits), rec.interval_bits,
                      FrameRecord::doubleToBits(interval_ms));

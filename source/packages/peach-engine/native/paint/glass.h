@@ -1153,7 +1153,47 @@ half4 main(float2 fragCoord) {
     return compiled;
 }
 
-// javascript supplies uniforms and children; this module owns the program.
+// perf: the light and dark curves sample the same grid unless a separate backdrop
+// supplies the light reading. share those nine lookups and skip inactive probes.
+constexpr const char* kLensBackdrop = R"glassprogram(
+half3 sampleBackdrop(float2 sampleCoord) {
+  float2 outsideVec = max(max(iVisibleMin - sampleCoord, sampleCoord - iVisibleMax), float2(0.0));
+  float outsideDist = length(outsideVec);
+  half3 sampled = bg.eval(sampleCoord).rgb;
+  if (outsideDist <= 0.0) {
+    return sampled;
+  }
+
+  float outsideWeight = 1.0 - smoothstep(0.0, max(iCapturePadding, 1.0), outsideDist) * 0.65;
+  half3 clamped = bg.eval(clamp(sampleCoord, iVisibleMin, iVisibleMax)).rgb;
+  return mix(clamped, sampled, half(outsideWeight));
+}
+
+half3 liquidGlassBackdropScheme(out half3 localMean) {
+  bool light = iAdaptiveContrast * iMeasuredTransfer * iLightAppearance != 0.0;
+  bool sharedProbe = light && iHasSharedMaterialProbe > 0.5;
+  bool localProbe = iDarkContextLean > 0.0 || (light && !sharedProbe);
+  half3 localTotal = half3(0.0);
+  half3 sharedTotal = half3(0.0);
+  if (localProbe || sharedProbe) {
+    for (int sy = 0; sy < 3; sy++) {
+      for (int sx = 0; sx < 3; sx++) {
+        float2 grid = fract(float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371));
+        if (localProbe) {
+          float2 point = grid * iSize;
+          localTotal += sampleBackdrop(
+            iScreenPixelPos + point.x * iLocalToPixelX + point.y * iLocalToPixelY
+          );
+        }
+        if (sharedProbe) sharedTotal += materialProbeBg.eval(grid * iSharedMaterialProbeSize).rgb;
+      }
+    }
+  }
+  localMean = localTotal * half(1.0 / 9.0);
+  return sharedProbe ? sharedTotal * half(1.0 / 9.0) : localMean;
+}
+)glassprogram";
+
 inline sk_sp<SkRuntimeEffect> refractionLensEffect() {
     static const sk_sp<SkRuntimeEffect> compiled = [] {
         auto [made, error] = SkRuntimeEffect::MakeForShader(SkString(
@@ -1347,46 +1387,7 @@ distanceFromEdge - 1.35 * pixelWidth
 }
 
 
-half3 sampleBackdrop(float2 sampleCoord) {
-  float2 outsideVec = max(max(iVisibleMin - sampleCoord, sampleCoord - iVisibleMax), float2(0.0));
-  float outsideDist = length(outsideVec);
-  half3 sampled = bg.eval(sampleCoord).rgb;
-  if (outsideDist <= 0.0) {
-    return sampled;
-  }
-
-  float outsideWeight = 1.0 - smoothstep(0.0, max(iCapturePadding, 1.0), outsideDist) * 0.65;
-  half3 clamped = bg.eval(clamp(sampleCoord, iVisibleMin, iVisibleMax)).rgb;
-  return mix(clamped, sampled, half(outsideWeight));
-}
-
-
-half4 liquidGlassBackdropScheme(
-  float2 size,
-  float2 screenPixelPos,
-  float2 localToPixelX,
-  float2 localToPixelY,
-  float lightAppearance
-) {
-  half3 surfaceTotal = half3(0.0);
-  for (int sy = 0; sy < 3; sy++) {
-    for (int sx = 0; sx < 3; sx++) {
-      float2 grid = float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371);
-      float2 local = fract(grid) * size;
-      if (iHasSharedMaterialProbe > 0.5) {
-        surfaceTotal += materialProbeBg.eval(
-          fract(grid) * iSharedMaterialProbeSize
-        ).rgb;
-      } else {
-        surfaceTotal += sampleBackdrop(
-          screenPixelPos + local.x * localToPixelX + local.y * localToPixelY
-        );
-      }
-    }
-  }
-  half3 mean = surfaceTotal * half(1.0 / 9.0);
-  return half4(mean, half(1.0));
-}
+)glassprogram" + kLensBackdrop + R"glassprogram(
 
 
 half4 main(float2 fragCoord) {
@@ -1690,20 +1691,9 @@ R"glassprogram(
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
-  half darkSurfaceLuma = darkLuma;
-  if (iDarkContextLean > 0.0) {
-    half3 leanTotal = half3(0.0);
-    for (int sy = 0; sy < 3; sy++) {
-      for (int sx = 0; sx < 3; sx++) {
-        float2 leanLocal =
-          fract(float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371)) * iSize;
-        leanTotal += sampleBackdrop(
-          iScreenPixelPos + leanLocal.x * iLocalToPixelX + leanLocal.y * iLocalToPixelY
-        );
-      }
-    }
-    darkSurfaceLuma = dot(leanTotal * half(1.0 / 9.0), LUMA709);
-  }
+  half3 localMean;
+  half3 surfaceProbe = liquidGlassBackdropScheme(localMean);
+  half darkSurfaceLuma = iDarkContextLean > 0.0 ? dot(localMean, LUMA709) : darkLuma;
   float2 liftHoleScale = max(iBodyLiftExcludedScale, float2(0.001));
   float2 liftHoleQ =
     abs(localCoord - iBodyLiftExcludedRect.xy) / liftHoleScale -
@@ -1719,13 +1709,6 @@ R"glassprogram(
 R"glassprogram(
   float lightSurface = 0.0;
   if (iAdaptiveContrast * iMeasuredTransfer * iLightAppearance != 0.0) {
-    half4 surfaceProbe = liquidGlassBackdropScheme(
-      iSize,
-      iScreenPixelPos,
-      iLocalToPixelX,
-      iLocalToPixelY,
-      iLightAppearance
-    );
     lightSurface = iMeasuredTransfer * smoothstep(
       0.65,
       0.9,
@@ -2122,18 +2105,7 @@ distanceFromEdge - 1.35 * pixelWidth
 }
 
 
-half3 sampleBackdrop(float2 sampleCoord) {
-  float2 outsideVec = max(max(iVisibleMin - sampleCoord, sampleCoord - iVisibleMax), float2(0.0));
-  float outsideDist = length(outsideVec);
-  half3 sampled = bg.eval(sampleCoord).rgb;
-  if (outsideDist <= 0.0) {
-    return sampled;
-  }
-
-  float outsideWeight = 1.0 - smoothstep(0.0, max(iCapturePadding, 1.0), outsideDist) * 0.65;
-  half3 clamped = bg.eval(clamp(sampleCoord, iVisibleMin, iVisibleMax)).rgb;
-  return mix(clamped, sampled, half(outsideWeight));
-}
+)glassprogram" + kLensBackdrop + R"glassprogram(
 
 
 half3 sampleHeldLensBackground(float2 at) {
@@ -2171,34 +2143,6 @@ half3 sampleHeldLensBackground(float2 at) {
 }
 
 
-half4 liquidGlassBackdropScheme(
-  float2 size,
-  float2 screenPixelPos,
-  float2 localToPixelX,
-  float2 localToPixelY,
-  float lightAppearance
-) {
-  half3 surfaceTotal = half3(0.0);
-  for (int sy = 0; sy < 3; sy++) {
-    for (int sx = 0; sx < 3; sx++) {
-      float2 grid = float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371);
-      float2 local = fract(grid) * size;
-      if (iHasSharedMaterialProbe > 0.5) {
-        surfaceTotal += materialProbeBg.eval(
-          fract(grid) * iSharedMaterialProbeSize
-        ).rgb;
-      } else {
-        surfaceTotal += sampleBackdrop(
-          screenPixelPos + local.x * localToPixelX + local.y * localToPixelY
-        );
-      }
-    }
-  }
-  half3 mean = surfaceTotal * half(1.0 / 9.0);
-  return half4(mean, half(1.0));
-}
-
-
 half4 main(float2 fragCoord) {
   float2 halfSize = iSize * 0.5;
   float2 localCoord = fragCoord;
@@ -2223,13 +2167,8 @@ half4 main(float2 fragCoord) {
   float2 surfaceNormal = (edgeLen > 0.001) ? normalize(toEdge) : float2(0.0);
   if (iContinuousCorners > 0.5) surfaceNormal = continuousShape.yz;
 
-  half4 surfaceProbe = liquidGlassBackdropScheme(
-    iSize,
-    iScreenPixelPos,
-    iLocalToPixelX,
-    iLocalToPixelY,
-    iLightAppearance
-  );
+  half3 localMean;
+  half3 surfaceProbe = liquidGlassBackdropScheme(localMean);
   float lightScheme = iLightAppearance;
   float lightMaterial = iAdaptiveContrast * iMeasuredTransfer * lightScheme;
   float lightSurface = lightMaterial * smoothstep(
@@ -2315,17 +2254,19 @@ R"glassprogram(
         0.9659258 * surfaceNormal.x + 0.258819 * surfaceNormal.y);
     float2 fgShift = fgDir * iChromaticAberration;
     float2 fgStep = fgShift / 3.0;
+)glassprogram"
+    // perf: the seven held-lens taps share four displaced samples between color channels.
+R"glassprogram(
+    half3 plus1 = sampleHeldLensBackground(localCoord + fgStep);
+    half3 plus2 = sampleHeldLensBackground(localCoord + 2.0 * fgStep);
+    half3 minus1 = sampleHeldLensBackground(localCoord - fgStep);
+    half3 minus2 = sampleHeldLensBackground(localCoord - 2.0 * fgStep);
     half3 fg = half3(
       0.5 * sampleHeldLensBackground(localCoord + 3.0 * fgStep).r +
-        0.3333333 * sampleHeldLensBackground(localCoord + 2.0 * fgStep).r +
-        0.1666667 * sampleHeldLensBackground(localCoord + fgStep).r,
-      0.1111111 * sampleHeldLensBackground(localCoord + 2.0 * fgStep).g +
-        0.2222222 * sampleHeldLensBackground(localCoord + fgStep).g +
-        0.3333333 * refractColor.g +
-        0.2222222 * sampleHeldLensBackground(localCoord - fgStep).g +
-        0.1111111 * sampleHeldLensBackground(localCoord - 2.0 * fgStep).g,
-      0.1666667 * sampleHeldLensBackground(localCoord - fgStep).b +
-        0.3333333 * sampleHeldLensBackground(localCoord - 2.0 * fgStep).b +
+        0.3333333 * plus2.r + 0.1666667 * plus1.r,
+      0.1111111 * plus2.g + 0.2222222 * plus1.g + 0.3333333 * refractColor.g +
+        0.2222222 * minus1.g + 0.1111111 * minus2.g,
+      0.1666667 * minus1.b + 0.3333333 * minus2.b +
         0.5 * sampleHeldLensBackground(localCoord - 3.0 * fgStep).b
     );
     refractColor = mix(refractColor, fg, half(fgGate));
@@ -2462,20 +2403,7 @@ R"glassprogram(
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
-  half darkSurfaceLuma = darkLuma;
-  if (iDarkContextLean > 0.0) {
-    half3 leanTotal = half3(0.0);
-    for (int sy = 0; sy < 3; sy++) {
-      for (int sx = 0; sx < 3; sx++) {
-        float2 leanLocal =
-          fract(float2(float(sx), float(sy)) * 0.3183 + float2(0.1147, 0.2371)) * iSize;
-        leanTotal += sampleBackdrop(
-          iScreenPixelPos + leanLocal.x * iLocalToPixelX + leanLocal.y * iLocalToPixelY
-        );
-      }
-    }
-    darkSurfaceLuma = dot(leanTotal * half(1.0 / 9.0), LUMA709);
-  }
+  half darkSurfaceLuma = iDarkContextLean > 0.0 ? dot(localMean, LUMA709) : darkLuma;
   half lightLuma = darkLuma;
   half lightCurveIn =
     lightLuma + half(iDarkContextLean) * (half(1.0) - half(foldMix)) *

@@ -34,7 +34,15 @@ These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 - `app.getByTestId(id)`
 - `app.getByText(text)`
 
-`expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values.
+`expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values. The locator checks look once. Pass `{ timeoutMs }` to wait for something that arrives later:
+
+```ts
+await expect(app.getByText('Saved')).toExist({ timeoutMs: 2000 })
+await expect(app.getByRole('listitem')).toHaveCount(3, { timeoutMs: 2000 })
+await expect(app.getByTestId('total')).toHaveText('$12', { timeoutMs: 2000 })
+```
+
+The check runs again until it passes or the time is up. Only the check repeats, never a tap. Headless tests wait in virtual time, so a long timeout stays fast.
 
 In a native app `fetch` stubs answer the app's JavaScript `fetch` calls, not images, videos or web pages. A path such as `/api/items` matches that path on any server, since native apps request full URLs. The app starts again when a test's stubs differ from the last test's. On Android, build the app without `--signing-key`.
 
@@ -90,6 +98,8 @@ test('a downward drag closes the keyboard', async () => {
   expect((await app.native()).keyboardFrame).toBe(null)
 }, { targets: ['headless', 'ios'] })
 ```
+
+In headless iOS runs `One.SecureStore` lives in memory and starts empty each time you open the app. An item with `requireAuthentication` or an `accessGroup` throws there, so test those on a device.
 
 `app.native(testId?)` reads the route, keyboard frame, presented menu, and, when requested, an element's focus, selection and scroll offset. Selection uses UTF-16 offsets with an exclusive end. Frames and selection rectangles use viewport points. Scroll offsets use content points. Absent or unavailable values are `null`. Duplicate test IDs throw. `app.events()` reads ordered navigation and haptic events since `open()`. Call `app.clock.settle()` to wait for the work triggered by an action.
 

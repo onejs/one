@@ -1,3 +1,4 @@
+import { containerListeners } from '@one/runtime/ios/container-events'
 import {
   bindNumber,
   bindStyleValue,
@@ -17,7 +18,11 @@ export function headlessIOSSheets(
     PeachNode,
     { left: ReturnType<typeof value<number>>; top: ReturnType<typeof value<number>> }
   >()
-  onClose(() => placed.clear())
+  const shown = new Set<PeachNode>()
+  onClose(() => {
+    placed.clear()
+    shown.clear()
+  })
 
   return function place(sheet: PeachNode, record: Uint8Array) {
     const host = root.getNode(sheet)
@@ -35,8 +40,17 @@ export function headlessIOSSheets(
       ])
         bindStyleValue(core, content.node, binding)
     }
-    // sheet_record.h: a kind and a field count, then isPresented
-    const presented = new DataView(record.buffer, record.byteOffset).getFloat64(8, true)
+    // sheet_record.h: a kind and a field count, then isPresented, acknowledgedEvent and revision
+    const fields = new DataView(record.buffer, record.byteOffset)
+    const presented = fields.getFloat64(8, true)
+    if (presented) shown.add(sheet)
+    else if (shown.delete(sheet)) {
+      const event = {
+        event: 'dismiss',
+        payload: { revision: fields.getFloat64(24, true) },
+      }
+      queueMicrotask(() => containerListeners.get(sheet)?.(event))
+    }
     const origin = host.container.core.nodeBoundingClientRect(sheet)
     at.left.set(presented ? -origin.x : width)
     at.top.set(presented ? -origin.y : 0)
