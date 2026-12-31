@@ -53,7 +53,8 @@ test('creates and filters a note', async () => {
 
 - Locators: `app.getByRole(role, { name? })`, `app.getByTestId(id)` and `app.getByText(text)`, each with `tap()`, `fill(text)`, `count()` and `text()`.
 - Assertions: `toExist()`, `toHaveCount(n)`, `toHaveText(str)`, `toBe(value)` and `toEqual(value)`.
-- Clock: `await app.clock.advance(ms)` steps frames exactly in headless runs and waits that long on real targets; `await app.clock.settle()` runs pending one-shot timers and frames.
+- Clock: `await app.clock.advance(ms)` steps frames exactly in headless runs and waits that long on real targets; `await app.clock.settle()` waits until the screen is at rest.
+- Captures: `await app.screenshot(name)` saves a PNG on every target except headless, and `await app.record(name, run)` saves an MP4 on iOS and Android. See [Screenshots and recordings](/docs/testing#screenshots-and-recordings).
 
 ## 3. Run `one test` across targets
 
@@ -114,7 +115,7 @@ An app made with `one create` has an `AGENTS.md`, and every `one` command keeps 
 }
 ```
 
-Its tools are `one_docs_list`, `one_docs_read`, `one_docs_search`, `one_check`, `one_verify`, `one_feedback_list`, `one_feedback_get` and `one_feedback_resolve`.
+Its tools are `one_docs_list`, `one_docs_read`, `one_docs_search`, `one_check`, `one_verify`, `one_capture`, `one_feedback_list`, `one_feedback_get` and `one_feedback_resolve`.
 
 In an iOS development build, open the dev menu (**Cmd+D** or a four-finger tap) and tap **Feedback** to freeze the screen, circle a problem and add a note. The report is saved in `.one/feedback/` with the marked screenshot, the component names under the marks, the route and recent errors, for you or an agent to read and resolve with `one feedback` or over MCP.
 

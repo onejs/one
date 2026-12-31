@@ -67,7 +67,7 @@ Choose the glass for each surface:
 - `clear`: controls over photos, maps or video, where seeing through matters more than contrast.
 - `identity`: no glass, with the subtree kept mounted, for turning the effect off.
 
-`UI.Glass` takes div props, `style` and `skin` on every platform: SwiftUI's regular glass on iOS (the regular material before iOS 26), an `NSGlassEffectView` on macOS, a solid Material 3 `surfaceContainer` on Android, and a backdrop blur on web, Linux and Windows. Its corners follow the style's `borderRadius`. For cross-platform backdrop blur and edge fades (such as headers over scrolling feeds), use `UI.Blur` and `UI.EdgeFade`. See [Effects](/native/effects) and [iOS Groups](/native/ios-groups).
+`UI.Glass` takes div props, `style` and `skin` on every platform. It draws SwiftUI's glass on iOS 26 and later and an `NSGlassEffectView` on macOS. Everywhere else it is clear, so give it something to draw behind its children: `fallback={<UI.Blur />}`. Its corners follow the style's `borderRadius`. For cross-platform backdrop blur and edge fades (such as headers over scrolling feeds), use `UI.Blur` and `UI.EdgeFade`. See [Effects](/native/effects) and [iOS Groups](/native/ios-groups).
 
 ## SwiftUI forms and settings screens
 

@@ -51,7 +51,7 @@ export function watchDeepLinks(onUrl: (url: string) => void) {
 
 ## `One.Keyboard` and `useKeyboardValues`
 
-`useKeyboardValues()` returns the keyboard's `height` in points, its `progress` from 0 to 1 while it moves, and `visible` (1 or 0) as values. Bind them through `motion` and a view follows the keyboard without a React render. On web you can instead set `navigator.virtualKeyboard.overlaysContent = true` and use `env(keyboard-inset-height)` in CSS.
+`useKeyboardValues()` returns the keyboard's `height` in points, its `progress` from 0 to 1 while it moves, and `visible` (1 or 0) as values. Bind them through `motion` and a view follows the keyboard without a React render. On web you can instead run `if (navigator.virtualKeyboard) navigator.virtualKeyboard.overlaysContent = true` and use `env(keyboard-inset-height)` in CSS.
 
 ```tsx fileName=components/ComposerBar.tsx
 import { useMemo } from 'react'

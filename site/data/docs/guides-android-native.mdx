@@ -1,16 +1,78 @@
 ---
-title: "Android builds"
-description: "Build and test an Android APK with the installed CLI, use built-in Compose controls, and configure App Links."
+title: "Android apps"
+description: "Install the Android tools, run on an emulator or phone with live reload, test on a device, and build a signed release."
 ---
 
-Android is in preview. `one build --target android` compiles the same React, HTML and CSS into an Android app that draws with One's shared C++ layout, CSS and rendering core and uses Material 3 and Jetpack Compose controls. There is no Metro, Babel or `react-native-web` step.
+One builds your React, HTML and CSS into an Android app that draws with One's shared C++ layout, CSS and rendering core and uses Material 3 and Jetpack Compose controls. This page covers setup, running on an emulator or phone, tests and release builds.
 
-## Prerequisites
+## Install the Android tools
 
-- Linux on `x86_64`
-- The Android SDK at `ANDROID_HOME`, with command-line tools, build-tools 37.0.0, the `android-37.0` platform and the NDK
-- `java` on your `PATH`
-- An emulator or a USB-debugging device that `adb devices` lists
+You need Linux on `x86_64`, [Windows on `x64`](#windows), or an Apple Silicon Mac on macOS 13 or later, with:
+
+- **JDK 17 or 21**, on your `PATH` or at `JAVA_HOME`.
+- **The Android SDK**, where Android Studio installs it (`~/Library/Android/sdk` on a Mac, `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows) or at `ANDROID_HOME`.
+
+Android Studio does not install every package One uses. In its SDK Manager, turn on **Show Package Details** and add these, or run the command below:
+
+| Package | Used for |
+| --- | --- |
+| `platform-tools` | `adb`, which installs and opens the app |
+| `cmdline-tools;latest` | Merging the app manifest |
+| `build-tools;37.0.0`, `platforms;android-37.0` | Packaging the app |
+| `ndk;27.1.12297006` | Stripping native libraries |
+| `emulator` and a system image | Running without a phone |
+
+```sh
+sdkmanager "platform-tools" "cmdline-tools;latest" "build-tools;37.0.0" "platforms;android-37.0" "ndk;27.1.12297006"
+```
+
+Add the SDK's `platform-tools` folder to your `PATH` so you can run `adb`, which `one test` also uses:
+
+```sh
+export PATH="$PATH:$HOME/Library/Android/sdk/platform-tools"  # on Linux, $HOME/Android/Sdk/platform-tools
+```
+
+`one dev` and `one build` check for these first and print the `sdkmanager` command for any that are missing. The first Android build also downloads One's Android build support (about 360 MB) to `~/.one/native`. Apps without Kotlin source do not use Gradle.
+
+On a Mac, the build compiles your app inside a small Linux virtual machine that macOS starts for that step, with no Docker or other setup. An `android-x86_64` build on a Mac runs that step through Rosetta.
+
+## Run on an emulator
+
+Create a virtual device in Android Studio's Device Manager, then run this in your project:
+
+```sh
+one dev --target android
+```
+
+One uses a running emulator, or starts the first one `emulator -list-avds` prints. It builds for the emulator's processor, ARM64 on an Apple Silicon Mac and x86_64 on Linux. Leave the command running while you edit, and saved files reload in the open app.
+
+## Run on a phone
+
+1. On the phone, open **Settings**, then **About phone**, and tap **Build number** seven times.
+2. In **Developer options**, turn on **USB debugging**.
+3. Connect the phone by USB, unlock it, and accept the debugging prompt.
+4. Run `adb devices` and check that the phone is listed as `device`.
+5. Run `one dev --target android`.
+
+The app reaches the dev server through the USB connection (`adb reverse`), so the phone does not have to be on your network. When more than one device is connected, choose one by its serial from `adb devices`:
+
+```sh
+one dev --target android --device <serial>
+```
+
+Restart the command after you change Kotlin or Java modules or `one.config.ts`.
+
+## Windows
+
+Run `one dev --target android` and `one build --target android` directly from PowerShell or a Windows terminal using your Windows JDK, Android Studio SDK (`%LOCALAPPDATA%\Android\Sdk`), Windows emulator, or USB-connected Android phone.
+
+One uses WSL 2 for the Linux ahead-of-time compiler step while reading and writing your project files in place. Install WSL 2 once if your PC does not have it yet:
+
+```powershell
+wsl --install
+```
+
+No separate Android SDK or mirrored `adb` setup inside WSL is needed.
 
 ## Configure `native.app.android`
 
@@ -47,9 +109,9 @@ export default {
 } satisfies OneProjectOptions
 ```
 
-`applicationId` is the package name. Passkeys and App Links use it too.
+`applicationId` is the package name. Passkeys and App Links use it too. A release build (`--signing-key`) requires it; until you set it, debug builds use the identifier iOS derives from the app name.
 
-## Build, check and test
+## Check and build
 
 Run `one check --target android` to catch browser-only CSS, DOM globals and iOS-only imports, then build:
 
@@ -63,17 +125,42 @@ one build --target android --outdir ./build-android
 one build --target android-x86_64 --outdir ./build-android-x86
 ```
 
-The installed CLI uses the prebuilt Android runtime, which includes the built-in Compose controls and selects the drawing host when needed. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
+The installed CLI downloads the prebuilt Android runtime for your target. It packages a basic app without Gradle. One downloads Gradle on first use to compile your Kotlin modules, Compose views and `.kt` routes or build imported Nitro packages.
 
-The build writes `app.apk`, signed with a debug key it generates. It does not yet make an App Bundle or sign with a release key, so a Play Store upload is not possible yet. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
+The prebuilt runtime supports Firebase Cloud Messaging, Gemini Nano, Google Maps and Play Integrity. One downloads the libraries for the services you enable from Google’s Maven repository and Maven Central, verifies them and caches them. These services alone do not require Gradle. These four services are unavailable with `native.reactNative: true`.
 
-Run `*.one.test.ts` suites on a device or emulator with `one test`:
+Without a signing key the build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with Android's shared debug key (`~/.android/debug.keystore`, created if missing), so `one dev`, `one build` and Android Studio builds of the app replace each other on a device. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
+
+## Test on a device
+
+Run your `*.one.test.ts` files on a connected device or emulator with [`one test`](/docs/testing#running-one-test):
 
 ```bash
-one test --target android --device <ADB_SERIAL> --bundle-id com.example.myapp --app ./build-android/app.apk
+one test --target android --device <serial> --bundle-id com.example.myapp --app ./build-android/android/app.apk
 ```
 
-Add `--fps` to record frame rate, p95 frame time, and CPU metrics during test interactions.
+`--app` installs that APK first. Omit it to test the app that is already installed. Add `--fps` to record frame rate, p95 frame time and CPU.
+
+## Release builds and Google Play
+
+Pass your keystore (JKS or PKCS12) with `--signing-key` to sign a release. The build writes `app.apk` and the Play upload bundle `app.aab`, both signed with that key:
+
+```bash
+export ONE_ANDROID_KEYSTORE_PASSWORD=...
+one build --target android --signing-key ./upload.jks --version 1.4.0 --build-number 42
+```
+
+| Variable | Use |
+| --- | --- |
+| `ONE_ANDROID_KEYSTORE_PASSWORD` | The keystore password (required with `--signing-key`) |
+| `ONE_ANDROID_KEY_ALIAS` | The key to sign with, when the keystore holds more than one |
+| `ONE_ANDROID_KEY_PASSWORD` | The key password, when it differs from the keystore password |
+
+Every release build also writes what crash reporters need to symbolicate its crashes. `mapping.txt` is R8's map of the Kotlin and Java code, and `native-debug-symbols.zip` holds the unstripped native libraries. Upload both to Play Console or your crash reporter for each build. `app.aab` already carries them as bundle metadata, so Play Console reads them from the bundle itself.
+
+`--version` sets `versionName` and `--build-number` sets `versionCode`, overriding `app.version` and `native.app.android.versionCode`. Google Play needs a higher `versionCode` for every upload. Upload `app.aab` in the Play Console with Play App Signing, which re-signs the installed app with Google's app signing key, so list that key's SHA-256 fingerprint (Play Console, App integrity) in `assetlinks.json` for App Links and passkeys. Native libraries stay uncompressed and 16 KB aligned in both files.
+
+Ship JavaScript changes between Play releases with [over-the-air updates](/docs/guides-ota-updates).
 
 ## Material 3 and Jetpack Compose UI
 
@@ -100,12 +187,35 @@ export function NotificationCard() {
 }
 ```
 
-With a source build, you can also import app-authored `OneModule` functions and `@Composable` views from TypeScript, or add `.kt` route screens in `routes/`. See [Swift and Kotlin](/docs/native-source) and [Android Compose](/native/android-compose).
+You can also import app-authored `OneModule` functions and `@Composable` views from TypeScript, or add `.kt` route screens in `routes/`. See [Swift and Kotlin](/docs/native-source) and [Android Compose](/native/android-compose).
 
-## Push notifications, passkeys, and App Links
+## Google Maps
 
-- **Firebase Cloud Messaging (FCM)** requires a source build. Set `native.app.notifications.push: true` and point `native.app.android.googleServicesFile` to your Firebase `google-services.json`. Call `One.Notifications.requestPermissions()` and `One.Notifications.getDevicePushToken()` to register the device token with your backend, and send FCM data payloads containing `title` and `body` for foreground and tap handling.
-- **Passkeys and App Links**: Host `.well-known/assetlinks.json` on your domain listing your `applicationId` and your release signing certificate SHA-256 fingerprint. Grant `delegate_permission/common.handle_all_urls` for App Links and `delegate_permission/common.get_login_creds` for Android 14+ Credential Manager passkeys.
+`UI.Map` and `One.MapServices.directions` use Google Maps Platform on Android, with your own key. Create an API key in the Google Cloud console with the Maps SDK for Android and Routes API enabled, restrict it to your `applicationId` and signing certificate, and set it in `one.config.ts`:
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  native: {
+    app: {
+      android: {
+        applicationId: 'com.example.myapp',
+        googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
+      },
+    },
+  },
+} satisfies OneProjectOptions
+```
+
+The build stamps the key as the `com.google.android.geo.API_KEY` manifest entry and adds the Maps SDK only to apps that set it. Without a key, rendering `UI.Map` throws and `directions` rejects `E_MAP_UNAVAILABLE`. `One.Location`, geofencing and `MapServices.search` need no key.
+
+## Push notifications, passkeys, App Links and sharing
+
+- **Firebase Cloud Messaging (FCM)**: set `native.app.notifications.push: true` and point `native.app.android.googleServicesFile` to your Firebase `google-services.json`. Call `One.Notifications.requestPermissions()` and `One.Notifications.getDevicePushToken()` to register the device token with your backend, and send FCM data payloads containing `title` and `body` for foreground and tap handling.
+- **Passkeys and App Links**: Host `.well-known/assetlinks.json` on your domain listing your `applicationId` and the SHA-256 fingerprint of the key that signs installed builds (Google's app signing key for Play installs). Grant `delegate_permission/common.handle_all_urls` for App Links and `delegate_permission/common.get_login_creds` for Android 14+ Credential Manager passkeys.
+- **Share Target**: the `accepts` list in `native.app.ios.shareExtension` drives both platforms. On Android it adds `ACTION_SEND` filters for each accepted type, plus `ACTION_SEND_MULTIPLE` where a count is above one, and `One.ShareTarget.getDrafts` returns what was shared. See [Share Target](/native/share-target).
+- **Widgets and background tasks**: `native.app.ios.widgets` and `native.app.ios.backgroundTasks` also configure the Android home screen widget and `JobScheduler` jobs. See [iOS Widgets](/native/ios-widgets) and [Background Tasks](/native/background-tasks).
 - **Test a deep link**:
 
 ```bash

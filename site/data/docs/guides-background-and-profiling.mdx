@@ -34,6 +34,8 @@ The build stops on a background function that breaks these rules:
 - It takes and returns values `structuredClone` can copy.
 - Its body uses no `this`, JSX, `import()` or `import.meta`, and reads nothing from the module except imports. Pass anything else as an argument.
 
+Packaged native apps (iOS, macOS, Android, and Linux) run `'use background'` workers in One's embedded JavaScript runtime, without `node:*` built-ins or `Bun` APIs. For file I/O or OS subprocesses on macOS, use [`One.FileSystem`](/native/file-system), [`One.DocumentPicker`](/native/document-picker), or a direct [`.swift` module import](/docs/native-source). See [Background work](/native/background-computation#node-and-bun-apis-in-native-apps) for details.
+
 ## 2. Commit worker outputs with `startTransition`
 
 Keep direct input (keystrokes, selection, button presses) synchronous and wrap derived list updates in React's `startTransition`, so typing does not wait for a large list:
@@ -82,7 +84,7 @@ export function FilterableList({ items }: { items: SearchItem[] }) {
 
 For continuous motion (drags, scroll progress, opacity and transform springs), bind a `useValue` to the `motion` prop instead of calling `setState` every frame, and render long feeds with `UI.VirtualList`.
 
-For high-frequency UI state such as active selection, sidebar scrubbing, or tab-scoped state shared across a list, store the value in a `one/values` signal (`Values.value(...)`) or read the built-in [`useRouteValues()`](/docs/hooks-useRouteValues) and [`useWindowValues()`](/docs/hooks-useWindowValues) signals, and subscribe at each leaf with `useCurrent(useDerive(() => pathname.get() === href, [pathname, href]))` or `useCurrent(useDerive(() => width.get() >= 768, [width]))`. Only the rows or breakpoint consumers whose derived boolean flips re-render, leaving the sidebar, layout shell, and `UI.VirtualList` untouched. Keep `useTabs()`, `usePathname()`, `useActiveParams()`, and `useWindowSize()` out of persistent sidebars and list containers.
+For high-frequency UI state such as active selection, sidebar scrubbing, or tab-scoped state shared across a list, store the value in a `one/values` signal (`Values.value(...)`) or read the built-in [`useRouteValues()`](/docs/hooks-useRouteValues) and [`useWindowValues()`](/docs/hooks-useWindowValues) signals, and subscribe at each leaf with `useCurrent(useDerive(() => pathname.get() === href, [pathname, href]))` or `useCurrent(useDerive(() => width.get() >= 768, [width]))`. Only the rows or breakpoint consumers whose derived boolean flips re-render, leaving the sidebar, layout shell, and `UI.VirtualList` untouched. Keep `useScreen().screens`, `usePathname()`, `useActiveParams()`, and `useWindowSize()` out of persistent sidebars and list containers.
 
 ## 3. Spot blocking commits with render highlights
 

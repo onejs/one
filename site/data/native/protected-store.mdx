@@ -9,9 +9,9 @@ policy fixed when it is created. All calls are async, so the system prompt
 never blocks JavaScript.
 
 On iOS and macOS items live in the Keychain behind `SecAccessControl` and
-unlock through `LAContext`. On web every call rejects; nothing is ever
-stored unprotected. Android and Linux have no implementation:
-`One.ProtectedStore` is missing there.
+unlock through `LAContext`. On Android each item uses a separate
+Android Keystore key and the system authentication prompt. Every call
+rejects on web. Linux and Windows have no `One.ProtectedStore`.
 
 ## Usage
 
@@ -46,12 +46,19 @@ Face ID devices need `NSFaceIDUsageDescription`. Set it with
 default sentence.
 
 `userPresence` accepts biometrics or the device passcode.
-`biometryCurrentSet` requires the currently enrolled biometrics and
-invalidates the item when that enrollment changes. Both keep the item
+`biometryCurrentSet` requires the currently enrolled biometrics. On Apple
+devices a change in enrollment invalidates the item. Both policies keep the item
 on this device and available only while unlocked. Pass the same policy
 to later reads and mutations; a mismatch rejects. `updateItem` changes
 the value while keeping the policy. `createItem` rejects when the key
 exists; delete first to recreate under another policy.
+
+Android prompts on creation with “Save protected item”. For later calls
+it shows the reason you pass. Android requires a strong biometric for
+`biometryCurrentSet` and also allows a PIN, pattern or password for
+`userPresence`. Android [invalidates a biometric key](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setInvalidatedByBiometricEnrollment(boolean))
+when you enroll a new biometric or remove the last one. Removing just
+one of several fingerprints may leave the item accessible to the others.
 
 `getItem` returns null for a missing item. An item invalidated by an
 enrollment change cannot be read, but `deleteItem` removes it so the
@@ -64,8 +71,9 @@ Failures reject with an `Error` whose `code` is `E_PROTECTED_STORE_CANCELLED`
 `E_PROTECTED_STORE_NOT_FOUND` (`updateItem` on a missing key),
 `E_PROTECTED_STORE_POLICY` (the policy does not match the item),
 `E_PROTECTED_STORE_INPUT` (an empty key or bad argument),
-`E_PROTECTED_STORE_MANIFEST` (no Face ID purpose string) or
-`E_PROTECTED_STORE_GET`.
+`E_PROTECTED_STORE_MANIFEST` (no Face ID purpose string),
+`E_PROTECTED_STORE_GET` (read failed) or `E_PROTECTED_STORE_WRITE`
+(write failed).
 
 ## API reference
 
@@ -96,6 +104,17 @@ Failures reject with an `Error` whose `code` is `E_PROTECTED_STORE_CANCELLED`
 />
 
 The policy is `userPresence` or `biometryCurrentSet`.
+
+Check failures with `instanceof`:
+
+| Class | Means |
+| --- | --- |
+| `One.ProtectedStore.CancelledError` | People closed the prompt |
+| `One.ProtectedStore.AuthenticationError` | They could not be verified |
+| `One.ProtectedStore.NotFoundError` | `updateItem` found no secret under that key |
+| `One.ProtectedStore.ExistsError` | `createItem` found one already |
+
+Every other failure is a `One.Error`. See [errors](/docs/native#errors).
 
 ## Platform differences
 
@@ -158,7 +177,7 @@ async function rotateToken(next: string) {
       'userPresence'
     )
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'E_PROTECTED_STORE_NOT_FOUND') {
+    if (error instanceof One.ProtectedStore.NotFoundError) {
       await One.ProtectedStore.createItem('api-token', next, 'userPresence')
       return
     }

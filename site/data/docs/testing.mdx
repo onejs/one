@@ -25,7 +25,9 @@ test('the counter increments', async () => {
 
 - `path`, `width`, `height`, `appearance` (`'light' | 'dark'`)
 - `storage` (`Record<string, string>`), `clipboard`, `confirm`, `prompt`
-- `fetch` (`Record<string, { body?: string; status?: number; headers?: Record<string, string> }>`), keyed by URL or path. The headless target rejects any request without a stub.
+- `fetch` (`Record<string, { body?: string; status?: number; headers?: Record<string, string> }>`), keyed by URL or path. Headless runs reject any request without a stub. Every other target sends it to the network.
+
+Both headless targets and Chromium take every option. The iOS simulator and Android take `path`, `appearance` and `fetch`, and desktop targets take `path` and `appearance`. They throw when a test passes any other option. On iOS, Android and macOS a `path` other than `/` also needs `--scheme`.
 
 These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 - `app.getByRole(role, { name? })`
@@ -34,11 +36,44 @@ These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 
 `expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values.
 
-### iOS gestures and state
+In a native app `fetch` stubs answer the app's JavaScript `fetch` calls, not images, videos or web pages. A path such as `/api/items` matches that path on any server, since native apps request full URLs. The app starts again when a test's stubs differ from the last test's. On Android, build the app without `--signing-key`.
 
-Use `test(name, run, { targets: ['headless', 'ios'] })` to select both iOS testing lanes. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
+```ts fileName=tests/inbox.one.test.ts
+import { expect, open, test } from 'one/test'
+
+test('an empty inbox says so', async () => {
+  const app = await open({
+    path: '/inbox',
+    fetch: { '/api/items': { body: '{"items":[]}' } },
+  })
+  await expect(app.getByText('Nothing here yet')).toExist()
+})
+```
+
+### Touch gestures
+
+`app.touch`, `drag`, `swipe`, `longPress` and `doubleTap` work in the iOS Simulator (`one test --target ios`), on Android (`one test --target android`) and in headless iOS runs (`one test --platform ios`). The default headless run and Chromium support locator interactions such as `tap()` and `fill()`.
+
+Use `test(name, run, { targets: ['ios', 'android'] })` for a gesture test that runs on both phones. Add `'headless'` to run it in headless iOS too. That target also matches the default headless run, so pass `--platform ios` there. Omit the options to run a case on every target.
 
 `app.touch(steps)` takes viewport points and times in milliseconds. Start with `down` at zero, add any `move` steps, and finish with `up` or `cancel`. A point can be `{ x, y }` or `{ locator, x?, y? }`, with offsets from the locator's top-left corner. Omit an offset to use the center on that axis. `drag` and `swipe` take two points and optional `durationMs` (300 and 150 ms by default). `longPress` takes a point and optional `durationMs` (600 ms). `doubleTap` takes a point and optional `intervalMs` (100 ms between taps).
+
+An element far off screen has no locator match on Android, so scroll with viewport points first:
+
+```ts fileName=tests/profile.one.test.ts
+import { open, test } from 'one/test'
+
+test('the profile button opens settings', async () => {
+  const app = await open('/')
+  await app.swipe({ x: 200, y: 690 }, { x: 200, y: 215 }, { durationMs: 450 })
+  await app.clock.settle()
+  await app.getByRole('button', { name: 'Open profile' }).tap()
+}, { targets: ['ios', 'android'] })
+```
+
+### iOS state and events
+
+`app.native()` and `app.events()` work in the iOS Simulator and in headless iOS runs. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
 
 ```ts tests/composer.one.test.ts
 import { expect, open, test } from 'one/test'
@@ -58,10 +93,53 @@ test('a downward drag closes the keyboard', async () => {
 
 `app.native(testId?)` reads the route, keyboard frame, presented menu, and, when requested, an element's focus, selection and scroll offset. Selection uses UTF-16 offsets with an exclusive end. Frames and selection rectangles use viewport points. Scroll offsets use content points. Absent or unavailable values are `null`. Duplicate test IDs throw. `app.events()` reads ordered navigation and haptic events since `open()`. Call `app.clock.settle()` to wait for the work triggered by an action.
 
-### Deterministic clock
+### Clock
 
 - `await app.clock.advance(ms)` steps the 60 Hz clock exactly in headless runs, and waits that long on a real target.
-- `await app.clock.settle()` runs pending one-shot timers and frames. A screen that animates continuously needs `advance(ms)`.
+- `await app.clock.settle({ timeoutMs? })` waits until the screen is at rest. On a real target that means touches, scrolling, transitions and animations have ended and visible images have loaded, for two frames in a row. On the web it also waits for fonts. In headless runs it runs pending one-shot timers and frames, so a screen that animates continuously needs `advance(ms)` there.
+
+On a real target, `settle()` skips CSS animations that repeat forever. If the screen is still busy after `timeoutMs` (5000 by default), it rejects and names what it was waiting for, such as `a transition` or the URL of an image.
+
+### Screenshots and recordings
+
+```ts tests/profile.one.test.ts
+import { open, test } from 'one/test'
+
+test('the profile opens', async () => {
+  const app = await open('/profile')
+  await app.clock.settle()
+  await app.screenshot('profile')
+
+  await app.record('edit-profile', async () => {
+    await app.getByRole('button', { name: 'Edit' }).tap()
+    await app.clock.settle()
+  })
+}, { targets: ['ios', 'android'] })
+```
+
+- `await app.screenshot(name)` saves a PNG and returns its path. It works on every target except headless, which has no screen.
+- `await app.record(name, run)` records an MP4 while `run` executes and returns its path. It works on iOS simulators and Android, where a recording can last up to three minutes. If `run` throws, `record` stops the recording and throws the same error.
+
+Files are saved as `.one/captures/<target>/<name>`, and `one test --json` lists them under `captures` for each test. A second capture with the same name in one run throws.
+
+### Rendering a component to pixels
+
+`renderToPixels` from `one/headless` draws one frame of a component in Bun, without a browser or simulator:
+
+```tsx fileName=card.tsx
+import { renderToPixels } from 'one/headless'
+
+const { width, height, rgba } = await renderToPixels(<Card />, {
+  width: 600,
+  height: 315,
+  scale: 2,
+})
+```
+
+- `width` and `height` are CSS pixels. `scale` (default `1`) multiplies them for the output, so this frame is 1200 by 630.
+- `rgba` is a `Uint8Array` with four bytes per pixel (red, green, blue, alpha), row by row from the top. Alpha is not multiplied into the colors.
+- The frame is drawn once imported CSS, fonts and images have loaded. Images must be local files or `data:` URLs.
+- `timeoutMs` (default `5000`) covers loading and drawing. The promise rejects when it runs out, when an image cannot be loaded, or when the component throws.
 
 ## Running `one test`
 
@@ -70,14 +148,15 @@ test('a downward drag closes the keyboard', async () => {
 | Headless (default) | `one test` (downloads the Stage runtime on first use, or `--runtime <dir>` for an unpacked one; add `--trace` for native-core commit traces) |
 | Headless iOS bundle | `one test --platform ios` (compiles with the One native compiler and runs on the Stage runtime, with a virtual clock and a modeled keyboard) |
 | Web (Chromium) | `one test --target web --fps` (uses Playwright Chromium; pass `--url http://...` to test a running server) |
-| iOS Simulator | `one test --target ios --device <UDID> --app <app bundle>` (or `--bundle-id <id>`; requires a One development app and the One-enabled AXe build on a booted simulator) |
+| iOS Simulator | `one test --target ios --device <UDID> --app <app bundle>` (or `--bundle-id <id>`; requires a One development app on a booted simulator) |
 | macOS | `one test --target macos --app <app bundle>` (requires Accessibility permission) |
 | Android | `one test --target android --device <ADB serial> --bundle-id <app ID>` (optional `--app <APK>`) |
 | Linux | `one test --target linux --app <built launcher>` (optional `--bundle-id <app ID>`; runs on Linux under Wayland/Sway) |
+| Windows x64 | `one test --target windows --app .\.one\native\windows\one-windows-host.exe` (run on Windows after `one build --target windows`) |
 
 Add `--json` for machine-readable output, `--fps` on a real target for frame rate, p95 and CPU, and `--scheme <scheme>` when a native test opens a deep link.
 
-For a compiled simulator test app, set `native.app.ios.diagnostics` to `true` in the test build. Put an AXe executable built with One test input on your PATH. In the One workspace, `bash scripts/lib/axe-input.sh --prepare` builds that executable and prints its path. Use `--scheme` with fixture deep links to keep the app running across cases.
+For a compiled simulator test app, set `native.app.ios.diagnostics` to `true` in the test build. The first tap downloads One's build of [AXe](https://github.com/cameroncooke/AXe) into `~/.one/axe` and checks its SHA-256; [build-one-axe.ts](https://github.com/onejs/one/blob/main/source/packages/one-native-engine/scripts/build-one-axe.ts) rebuilds it from source. Use `--scheme` with fixture deep links to keep the app running across cases.
 
 ## Auditing with `one verify`
 
@@ -102,6 +181,7 @@ Pass `--json` for structured output, and `--fps` to also sample frame rate durin
 | `one_docs_search` | Search bundled One docs by API name or keyword. |
 | `one_check` | Run `one check` on the project and return structured `{ errors, fixed, diagnostics }`. |
 | `one_verify` | Run `one verify` on the project and return structured build, test, accessibility, overflow, and scroll audit results. |
+| `one_capture` | Run `one capture` and return the capture as JSON plus its PNG (`path`, `target`, `url`, `device`, `app`, `bundleId`, `scheme`, `duration`). |
 | `one_feedback_list` | List open dev menu feedback reports (`all: true` includes resolved ones). |
 | `one_feedback_get` | Read one report as JSON plus its marked screenshot. |
 | `one_feedback_resolve` | Mark a report resolved with a short note. |

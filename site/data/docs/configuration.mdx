@@ -72,7 +72,7 @@ export default {
 | --- | --- |
 | `app.name` | The display name. The native executable takes its letters, digits and underscores, so it must start with a letter. |
 | `app.scheme` | The deep link scheme, registered on iOS and Android and merged with `router.linking.scheme`. |
-| `app.icon` | A square image drawn on white, or `{ source, backgroundColor, dark?, tinted? }` for its own ground and the iOS dark and tinted appearances. |
+| `app.icon` | A square image drawn on white, or `{ source, backgroundColor, dark?, tinted? }` for its own ground and the iOS dark and tinted appearances. Without it, the app shows the One icon. |
 | `app.meta` | The app's own JSON values. `One.AppInfo.meta` takes their type from this config through the generated route types. |
 
 ## router
@@ -85,6 +85,7 @@ export default {
     linking: {
       scheme: 'myapp',
       prefixes: ['https://example.com'],
+      exclude: ['/signed-in'],
     },
     restore: true,
     experimental: {
@@ -98,7 +99,7 @@ export default {
 | --- | --- |
 | `root` | The folder of file routes, like `routesDirectory`, which wins when both are set. |
 | `ignoredRouteFiles` | Glob patterns that are never routes. |
-| `linking` | URL schemes and universal link prefixes for native deep links. |
+| `linking` | URL schemes and universal link prefixes for native deep links, and the paths your [app handles itself](/docs/guides-deep-linking). |
 | `restore` | Reopen the route the app was on after a reload or relaunch. |
 | `experimental.typedRoutesGeneration` | Add `RouteType` (`'type'`) or `createRoute` (`'runtime'`) to each new route file. |
 
@@ -145,7 +146,7 @@ export default {
 | Mode | Behavior |
 | --- | --- |
 | `'load'` | Starts loading the client from the document head. |
-| `'paint'` | Default. Starts loading the client after the first contentful paint or sooner if the visitor interacts. |
+| `'paint'` | Default. Starts loading the client once the document is parsed and its largest content has painted, or sooner if the visitor interacts. |
 | `'intent'` | Waits for the first sign of input, such as pointer movement, a tap or a key press. |
 
 ## style
@@ -242,19 +243,19 @@ export default {
         googleServicesFile: './google-services.json',
         languageModel: true,
         playBillingPublicKey: process.env.PLAY_BILLING_KEY,
+        googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
       },
-    },
-    androidModules: {
-      sources: ['native/android/MyModule.kt'],
-      dependencies: [],
     },
   },
 } satisfies OneProjectOptions
 ```
 
+- `native.app.splash`: the launch screen, `{ source, backgroundColor, width?, resizeMode?, backgroundImage?, dark? }`. `source` is the centered artwork (PNG or SVG) drawn `width` points wide; `resizeMode: 'cover'` fills the iOS launch screen with it instead. `backgroundImage` adds a full-bleed image under the artwork on iOS, and `dark` takes its own `backgroundColor`, `source` and `backgroundImage` for dark appearance. Android's system splash shows the centered artwork on the color, cut to a 192 dp circle. Hold it past the first frame with [`One.LaunchScreen`](/native/launch-screen).
+- `native.app.ios.teamId`: the Apple developer team that signs the app. It needs `bundleId` beside it.
 - `native.css`: `true` by default. Set `false` to skip compiling app stylesheets for native targets.
-- `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native app.
+- `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native iOS app; the [upgrade guide](/docs/upgrade) lists which libraries work. The first native build with `true` downloads the React Native runtime; apps that leave it `false` never download it. Each One release builds one React Native version, and the build names it when the app carries another, so add that `react-native` version before building.
 - `native.rootWrapper`: a module whose default export wraps the native root component.
+- `native.public`: the `public/` files iOS, Android and macOS builds copy into the app, so a root path such as `<img src="/poster.png">` loads offline. Every file by default; `false` copies none, and an array of globs relative to `public/` (`['images/**', 'poster.png']`) copies only the files that match. A root path the app doesn't carry loads from `ONE_SERVER_URL`. `one check` and native `one build` warn when the copied files pass 25 MB or 500 files, or when one is over 1 MB.
 
 ## devtools
 
@@ -308,7 +309,7 @@ export default {
 
 - `concurrency`: how many static pages render at once.
 - `workers`: `false` renders static pages on the main thread.
-- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`.
+- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`. A finding that contains a `safePatterns` string, or matches one of its regular expressions, is not reported.
 
 ## environmentGuards
 
@@ -319,5 +320,5 @@ Importing `server-only`, `client-only`, `web-only` or `native-only` fails the bu
 Options for the native ahead-of-time compiler:
 
 - `define`: compile-time constants (`Record<string, string>`).
-- `iosNitroModules`: extra iOS Nitro module paths, or `{ path, debug?, swiftPackage? }`.
+- `iosNitroModules`: iOS Nitro module directories the app doesn't import as a package, or `{ path, debug?, swiftPackage? }`. Installed [Nitro packages](/docs/native-source#nitro-packages) the app imports link without it.
 - `plugins`: native compiler transform plugins.

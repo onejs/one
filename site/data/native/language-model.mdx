@@ -7,13 +7,13 @@ description: "Generate text on the device with Apple Foundation Models on iOS an
 Nothing leaves the device and no API key is needed.
 
 - **iOS 26+ and macOS 26+**: Apple's Foundation Models framework.
-- **Android** uses Gemini Nano through Google AICore in a source build with the language model enabled in `one.config.ts`.
+- **Android** uses Gemini Nano through Google AICore when the language model is enabled in `one.config.ts`.
 - **Web**: `getAvailability()` resolves to `{ available: false, reason: 'unsupported' }`.
 - **Linux**: `One.LanguageModel` is missing; keep calls behind `process.env.ONE_PLATFORM`.
 
 ## Configuration
 
-iOS and macOS need no configuration. For an Android source build, enable `native.app.android.languageModel` in `one.config.ts`.
+iOS and macOS need no configuration. On Android, enable `native.app.android.languageModel` in `one.config.ts`.
 
 ```ts fileName=one.config.ts
 import type { OneProjectOptions } from 'one'

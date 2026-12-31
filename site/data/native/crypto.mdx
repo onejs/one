@@ -9,9 +9,9 @@ base64), plus AES-GCM through `AESEncryptionKey`, `AESSealedData`,
 `aesEncrypt`, and `aesDecrypt`.
 
 On iOS it is one C++ module over CommonCrypto, with random bytes from
-`arc4random_buf`. On the web it uses the browser's WebCrypto, where MD5 is
-unavailable. Android has no implementation in its host yet, so `One.Crypto`
-is not there.
+`arc4random_buf`. On Android it uses the runtime's WebCrypto, with MD5
+added. On the web it uses the browser's WebCrypto, where MD5 is
+unavailable.
 
 The standard `crypto` globals (`getRandomValues`, `randomUUID`, and
 `crypto.subtle`) are whatever the JavaScript runtime provides; One does not

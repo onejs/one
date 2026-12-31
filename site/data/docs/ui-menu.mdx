@@ -35,7 +35,7 @@ export function ActionMenu({ onRename, onDelete }: { onRename: () => void; onDel
 }
 ```
 
-For a menu on right-click or long press, use `UI.ContextMenu`: it has every `Menu` part, and its `Trigger` wraps the area that opens it without adding a layout box. The menu opens at the press.
+For a menu on right-click or long press, use `UI.ContextMenu`: it has every `Menu` part, and its `Trigger` wraps the area that opens it without adding a layout box. The menu opens at the press. On iOS the menu lifts the trigger, and its text can be selected with another hold while the menu is open; set `userSelect: 'none'` on text that shouldn't be.
 
 ## Subtitles, groups, and commands
 
