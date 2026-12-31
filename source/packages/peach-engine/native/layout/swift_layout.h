@@ -31,9 +31,22 @@ struct Size {
   double height;
 };
 
+struct AbsolutePlacement {
+  int32_t host = -1;
+  // perf: a point top change keeps the child clean, but its placement must move.
+  float top = 0;
+  Size bounds{};
+  constexpr bool operator==(const AbsolutePlacement& other) const {
+    return host == other.host && top == other.top &&
+           bounds.width == other.bounds.width && bounds.height == other.bounds.height;
+  }
+};
+static_assert(AbsolutePlacement{1, 76, {320, 120}} != AbsolutePlacement{1, 0, {320, 120}},
+              "reordering a clean child changes placement within the same host");
+
 // yoga and ideal image dimensions arrive as floats. restore exact pixel lengths
 // before a stack or an aspect ratio puts a shared edge on a half-pixel tie.
-inline double pixelLength(float length, double scale) {
+inline double pixelLength(double length, double scale) {
   if (!(scale > 0)) return length;
   const double exact = std::round(length * scale) / scale;
   return static_cast<float>(exact) == length ? exact : length;
@@ -151,9 +164,11 @@ enum Param : uint8_t {
   kLazyContent,  // 1 for a lazy stack or a list, which instantiates no children when it has no room
   kListSectionSafeAreaEdges,
   kSafeAreaBarCount,  // positive for bars before the content, negative for bars after it
-  kSafeAreaPadding,
+  kSafeAreaPadding,  // 1 widens the safe area by the padding; 2 pads a hosted page down to the window's safe area
   kCalendarInset,  // a calendar's leading inset beside its day grid; NaN is a multi-date picker's 0
+  kCalendarUnplaced,  // 1 measures a multi-date picker its host has not laid out yet
   kRightToLeft,  // 1 lays its views out from the right, 0 from the left; NaN follows the view that holds it
+  kListSectionIndexWidth,  // a list's index letters, which its trailing margin widens to hold
   kParamCount,
 };
 
@@ -194,9 +209,11 @@ struct Insets {
   double bottom = 0;
   double trailing = 0;
   double keyboardBottom = 0;
-  // the part of top and bottom added by safeAreaPadding or a safeAreaInset bar, while flush with its edge
+  // the part of each edge added by safeAreaPadding or a safeAreaInset bar, while flush with its edge
   double paddingTop = 0;
   double paddingBottom = 0;
+  double paddingLeading = 0;
+  double paddingTrailing = 0;
   bool operator==(const Insets&) const = default;
 };
 
@@ -239,10 +256,18 @@ struct Cache {
   // axes read from the enclosing container, separate from the scroll inset dependency
   uint8_t containerAxes = 0;
   bool sizesFromContainer = false;
+  bool hasCustomFrame = false;
+  bool hasClientTextPublish = false;
+  bool hasHosting = false;
+  Proposal customFrameProposal{NAN, NAN};
+  Size customFrameSize{NAN, NAN};
   PlacedState placed;
   std::shared_ptr<const Presentation> presentation;
   void clear() {
     count = next = contentCount = contentNext = containerAxes = 0;
+    hasCustomFrame = false;
+    hasClientTextPublish = false;
+    hasHosting = false;
     overflow.clear();
     contentOverflow.clear();
     guides = 0xff;
@@ -282,6 +307,8 @@ class Tree {
   // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
   uint8_t containerRead = 0;
+  bool clientTextPublish = false;
+  bool hostingSeen = false;
   // where the view an overlay or background is being placed on holds the layer's guides; NaN without
   double hostGuideX = NAN, hostGuideY = NAN;
   // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
@@ -295,6 +322,7 @@ class Tree {
   virtual const float* params(int32_t node) = 0;
   virtual Size fixedFrame(int32_t node) = 0;
   virtual const Padding& padding(int32_t node) = 0;
+  virtual void setTopPadding(int32_t, double) {}
   // the children that lay out: display contents passes its own through and
   // hidden or absolute children are left out
   virtual int32_t childCount(int32_t node) = 0;

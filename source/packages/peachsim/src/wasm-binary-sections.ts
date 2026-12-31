@@ -1,5 +1,14 @@
 const utf8Encoder = new TextEncoder()
 
+// llvm's relocTypeHasAddend. function indices carry no addend.
+export const ADDEND_RELOCATIONS = new Set([
+  3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23, 25, 27,
+])
+export const ADDEND_RELOC_MASK = [...ADDEND_RELOCATIONS].reduce(
+  (mask, type) => mask | (1 << type),
+  0,
+)
+
 export function encodeWasmNumber(value: number): number[] {
   if (value < 0x80) return [value]
   if (value < 0x4000) return [(value & 0x7f) | 0x80, value >>> 7]

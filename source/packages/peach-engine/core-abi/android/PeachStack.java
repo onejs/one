@@ -123,6 +123,8 @@ final class PeachStack extends FrameLayout {
   // the Stack's `animation` option, as native-stack.tsx numbers it
   private static final int NONE = 1, FADE = 2, SLIDE_FROM_RIGHT = 3, SLIDE_FROM_LEFT = 4,
       SLIDE_FROM_BOTTOM = 5, FADE_FROM_BOTTOM = 6;
+  // added to the animation of a screen that shows the one beneath it
+  private static final int SEE_THROUGH = 8;
 
   // screens on their way in or out
   static int transitions;
@@ -224,9 +226,10 @@ final class PeachStack extends FrameLayout {
         long node = order.get(i);
         entries.add(node);
         Screen screen = screen(node);
-        FragmentTransaction push = fragments.beginTransaction().setReorderingAllowed(true)
-            .replace(containerId, screen)
-            .setPrimaryNavigationFragment(screen);
+        FragmentTransaction push = fragments.beginTransaction().setReorderingAllowed(true);
+        if (i > 0 && (animations[i] & SEE_THROUGH) != 0) push.add(containerId, screen);
+        else push.replace(containerId, screen);
+        push.setPrimaryNavigationFragment(screen);
         if (i > 0) push.addToBackStack(name(node));
         push.commitAllowingStateLoss();
       }
@@ -256,7 +259,7 @@ final class PeachStack extends FrameLayout {
 
   private void arrange(int from) {
     for (int i = from; i < order.size(); i++)
-      screen(order.get(i)).transitions((int) animations[i], i > 0 ? screen(order.get(i - 1)) : null);
+      screen(order.get(i)).transitions((int) animations[i] & ~SEE_THROUGH, i > 0 ? screen(order.get(i - 1)) : null);
   }
 
   private void resumed() {

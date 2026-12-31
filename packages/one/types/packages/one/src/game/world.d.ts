@@ -227,6 +227,7 @@ export type DataStore = {
         kind: 'data';
     }>;
     columns: Record<string, Column>;
+    columnsVersion: number;
     shared?: Record<string, SharedColumn>;
     previous?: Record<string, Column>;
     columnAccess?: 'read' | 'write';
@@ -246,6 +247,7 @@ type Store = DataStore | {
     addedTick: Uint32Array;
     changedTick: Uint32Array;
 };
+export declare function markDirtySlot(store: DataStore, index: number): void;
 export declare class Row {
     private world;
     index: number;
@@ -284,9 +286,12 @@ export declare class World {
     version: number;
     changeEpoch: number;
     assetRefEpoch: number;
+    assetEdgeEpoch: number;
+    readonly assetRefCounts: Map<number, number>;
     assetColumnsExposed: boolean;
     dying: Uint8Array;
     private live;
+    private hasChild;
     private generation;
     private mask;
     private storage?;
@@ -363,6 +368,7 @@ export declare class World {
     descendants(id: number): IterableIterator<number>;
     reparent(child: number, newParent: number): void;
     unparent(child: number): void;
+    adjustAssetRef(prev: number, next: number): void;
     syncParentLink(childId: number, oldParent: number, newParent: number): void;
     private unlinkChild;
     entity(id: number): Row;

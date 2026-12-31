@@ -62,6 +62,8 @@ final class PeachPopup extends PeachDOMPresentation {
     if (spec == null || !spec.open || pendingLayout != null) return;
     pendingLayout = getViewTreeObserver();
     pendingLayout.addOnPreDrawListener(showOnLayout);
+    // the popup's content is in its own window, so a change there alone draws nothing here
+    getRootView().invalidate();
   }
 
   private boolean showOnLayout() {

@@ -11,3 +11,20 @@ export declare const EffectInput: d.WgslStruct<{
 }>;
 export declare const sampleSceneColor: import("typegpu").TgpuFn<(args_0: d.Vec2f) => d.Vec4f>;
 export declare const sampleSceneDepth: import("typegpu").TgpuFn<(args_0: d.Vec2f) => d.F32>;
+export declare const distanceBehind: import("typegpu").TgpuFn<(args_0: d.WgslStruct<{
+    color: d.Vec4f;
+    world: d.Vec3f;
+    local: d.Vec3f;
+    normal: d.Vec3f;
+    geometricNormal: d.Vec3f;
+    view: d.Vec3f;
+    uv: d.Vec2f;
+    custom: d.Vec4f;
+    time: d.F32;
+    roughness: d.F32;
+    metalness: d.F32;
+    screen: d.Vec2f;
+    instance: d.Vec4f;
+    emissive: d.Vec3f;
+    occlusion: d.F32;
+}>) => d.F32>;

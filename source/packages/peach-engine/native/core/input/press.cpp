@@ -17,7 +17,9 @@ struct Press {
   std::vector<Rect> region;
   double x = 0, y = 0, long_delay = NAN;
   bool retained = true, pressed = false, long_fired = false, lifted = false;
-  double press_in_at = NAN, long_at = NAN;
+  double press_in_at = NAN, long_at = NAN, repeat_at = NAN;
+  bool repeats = false, repeated = false;
+  int repeat_count = 0;
 };
 
 std::vector<Press> presses;
@@ -38,16 +40,26 @@ void emit(const Press& press, peach_press_phase phase, double time, std::vector<
   out.push_back({press.route, press.slot, phase, press.pointer, press.x, press.y, time});
 }
 
+// ios 27.1 holds: five slow repeats, fifteen quicker, then the fastest
+constexpr double kSlowRepeat = 500, kQuickRepeat = 100, kFastRepeat = 50;
+
+void arm_repeat(Press& press, double time) {
+  press.repeat_count = 0;
+  press.repeat_at = time + kSlowRepeat;
+}
+
 void press_in(Press& press, double time, std::vector<Emitted>& out) {
   press.press_in_at = NAN;
   press.pressed = true;
   emit(press, PEACH_PRESS_IN, time, out);
   if (!press.long_fired && std::isfinite(press.long_delay)) press.long_at = time + press.long_delay;
+  if (press.repeats) arm_repeat(press, time);
 }
 
 void release(Press& press, double time, std::vector<Emitted>& out) {
   press.press_in_at = NAN;
   press.long_at = NAN;
+  press.repeat_at = NAN;
   if (!press.pressed) return;
   press.pressed = false;
   emit(press, PEACH_PRESS_OUT, time, out);
@@ -99,11 +111,15 @@ double command(int op, uint32_t pointer, const double* args, size_t count, doubl
   } else if (op == kArmLong) {
     if (!count) return -1;
     if (std::isnan(press->long_at) && !press->long_fired) press->long_at = time + args[0];
+  } else if (op == kArmRepeat) {
+    press->repeats = true;
+    if (press->pressed) arm_repeat(*press, time);
   } else if (op == kLongFired) {
     press->long_fired = true;
   } else if (op == kState) {
     if (count < 2) return -1;
-    return (press->pressed ? kPressed : 0) | (press->slot >= 0 && contains(*press, args[0], args[1]) ? kRetained : 0);
+    return (press->pressed ? kPressed : 0) | (press->slot >= 0 && contains(*press, args[0], args[1]) ? kRetained : 0) |
+        (press->repeated ? kRepeated : 0);
   } else if (op == kMove) {
     if (count < 2) return -1;
     press->x = args[0];
@@ -158,6 +174,7 @@ void retire(int slot) {
       press.pressed = false;
       press.press_in_at = NAN;
       press.long_at = NAN;
+      press.repeat_at = NAN;
     }
 }
 bool has_any() { return !presses.empty(); }
@@ -171,6 +188,12 @@ static void advance_press(Press& press, double now, std::vector<Emitted>& out) {
   if (press.long_at <= now) {
     press.long_at = NAN;
     emit(press, PEACH_PRESS_LONG, now, out);
+  }
+  if (press.repeat_at <= now) {
+    press.repeated = true;
+    const int count = ++press.repeat_count;
+    press.repeat_at = now + (count < 5 ? kSlowRepeat : count < 20 ? kQuickRepeat : kFastRepeat);
+    emit(press, PEACH_PRESS_REPEAT, now, out);
   }
 }
 
@@ -188,7 +211,7 @@ double next_deadline() {
   double next = NAN;
   for (const Press& press : presses) {
     if (press.lifted) continue;
-    for (const double at : {press.press_in_at, press.long_at})
+    for (const double at : {press.press_in_at, press.long_at, press.repeat_at})
       if (!std::isnan(at) && !(at >= next)) next = at;
   }
   return next;

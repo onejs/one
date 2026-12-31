@@ -302,6 +302,7 @@ async function checkProjectSources(
     target: target === 'all' && oneOptions.native === false ? 'web' : target,
     document,
     hasTypegpu: canResolvePackage(root, 'typegpu'),
+    media: oneOptions.style?.media ?? {},
     parsers: { parseSync, visitorKeys, scanStylesheet },
     read: (file) => readFileSync(join(root, file), 'utf8'),
     write: options.fix

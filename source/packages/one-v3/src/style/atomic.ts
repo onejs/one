@@ -100,7 +100,7 @@ function isConditional(
 // a token led by conditions starts that condition's value and later plain
 // tokens continue it. css has no bare `name:` token outside quotes and parens,
 // so every such token is a condition and an unknown one throws
-function conditionalString(value: string) {
+export function conditionalString(value: string) {
   const out: Record<string, string> = {}
   let current = 'default'
   let conditional = false
@@ -245,6 +245,7 @@ export function createAtomicStyles(
   return {
     buckets,
     compile,
+    condition,
     materialize({ property, value, condition: name }: ExtractedSlot, className: string) {
       return ruleFor(className, property, value, condition(name))
     },

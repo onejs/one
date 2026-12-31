@@ -256,13 +256,14 @@ Records CssTransitions::update(CssHost& host, int slot, double time, const Compu
   const bool hidden = ancestorHidden || wasHidden || (displayNone(nextDisplay) && !keepDisplay);
   std::vector<Tween> next;
   Records records;
+  transformChanged = updateTransforms(host, slot, time, before, after, hidden, vectorShape);
   if (!vectorShape) {
     filtered = updateFilters(slot, time, *before, after, hidden, useStarting, animated, filterRecords);
-    transformChanged = updateTransforms(host, slot, time, before, after, hidden);
     updateShadows(slot, time, *before, after, hidden, records);
   }
   for (const auto& [field, name] : fields) {
-    if (vectorShape != (field == PEACH_FIELD_strokeDashoffset)) continue;
+    if (vectorShape ? field != PEACH_FIELD_strokeDashoffset && field != PEACH_FIELD_opacity && field != PEACH_FIELD_color
+                    : field == PEACH_FIELD_strokeDashoffset) continue;
     auto target = cssAnimatedValue(after, field);
     const Tween* running = nullptr;
     if (previous != slots_.end()) {
@@ -310,7 +311,7 @@ Records CssTransitions::update(CssHost& host, int slot, double time, const Compu
 }
 
 bool CssTransitions::updateTransforms(CssHost& host, int slot, double time, const ComputedStyle* before,
-                                     const ComputedStyle& after, bool hidden) {
+                                     const ComputedStyle& after, bool hidden, bool vectorShape) {
   auto old = transforms_.find(slot);
   if (!before || (!after.transitions && old == transforms_.end())) return false;
   TransformTweens next;
@@ -358,7 +359,7 @@ bool CssTransitions::updateTransforms(CssHost& host, int slot, double time, cons
   size_t groups = 0;
   for (size_t i = 0; i < next.size(); ++i)
     if (next[i] || !transformEntries(after.transforms[i]).empty()) ++groups;
-  const bool eligible = groups == 1 && !after.animations;
+  const bool eligible = groups == 1 && !after.animations && !vectorShape;
   for (size_t i = 0; i < next.size(); ++i) {
     if (next[i]) {
       if (eligible && next[i]->presented) continue;
@@ -585,6 +586,11 @@ void CssTransitions::updateShadows(int slot, double time, const ComputedStyle& b
     appendShadows(records, target);
     shadows_.erase(old);
   }
+}
+
+bool CssTransitions::moves(int slot, uint32_t field) const {
+  const auto at = slots_.find(slot);
+  return at != slots_.end() && std::ranges::any_of(at->second, [&](const auto& tween) { return tween.target.field == field; });
 }
 
 void CssTransitions::overlaySampled(int slot, double time, Records& entries) const {

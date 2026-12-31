@@ -2,6 +2,7 @@ package dev.peach.core
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -44,7 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 
 // material 3 expressive's short navigation bar for the tab host: the host keeps the
@@ -77,9 +80,13 @@ internal class PeachNavigationBar(
         val text: Int?,
     )
 
+    // null and 0 keep material's
+    class LabelFont(val typeface: Typeface?, val size: Double, val selectedSize: Double)
+
     private var items by mutableStateOf(emptyList<Item>())
     private var selectedId by mutableIntStateOf(View.NO_ID)
     private var colors by mutableStateOf(Colors(null, null, null, null, null, null))
+    private var labelFont by mutableStateOf(LabelFont(null, 0.0, 0.0))
     private var iconSize by mutableStateOf(0.0)
     // 1 labels only the selected item, 3 none, otherwise every item
     private var labels by mutableIntStateOf(0)
@@ -97,8 +104,9 @@ internal class PeachNavigationBar(
         selectedId = selected
     }
 
-    fun setAppearance(next: Colors, size: Double, visibility: Int) {
+    fun setAppearance(next: Colors, font: LabelFont, size: Double, visibility: Int) {
         colors = next
+        labelFont = font
         iconSize = size
         labels = visibility
     }
@@ -135,6 +143,8 @@ internal class PeachNavigationBar(
                 unselectedIconColor = palette.icon.color(),
                 unselectedTextColor = palette.text.color(),
             )
+            val font = labelFont
+            val family = remember(font.typeface) { font.typeface?.let { FontFamily(it) } }
             // the bar sizes items by clamping into its minimum width, so an exact-width host
             // would stretch every item to the full width; a box hands it loose constraints
             Box {
@@ -156,7 +166,7 @@ internal class PeachNavigationBar(
                             selected = selected,
                             onClick = { onPress(item.id) },
                             icon = { ItemIcon(item) },
-                            label = if (showLabel) ({ Text(item.title) }) else null,
+                            label = if (showLabel) ({ Label(item.title, family, if (selected) font.selectedSize else font.size) }) else null,
                             modifier = modifier,
                             colors = itemColors,
                         )
@@ -164,6 +174,12 @@ internal class PeachNavigationBar(
                 }
             }
         }
+    }
+
+    @Composable
+    private fun Label(title: String, family: FontFamily?, size: Double) {
+        if (size <= 0) return Text(title, fontFamily = family)
+        Text(title, fontFamily = family, fontSize = size.sp, lineHeight = (size * 4 / 3).sp)
     }
 
     @Composable

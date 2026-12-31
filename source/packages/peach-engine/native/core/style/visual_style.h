@@ -45,6 +45,7 @@ bool visualPixelatedImages(int slot);
 int visualBoxSizing(int slot);
 int visualResizeMode(int slot);
 int visualDisplay(int slot);
+bool visualBackfaceHidden(int slot);
 #ifdef PEACH_NO_CSS_CASCADE
 inline constexpr int visualVisibility(int) { return 0; }
 #else

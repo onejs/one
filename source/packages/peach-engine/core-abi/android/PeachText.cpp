@@ -743,6 +743,20 @@ Array array(JNIEnv* env, Array (JNIEnv::*make)(jsize),
 }
 }  // namespace
 
+// the page's own face for a family, from a stylesheet or the Fonts module
+extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachMount_pageFont(
+    JNIEnv* env, jclass, jlong handle, jstring family, jint weight, jboolean italic) {
+  const auto fonts = peach_core_impl::painterAppFonts(reinterpret_cast<peach_core*>(handle));
+  if (!fonts) return nullptr;
+  const auto* chars = env->GetStringChars(family, nullptr);
+  if (!chars) return nullptr;
+  const auto name = peach::utf8({reinterpret_cast<const char16_t*>(chars), size_t(env->GetStringLength(family))});
+  env->ReleaseStringChars(family, chars);
+  const auto face = fonts->matchFamilyStyle(name.c_str(), SkFontStyle(weight, SkFontStyle::kNormal_Width,
+      italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant));
+  return face ? inlineFont(env, face.get()) : nullptr;
+}
+
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachText_inlineInk(
     JNIEnv* env, jclass, jlong handle, jlong node) {
   auto* core = reinterpret_cast<peach_core*>(handle);

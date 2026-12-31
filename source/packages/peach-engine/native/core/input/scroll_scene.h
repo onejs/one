@@ -167,6 +167,7 @@ std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll
 std::array<double, 4> adjustedScrollInsets(peach_node scroll);
 double pinnedHeaderTop(peach_node scroll);
 double pinnedFooterBottom(peach_node scroll);
+std::optional<std::pair<double, double>> pinnedSides(peach_node scroll);
 double refreshBand(peach_node scroll);
 // the part of a scroll view's frame that reaches under bars and the window's edges: top, bottom
 std::array<double, 2> unsafeScrollInsets(peach_node scroll);

@@ -216,6 +216,9 @@ static inline void OneRegisterIntentHost(void (^ _Nonnull start)(void)) {
         module,
         inputs.swiftSources,
         [
+          // ahead of the kit's own modules, which only its producer's compiler loads
+          '-I',
+          kit.modules,
           ...inputs.swiftFlags,
           ...pods.includes.flatMap((include) => ['-Xcc', '-I' + include]),
           ...(options.debug ? ['-D', 'DEBUG'] : []),

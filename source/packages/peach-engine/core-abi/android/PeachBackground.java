@@ -27,6 +27,7 @@ import android.graphics.SweepGradient;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
+import android.os.Build;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -87,8 +88,7 @@ final class PeachBackground extends LayerDrawable {
   private Paint ringPaint;
   private final RectF borderBox = new RectF();
   private final float[] borderCorners = new float[8];
-  // the padding box a border leaves, which clipped content stays inside
-  Path contentClip;
+  private Path contentClip;
   private Paint[] borderPaints;
   private final Path clipPath;
   private final Paint maskPaint;
@@ -783,9 +783,6 @@ final class PeachBackground extends LayerDrawable {
     }
     updateShadows(bounds);
     if (border == null) return;
-    contentClip = new Path();
-    if (inner.width() > 0 && inner.height() > 0)
-      contentClip.addRoundRect(inner, paddingCorners, Path.Direction.CW);
     boolean sameWidths = widths[0] == widths[1] && widths[0] == widths[2] && widths[0] == widths[3];
     // a side without width shows no color
     int shown = 0;
@@ -822,7 +819,7 @@ final class PeachBackground extends LayerDrawable {
     }
     Path ring = new Path();
     ring.addRoundRect(outer, corners, Path.Direction.CW);
-    ring.op(contentClip, Path.Op.DIFFERENCE);
+    ring.op(contentClip(), Path.Op.DIFFERENCE);
     float[] outside = {outer.left, outer.top, outer.right, outer.top, outer.right, outer.bottom, outer.left, outer.bottom};
     // two sides meet on the line through the corners of the border and padding boxes, which a
     // rounded corner follows past the padding box
@@ -1058,10 +1055,34 @@ final class PeachBackground extends LayerDrawable {
     canvas.drawPath(outline, outlinePaint);
   }
 
+  private boolean sameRadii() {
+    return radii == null || radii[0] == radii[1] && radii[0] == radii[2] && radii[0] == radii[3];
+  }
+
+  // a view clipped to its outline loses the css outline drawn around it, and before android 13
+  // a view can't clip to corners that differ
+  boolean clipsView() {
+    return outlinePaint == null && (sameRadii() || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
+  }
+
+  // the padding box, which clipped content stays inside. null where clipping the view does it
+  Path contentClip() {
+    if (border == null && clipsView()) return null;
+    if (contentClip == null) {
+      contentClip = new Path();
+      if (paddingBox.width() > 0 && paddingBox.height() > 0)
+        contentClip.addRoundRect(paddingBox, paddingCorners, Path.Direction.CW);
+    }
+    return contentClip;
+  }
+
+  Path shape() {
+    return shape;
+  }
+
   @Override public void getOutline(Outline outline) {
     if (radii == null) outline.setRect(getBounds());
-    else if (radii[0] == radii[1] && radii[0] == radii[2] && radii[0] == radii[3])
-      outline.setRoundRect(getBounds(), radii[0]);
+    else if (sameRadii()) outline.setRoundRect(getBounds(), radii[0]);
     else outline.setConvexPath(shape);
   }
 }

@@ -215,12 +215,16 @@ constexpr size_t kStats = 256;
     const std::lock_guard lock(_resourceLock);
     _width = 0;
     _renderer.reset();
+    _targets = {};
   }
   {
     const std::lock_guard lock(_publication);
     _profile.clear();
   }
   [self performSelector:@selector(stopDisplay) onThread:compositor() withObject:nil waitUntilDone:YES];
+  // the page's handle keeps this object until a collection. the layer's drawables must not wait for it.
+  _surface = nullptr;
+  _layer = nil;
 }
 
 - (void)dealloc { peach_world_destroy(_world); }

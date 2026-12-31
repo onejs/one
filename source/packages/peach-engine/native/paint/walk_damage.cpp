@@ -66,6 +66,25 @@ std::optional<peach_damage::Damage> projectedPaintDamage(int slot, bool subtree,
 
 }  // namespace peach_walk
 
+bool peach_paint_local_extent(int slot, double& left, double& top, double& right, double& bottom) {
+    if (slot < 0) return false;
+    if (ints(slot)[kFlags] & (kPresentedBox | kStickyHeader | kSourceLayerProjection)) return false;
+    if (!subtreeProjectionMatchesTree(slot)) return false;
+    const auto* d = doubles(slot);
+    const double width = d[kWidth], height = d[kHeight];
+    auto extent = computePaintExtent(slot, 0, 0, width, height, true, true, false);
+    if (!extent.known || extent.positionDependent) return false;
+    extent.join({true, 0, 0, width, height});
+    if (!std::isfinite(extent.left) || !std::isfinite(extent.top) ||
+        !std::isfinite(extent.right) || !std::isfinite(extent.bottom))
+        return false;
+    left = extent.left;
+    top = extent.top;
+    right = extent.right;
+    bottom = extent.bottom;
+    return true;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int keep, int coveredCount) {
     using namespace peach_paint;
     paintDamageOutput.assign(1, 0);
@@ -499,6 +518,13 @@ bool peach_damage::presentationCovered(int id) {
 
 peach_damage::Rect peach_damage::lastPaintClip(int id) {
     return id > 0 ? damages.at(id).lastClip : Rect{};
+}
+
+void peach_damage::recordFullPaint(int id) {
+    if (id <= 0) return;
+    auto& a = damages.at(id);
+    a.lastDamage = fullRect();
+    a.lastClip = {};
 }
 
 sk_sp<SkImage> peach_damage::presentedBase(int id, SkSurface* surface) {

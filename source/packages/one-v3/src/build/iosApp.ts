@@ -361,6 +361,11 @@ export async function generateNativeApp(
       `import * as ${binding} from ${JSON.stringify(resolve(routerDirectory, route))}`,
     )
   }
+  // ahead of the app's css, so every layer there wins over One's
+  const appearanceImport =
+    plain && (platform === 'ios' || platform === 'android')
+      ? `import ${JSON.stringify(frameworkFile('packages/one-v3/src/router/mobileAppearance.css'))}\n`
+      : ''
   const setupImport = setup
     ? `import ${JSON.stringify(resolve(projectRoot, setup))}\n`
     : ''
@@ -400,7 +405,7 @@ ${nativePages
       : undefined
   const source =
     nativeSource ??
-    `${setupImport}${eagerImports.length ? `${eagerImports.join('\n')}\n` : ''}import { createApp } from ${JSON.stringify(runtime)}
+    `${appearanceImport}${setupImport}${eagerImports.length ? `${eagerImports.join('\n')}\n` : ''}import { createApp } from ${JSON.stringify(runtime)}
 ${rootWrapper ? `import RootWrapper from ${JSON.stringify(resolve(projectRoot, rootWrapper))}\n` : ''}
 ${
   commandFile

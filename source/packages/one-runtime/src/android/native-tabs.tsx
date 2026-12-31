@@ -95,6 +95,13 @@ const labelVisibilities: readonly NonNullable<
   Appearance['tabBarItemLabelVisibilityMode']
 >[] = ['auto', 'selected', 'labeled', 'unlabeled']
 
+// 0 keeps material's weight
+function fontWeightNumber(weight: string | undefined) {
+  if (weight === 'normal') return 400
+  if (weight === 'bold') return 700
+  return Number(weight) || 0
+}
+
 function writeAppearance(record: ContainerRecord, appearance: Appearance | undefined) {
   record
     .color(nativeControlColor(appearance?.tabBarBackgroundColor))
@@ -105,6 +112,11 @@ function writeAppearance(record: ContainerRecord, appearance: Appearance | undef
     .flag(appearance?.tabBarItemActiveIndicatorEnabled ?? true)
     .number(appearance?.tabBarItemIconSize ?? 0)
     .choice(labelVisibilities, appearance?.tabBarItemLabelVisibilityMode)
+    .string(appearance?.tabBarItemTitleFontFamily)
+    .number(appearance?.tabBarItemTitleSmallLabelFontSize ?? 0)
+    .number(appearance?.tabBarItemTitleLargeLabelFontSize ?? 0)
+    .number(fontWeightNumber(appearance?.tabBarItemTitleFontWeight))
+    .flag(appearance?.tabBarItemTitleFontStyle === 'italic')
   for (const state of [
     appearance?.disabled,
     appearance?.selected,

@@ -31,12 +31,22 @@ declare global {
   var __sootsim_native_app_identity: NativeAppIdentity | null | undefined
 }
 
+const nativeAppIdentityListeners = new Set<() => void>()
+
+export function subscribeNativeAppIdentity(listener: () => void): () => void {
+  nativeAppIdentityListeners.add(listener)
+  return () => {
+    nativeAppIdentityListeners.delete(listener)
+  }
+}
+
 // the one realm store every seam reads. set by the tenant boot before the
 // guest evaluates, cleared on a boot without an identity so a previous app's
 // identity can never leak into the next load.
 export function applyNativeAppIdentity(identity: NativeAppIdentity | null): void {
   if (identity) globalThis.__sootsim_native_app_identity = identity
   else delete globalThis.__sootsim_native_app_identity
+  for (const listener of nativeAppIdentityListeners) listener()
 }
 
 // an Android launcher activity names its root without a merged manifest, so the

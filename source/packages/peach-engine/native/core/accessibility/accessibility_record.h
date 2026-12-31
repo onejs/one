@@ -54,7 +54,8 @@ inline uint32_t htmlMetadata(const uint8_t* bytes, size_t len) {
 bool validUtf8(const uint8_t* bytes, size_t len);
 std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
     std::string_view label, std::string_view hint, std::string_view identifier, std::string_view value = {},
-    bool container = false, std::span<const std::string_view> inputLabels = {});
+    bool container = false, std::span<const std::string_view> inputLabels = {},
+    std::string_view semanticRole = {});  // a record has inputLabels or a semanticRole
 
 peach_status validate(const uint8_t* bytes, size_t len);
 void decodeRecord(const uint8_t* bytes, size_t len, peach_accessibility_record* out);

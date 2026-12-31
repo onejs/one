@@ -362,10 +362,12 @@ export async function withR2SingleFlight<T>({
             )
             continue
           }
-          failure = (error instanceof Error ? error.message : String(error)).slice(
-            0,
-            2000,
-          )
+          // a compiler prints its progress first, so its error lines lead what is kept.
+          const [first, ...output] = (
+            error instanceof Error ? error.message : String(error)
+          ).split('\n')
+          const errors = output.filter((line) => /\berror: /i.test(line))
+          failure = [first, ...new Set(errors), ...output].join('\n').slice(0, 2000)
           throw error
         }
         if (controller.signal.aborted) {

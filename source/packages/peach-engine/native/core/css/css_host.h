@@ -167,6 +167,8 @@ class CssHost : public DomTree {
              const std::shared_ptr<const peach::css::ComputedStyle>& initial = {});
   virtual void applyEntries(int slot, std::span<const peach_style_entry>, bool& layout, bool& transform,
                             const std::shared_ptr<const peach::css::ComputedStyle>& initial) = 0;
+  // an svg shape draws with its svg, so motion reaches it through the drawing and not a style of its own
+  bool drawnBySvg(int slot) const;
   void setAnimatedDashOffset(int slot, const std::optional<peach::css::LengthPair>&);
   virtual void layoutChanged(int slot) = 0;
   virtual void layersChanged(int slot) = 0;

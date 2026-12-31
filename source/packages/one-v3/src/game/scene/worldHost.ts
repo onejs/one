@@ -358,6 +358,7 @@ export function createWorldHost(
       port: { postMessage(...args: unknown[]): void }
       frame: { type: string; channel: string; bitmap: null }
       maxInFlight?: number
+      completed?: Uint32Array
       onBindAck?: (ack: (count: number) => void) => void
     },
   ) {
@@ -385,9 +386,15 @@ export function createWorldHost(
     activePlayers.add(owner)
     const attachment = attach(owner)
     if (producer?.maxInFlight) setFrameLimit(owner, uint(producer.maxInFlight))
-    producer?.onBindAck?.((count) => {
-      if (attachment.active && ackFrame(owner, uint(count))) attachment.wake()
-    })
+    function progress(count: number) {
+      if (!attachment.active) return false
+      const status = ackFrame(owner, uint(count))
+      if (status === 1) attachment.wake()
+      return status === -1
+    }
+    producer?.onBindAck?.(progress)
+    const completed = producer?.completed
+    if (completed) call.backpressured = () => progress(Atomics.load(completed, 0))
     let configured = false
     function call(op: 0, width: number, height: number, targets: Targets): void
     function call(
@@ -461,6 +468,9 @@ export function createWorldHost(
           return
         }
         case 1:
+          // perf: a busy iOS preview can draw before the completion message arrives.
+          // ackFrame consumes the capacity wake, so always wake after setSettings.
+          if (completed) ackFrame(owner, Atomics.load(completed, 0))
           withRecord(record(args[1], 6, true), (at) =>
             withRecord(record(args[2], 64), (cameras) =>
               check(setSettings(owner, at, cameras, Number(args[3]))),

@@ -40,16 +40,13 @@ bool response(const Value& value, bool input) {
 }
 WireResult audioContract(WireContract contract, const Value& arguments) {
   const auto& value = arguments.get("payload");
-  if (contract == WireContract::AudioNativeOperation) return {Value(choice(value, {"prepare", "snapshot", "play", "pause", "pan", "decodeMP3"}))};
+  if (contract == WireContract::AudioNativeOperation) return {Value(choice(value, {"prepare", "snapshot", "play", "pause", "pan"}))};
   if (contract == WireContract::AudioInputProcessing) return {Value(processing(value))};
   if (contract == WireContract::AudioInputRequest || contract == WireContract::AudioOutputRequest) return {Value(request(value, contract == WireContract::AudioInputRequest))};
   if (contract == WireContract::AudioInputResponse || contract == WireContract::AudioOutputResponse) return {Value(response(value, contract == WireContract::AudioInputResponse))};
   if (!object(value) || value.get("ok").kind != PEACH_SERVICE_BOOLEAN) return {Value(false)};
   if (!value.get("ok").truthy()) return {Value(kind(value, PEACH_SERVICE_TEXT, {"error"}))};
-  const auto& pcm = value.get("pcm");
   return {Value(kind(value, PEACH_SERVICE_NUMBER, {"duration", "channels", "sampleRate", "currentTime"}) &&
-      kind(value, PEACH_SERVICE_BOOLEAN, {"playing", "ended"}) && (!value.has("pcm") ||
-      (object(pcm) && kind(pcm, PEACH_SERVICE_NUMBER, {"frames"}) &&
-       kind(pcm, PEACH_SERVICE_TEXT, {"base64"}))))};
+      kind(value, PEACH_SERVICE_BOOLEAN, {"playing", "ended"}))};
 }
 }

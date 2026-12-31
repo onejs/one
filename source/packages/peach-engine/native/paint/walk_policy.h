@@ -1,6 +1,7 @@
 #ifndef PEACH_PAINT_WALK_POLICY_H_
 #define PEACH_PAINT_WALK_POLICY_H_
 
+#include "backdrop_policy.h"
 #include "walk_inputs.h"
 
 extern "C" void peach_transform_resolve(int slot, double x, double y, double width, double height);
@@ -187,11 +188,10 @@ extern "C" int peach_paint_host_flags(int slot, double opacity) {
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_root_image(int slot, double ck, double dpr) {
     if (!peach_paint::rootImageReady(slot,ck,dpr,true)) peach_image_node_policy(3, slot);
 }
-extern "C" const double* peach_backdrop_policy(int op, int slot, double query, int kit, double dpr, double w, double h);
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_root_glass(int slot, double time, double layout, double revision, int refresh) {
     if (!refresh || !peach_paint::rootGlassReady(slot,time,layout,revision,false)) {
         peach_paint_sync_root_glass(slot, refresh, peach_glass_author::frameInput.epoch, peach_paint::paintRootFacts[slot].imageCk);
-        peach_backdrop_policy(6, slot, 0, 0, 0, 0, 0);
+        peach_backdrop_policy(6, slot, 0);
         peach_paint::rootGlassReady(slot,time,layout,revision,true);
     }
 }

@@ -3267,7 +3267,7 @@ BackgroundViewport fixedBackgroundViewport(int slot, double width, double height
       if (transformActive(current)) return {};
   }
   double left, top;
-  absolutePosition(slot, true, left, top, false, stickyTranslateY);
+  absolutePosition(slot, true, left, top, false, stickyTranslate);
   return {-left, -top, width, height};
 }
 

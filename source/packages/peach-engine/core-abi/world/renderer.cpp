@@ -233,7 +233,7 @@ uint64_t hashFloat(uint64_t h, float v) {
   return (h ^ bits) * 1099511628211ull;
 }
 
-wgpu::Texture depthTexture(const wgpu::Device& device, uint32_t width, uint32_t height, uint32_t layers = 1,
+[[gnu::noinline]] wgpu::Texture depthTexture(const wgpu::Device& device, uint32_t width, uint32_t height, uint32_t layers = 1,
     wgpu::TextureFormat format = wgpu::TextureFormat::Depth32Float,
     wgpu::TextureUsage usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding) {
   wgpu::TextureDescriptor desc;
@@ -299,7 +299,7 @@ constexpr const char* passName(PassKind kind) {
   return kPassNames[size_t(kind)];
 }
 
-wgpu::RenderPassEncoder beginColor(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& color,
+[[gnu::noinline]] wgpu::RenderPassEncoder beginColor(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& color,
     const wgpu::TextureView& resolved, const wgpu::TextureView& depth, AttachmentOps ops = {},
     wgpu::Color clear = {0, 0, 0, 1}, PassKind kind = PassKind::Opaque,
     const wgpu::PassTimestampWrites* timestamps = nullptr) {
@@ -323,6 +323,21 @@ wgpu::RenderPassEncoder beginColor(const wgpu::CommandEncoder& encoder, const wg
   descriptor.colorAttachmentCount = 1;
   descriptor.colorAttachments = &attachment;
   descriptor.depthStencilAttachment = depth ? &depthAttachment : nullptr;
+  descriptor.timestampWrites = timestamps;
+  return encoder.BeginRenderPass(&descriptor);
+}
+
+[[gnu::noinline]] wgpu::RenderPassEncoder beginDepth(const wgpu::CommandEncoder& encoder,
+    const wgpu::TextureView& depth, bool load, PassKind kind,
+    const wgpu::PassTimestampWrites* timestamps = nullptr) {
+  wgpu::RenderPassDepthStencilAttachment attachment;
+  attachment.view = depth;
+  attachment.depthClearValue = 1.f;
+  attachment.depthLoadOp = load ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear;
+  attachment.depthStoreOp = wgpu::StoreOp::Store;
+  wgpu::RenderPassDescriptor descriptor{};
+  descriptor.label = passName(kind);
+  descriptor.depthStencilAttachment = &attachment;
   descriptor.timestampWrites = timestamps;
   return encoder.BeginRenderPass(&descriptor);
 }
@@ -385,14 +400,11 @@ void Renderer::setProfiling(bool enabled) {
     qd.type = wgpu::QueryType::Timestamp;
     qd.count = queryCount * uint32_t(next->slots.size());
     next->queries = resources_.device.CreateQuerySet(&qd);
-    wgpu::BufferDescriptor resolveDesc{};
-    resolveDesc.size = bytes;
-    resolveDesc.usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc;
-    next->resolve = resources_.device.CreateBuffer(&resolveDesc);
-    wgpu::BufferDescriptor readDesc{};
-    readDesc.size = bytes;
-    readDesc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
-    for (auto& slot : next->slots) slot.readback = resources_.device.CreateBuffer(&readDesc);
+    next->resolve = makeBuffer(resources_.device, bytes,
+        wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc);
+    for (auto& slot : next->slots)
+      slot.readback = makeBuffer(resources_.device, bytes,
+          wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead);
   }
   profiler_ = std::move(next);
 }
@@ -519,6 +531,10 @@ static void applyPassTimestamps(PassTiming* pending, const uint64_t* stamps, uin
 
 Renderer::Renderer(RenderResources resources, RenderSchema schema, wgpu::StringView shader)
     : resources_(std::move(resources)), schema_(schema), culler_(resources_.device, shader) {
+#if defined(__APPLE__) && TARGET_OS_IOS
+  resources_.adaptiveDirect = true;
+#endif
+  batches_.indirectFirstInstance = resources_.device.HasFeature(wgpu::FeatureName::IndirectFirstInstance);
   rebuildBatchAssets();
 }
 
@@ -582,9 +598,7 @@ const wgpu::RenderPipeline& Renderer::ensureRestorePipeline(
 const wgpu::BindGroup& Renderer::restoreBindings(wgpu::BindGroup& group, const wgpu::TextureView& view) {
   if (!group) {
     const wgpu::BindGroupEntry entry{.binding = 0, .textureView = view};
-    const wgpu::BindGroupDescriptor desc{
-        .layout = restoreLayout_, .entryCount = 1, .entries = &entry};
-    group = resources_.device.CreateBindGroup(&desc);
+    group = makeBindGroup(resources_.device, restoreLayout_, {&entry, 1});
   }
   return group;
 }
@@ -599,12 +613,8 @@ RestoreTarget& Renderer::copyToRestoreScratch(
       slot->texture.GetHeight() != height) {
     targets.effectTargets.reset();
     slot = std::make_unique<RestoreTarget>();
-    wgpu::TextureDescriptor desc;
-    desc.size = {width, height, 1};
-    desc.format = source.GetFormat();
-    desc.usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding |
-        wgpu::TextureUsage::RenderAttachment;
-    slot->texture = resources_.device.CreateTexture(&desc);
+    slot->texture = depthTexture(resources_.device, width, height, 1, source.GetFormat(),
+        wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment);
     slot->view = slot->texture.CreateView();
   }
   const wgpu::TexelCopyTextureInfo src{.texture = source};
@@ -640,9 +650,7 @@ RestoreTarget& Renderer::copyToRestoreScratch(
     dr.width = width;
     dr.height = height;
     const wgpu::BindGroupEntry entry{.binding = 0, .textureView = targets.depth};
-    const wgpu::BindGroupDescriptor desc{
-        .layout = depthResolveLayout_, .entryCount = 1, .entries = &entry};
-    dr.group = resources_.device.CreateBindGroup(&desc);
+    dr.group = makeBindGroup(resources_.device, depthResolveLayout_, {&entry, 1});
     targets.aoBindings = nullptr;
     targets.fogBindings = nullptr;
     targets.aoTarget.reset();
@@ -656,16 +664,8 @@ RestoreTarget& Renderer::copyToRestoreScratch(
   if (!resources_.resolvedDepth || !targets.scene || !targets.hdr) return;
   resolvedDepthView(targets);
   const auto& dr = *targets.depthResolved;
-  wgpu::RenderPassDepthStencilAttachment depthAttachment;
-  depthAttachment.view = dr.view;
-  depthAttachment.depthClearValue = 1.f;
-  depthAttachment.depthLoadOp = load ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear;
-  depthAttachment.depthStoreOp = wgpu::StoreOp::Store;
-  wgpu::RenderPassDescriptor descriptor{};
-  descriptor.label = passName(PassKind::DepthResolve);
-  descriptor.depthStencilAttachment = &depthAttachment;
-  descriptor.timestampWrites = beginPass(PassKind::DepthResolve, &stats.draws);
-  const auto pass = encoder.BeginRenderPass(&descriptor);
+  const auto pass = beginDepth(encoder, dr.view, load, PassKind::DepthResolve,
+      beginPass(PassKind::DepthResolve, &stats.draws));
   pass.SetScissorRect(viewport[0], viewport[1], viewport[2], viewport[3]);
   pass.SetPipeline(depthResolvePipeline_);
   pass.SetBindGroup(0, dr.group);
@@ -764,11 +764,7 @@ void Renderer::rebuildShadowBindings(ShadowMap& map) {
     {.binding = 2, .textureView = atlas_},
     {.binding = 3, .buffer = atlasTiles_},
   };
-  wgpu::BindGroupDescriptor desc;
-  desc.layout = resources_.shadowLayout;
-  desc.entryCount = std::size(entries);
-  desc.entries = entries;
-  map.bindings = resources_.device.CreateBindGroup(&desc);
+  map.bindings = makeBindGroup(resources_.device, resources_.shadowLayout, entries);
 }
 
 constexpr uint32_t kProbeColumns = 16, kMaxProbes = 1024, kGridSpan = 80, kGridPad = 8, kGridRest = 9;
@@ -808,6 +804,13 @@ struct Renderer::ProbeVolumes {
       out[12].y = float(i + 1);
     }
   }
+};
+
+struct Renderer::EnvCache {
+  std::array<core::Vec4, 17> env{};
+  ProbeFrame volume{};
+  bool hasEnv = false;
+  bool hasVolume = false;
 };
 
 [[gnu::noinline]] wgpu::BindGroup Renderer::bindEnvironment(
@@ -868,12 +871,18 @@ struct Renderer::ProbeVolumes {
     values[6 + i * 3] = {probe.extent.x, probe.extent.y, probe.extent.z, probe.blend};
     values[7 + i * 3] = {float(probe.mip), float(std::bit_width(probe.size) - 1), probe.normalization, 0};
   }
+  if (!envCache_) envCache_ = {new EnvCache(), [](EnvCache* p) { delete p; }};
   if (!environmentFrame_) {
     const wgpu::BufferDescriptor frame{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
         .size = sizeof(values)};
     environmentFrame_ = resources_.device.CreateBuffer(&frame);
+    envCache_->hasEnv = false;
   }
-  resources_.device.GetQueue().WriteBuffer(environmentFrame_, 0, values.data(), sizeof(values));
+  if (!envCache_->hasEnv || std::memcmp(envCache_->env.data(), values.data(), sizeof(values))) {
+    envCache_->env = values;
+    envCache_->hasEnv = true;
+    resources_.device.GetQueue().WriteBuffer(environmentFrame_, 0, values.data(), sizeof(values));
+  }
   auto irradiance = environment.emptyVolume, distance = environment.emptyVolume;
   if (environment.volumes) {
     ProbeFrame volumes{};
@@ -886,8 +895,13 @@ struct Renderer::ProbeVolumes {
       const wgpu::BufferDescriptor frame{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
           .size = sizeof(volumes)};
       volumeFrame_ = resources_.device.CreateBuffer(&frame);
+      envCache_->hasVolume = false;
     }
-    resources_.device.GetQueue().WriteBuffer(volumeFrame_, 0, volumes.data(), sizeof(volumes));
+    if (!envCache_->hasVolume || std::memcmp(envCache_->volume.data(), volumes.data(), sizeof(volumes))) {
+      envCache_->volume = volumes;
+      envCache_->hasVolume = true;
+      resources_.device.GetQueue().WriteBuffer(volumeFrame_, 0, volumes.data(), sizeof(volumes));
+    }
   }
   if (boundSky_.Get() != skyView.Get() || boundProbes_.Get() != probeTexture.Get() ||
       boundVolume_.Get() != irradiance.Get() ||
@@ -939,24 +953,18 @@ void Renderer::ensureShadowMap(ShadowMap& map, uint32_t size, uint32_t layers) {
 
 void Renderer::ensureLighting(uint32_t lightCount, uint32_t tileCount) {
   const auto& device = resources_.device;
-  wgpu::BufferDescriptor buffer;
-  buffer.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+  const auto storage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
   if (!lightCapacity_ || lightCount > lightCapacity_) {
     lightCapacity_ = std::max(64u, std::bit_ceil(lightCount));
-    buffer.size = uint64_t(lightCapacity_) * sizeof(core::GpuLight);
     const bool rebound = bool(resources_.localLights);
-    resources_.localLights = device.CreateBuffer(&buffer);
+    resources_.localLights = makeBuffer(device, uint64_t(lightCapacity_) * sizeof(core::GpuLight), storage);
     const wgpu::BindGroupEntry entries[] = {
       {.binding = 0, .buffer = resources_.clusterParams},
       {.binding = 1, .buffer = resources_.localLights},
       {.binding = 2, .buffer = resources_.clusterCounts},
       {.binding = 3, .buffer = resources_.clusterIndices},
     };
-    wgpu::BindGroupDescriptor desc;
-    desc.layout = resources_.clusterPipeline.GetBindGroupLayout(0);
-    desc.entryCount = std::size(entries);
-    desc.entries = entries;
-    clusterGroup_ = device.CreateBindGroup(&desc);
+    clusterGroup_ = makeBindGroup(device, resources_.clusterPipeline.GetBindGroupLayout(0), entries);
     if (rebound) rebuildSceneBindings();
   }
   if (!atlasTiles_ || tileCount > tileCapacity_) {
@@ -968,15 +976,10 @@ void Renderer::ensureLighting(uint32_t lightCount, uint32_t tileCount) {
       atlas_ = atlasTexture_.CreateView();
     }
     tileCapacity_ = tileCount ? std::max(16u, std::bit_ceil(tileCount)) : 0;
-    buffer.size = uint64_t(std::max(1u, tileCapacity_)) * sizeof(core::GpuAtlasTile);
-    atlasTiles_ = device.CreateBuffer(&buffer);
+    atlasTiles_ = makeBuffer(device, uint64_t(std::max(1u, tileCapacity_)) * sizeof(core::GpuAtlasTile), storage);
     for (auto& map : sunMaps_) rebuildShadowBindings(map);
     const wgpu::BindGroupEntry entry{.binding = 3, .buffer = atlasTiles_};
-    wgpu::BindGroupDescriptor desc;
-    desc.layout = resources_.atlasReadLayout;
-    desc.entryCount = 1;
-    desc.entries = &entry;
-    atlasRead_ = device.CreateBindGroup(&desc);
+    atlasRead_ = makeBindGroup(device, resources_.atlasReadLayout, {&entry, 1});
   }
 }
 
@@ -1014,14 +1017,12 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
   const auto& device = resources_.device;
   const uint32_t rw = std::max(1u, uint32_t(std::ceil(width * scale)));
   const uint32_t rh = std::max(1u, uint32_t(std::ceil(height * scale)));
-  wgpu::TextureDescriptor color;
-  color.format = targets.hdr ? targets.hdr.GetFormat() : resources_.hdrFormat;
-  color.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+  const auto format = targets.hdr ? targets.hdr.GetFormat() : resources_.hdrFormat;
+  const auto baseUsage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
   if (rw != lt.reflectionWidth || rh != lt.reflectionHeight) {
     if (lt.reflectionColorTex) lt.reflectionColorTex.Destroy();
     if (lt.reflectionDepthTex) lt.reflectionDepthTex.Destroy();
-    color.size = {rw, rh, 1};
-    lt.reflectionColorTex = device.CreateTexture(&color);
+    lt.reflectionColorTex = depthTexture(device, rw, rh, 1, format, baseUsage);
     lt.reflectionColor = lt.reflectionColorTex.CreateView();
     lt.reflectionDepthTex = depthTexture(device, rw, rh, 1, wgpu::TextureFormat::Depth32Float,
         wgpu::TextureUsage::RenderAttachment |
@@ -1038,9 +1039,8 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
   if (!lt.liquid || lt.liquid.GetWidth() != width || lt.liquid.GetHeight() != height) {
     targets.effectTargets.reset();
     if (lt.liquid) lt.liquid.Destroy();
-    color.size = {width, height, 1};
-    color.usage |= wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::CopySrc;
-    lt.liquid = device.CreateTexture(&color);
+    lt.liquid = depthTexture(device, width, height, 1, format,
+        baseUsage | wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::CopySrc);
     lt.liquidView = lt.liquid.CreateView();
     lt.restoreGroup = nullptr;
   }
@@ -1055,16 +1055,8 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
     {.binding = 5, .textureView = resources_.ocean.differential},
     {.binding = 6, .sampler = resources_.ocean.sampler},
   };
-  wgpu::BindGroupDescriptor desc;
-  desc.layout = resources_.liquidLayout;
-  desc.entryCount = 4;
-  desc.entries = entries;
-  lt.liquidBindings = device.CreateBindGroup(&desc);
-  if (resources_.ocean.layout) {
-    desc.layout = resources_.ocean.layout;
-    desc.entryCount = std::size(entries);
-    lt.oceanBindings = device.CreateBindGroup(&desc);
-  }
+  lt.liquidBindings = makeBindGroup(device, resources_.liquidLayout, {entries, 4});
+  if (resources_.ocean.layout) lt.oceanBindings = makeBindGroup(device, resources_.ocean.layout, entries);
 }
 
 uint64_t Renderer::casterKey(const Ticks& ticks, uint32_t layers, float alpha, const Vec3& eye, bool surfaces) const {
@@ -1153,11 +1145,7 @@ void Renderer::rebuildSceneBindings() {
         {.binding = 7, .buffer = resources_.clusterIndices},
     };
 
-    wgpu::BindGroupDescriptor descriptor;
-    descriptor.layout = resources_.sceneLayout;
-    descriptor.entryCount = std::size(entries);
-    descriptor.entries = entries;
-    sceneBindings_[i] = resources_.device.CreateBindGroup(&descriptor);
+    sceneBindings_[i] = makeBindGroup(resources_.device, resources_.sceneLayout, entries);
   }
 }
 
@@ -1167,14 +1155,12 @@ void Renderer::ensureBatchCapacity(size_t count) {
   while (next < count) next *= 2;
   resources_.maxBatches = next;
 
-  wgpu::BufferDescriptor desc;
-  desc.size = uint64_t(next) * resources_.batchStride;
-  desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
-  resources_.batch = resources_.device.CreateBuffer(&desc);
+  resources_.batch = makeBuffer(resources_.device, uint64_t(next) * resources_.batchStride,
+      wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst);
   rebuildMaterialBindings();
 
   if (uploads_.capacity() > 0) {
-    culler_.resize(uploads_.capacity(), resources_.maxBatches, uploads_.current(), uploads_.previous());
+    culler_.resize(uploads_.capacity(), resources_.maxBatches, uploads_.slot(0), uploads_.slot(1));
     rebuildSceneBindings();
   }
 }
@@ -1216,32 +1202,28 @@ void Renderer::rebuildMaterialBindings(std::span<const Material> previous) {
       {.binding = 0, .buffer = resources_.batch, .size = 16},
       {.binding = 1, .buffer = mat.uniform},
     }};
-    wgpu::BindGroupDescriptor bg{.layout = resources_.batchLayout, .entryCount = 2, .entries = entries.data()};
-    mat.shadowGroup = resources_.device.CreateBindGroup(&bg);
+    size_t count = 2;
+    mat.shadowGroup = makeBindGroup(resources_.device, resources_.batchLayout, {entries.data(), count});
     mat.batchGroup = mat.shadowGroup;
     if (mat.layout) {
-      bg.entryCount = bindMaps(mat.maps, entries, 2, 2);
-      bg.layout = mat.layout;
-      mat.batchGroup = resources_.device.CreateBindGroup(&bg);
+      count = bindMaps(mat.maps, entries, 2, 2);
+      mat.batchGroup = makeBindGroup(resources_.device, mat.layout, {entries.data(), count});
     }
     if (mat.levels && mat.levels->maps) {
       std::array<wgpu::BindGroupEntry, 32> maps{};
-      const wgpu::BindGroupDescriptor desc{.layout = mat.levels->maps,
-          .entryCount = bindMaps(mat.maps, maps, 0, 2), .entries = maps.data()};
-      mat.levels->group = resources_.device.CreateBindGroup(&desc);
+      mat.levels->group = makeBindGroup(resources_.device, mat.levels->maps,
+          {maps.data(), bindMaps(mat.maps, maps, 0, 2)});
     }
     if (mat.skin && skinBuffer_) {
-      bg.layout = mat.skin->layout;
-      entries[bg.entryCount++] = {.binding = 34, .buffer = skinBuffer_};
-      mat.skin->group = resources_.device.CreateBindGroup(&bg);
+      entries[count++] = {.binding = 34, .buffer = skinBuffer_};
+      mat.skin->group = makeBindGroup(resources_.device, mat.skin->layout, {entries.data(), count});
     }
   }
   for (auto& effect : resources_.effects) {
     if (!effect.layout) continue;
     std::array<wgpu::BindGroupEntry, 32> entries{};
-    const wgpu::BindGroupDescriptor desc{.layout = effect.layout,
-        .entryCount = bindMaps(effect.maps, entries, 0, 0), .entries = entries.data()};
-    effect.assets = resources_.device.CreateBindGroup(&desc);
+    effect.assets = makeBindGroup(resources_.device, effect.layout,
+        {entries.data(), bindMaps(effect.maps, entries, 0, 0)});
   }
 }
 
@@ -1372,12 +1354,13 @@ constexpr uint32_t kEffectFrameBytes = 208;
 void Renderer::updateBatchOffsets() {
   const auto stride = resources_.batchStride / sizeof(uint32_t);
   batchOffsets_.resize(batches_.groups.size() * stride);
-  // compact draws use firstInstance for the entire offset and share a zero uniform.
-  // generated batches still need the entity id, and indirect draws need their own base.
-  uint32_t slots = resources_.directDraws && batches_.modelCount() ? 1 : 0;
+  // perf: putting the model base in firstInstance saves a padded uniform per mesh
+  // and the dynamic bind per draw. generated batches still need their own entity id.
+  const bool compact = resources_.directDraws || batches_.indirectFirstInstance;
+  uint32_t slots = compact && batches_.modelCount() ? 1 : 0;
   if (slots) batchOffsets_[0] = 0;
   for (auto& batch : batches_.groups) {
-    if (resources_.directDraws && !batch.direct) continue;
+    if (compact && !batch.direct) continue;
     batch.uniformOffset = slots * resources_.batchStride;
     batchOffsets_[slots++ * stride] = batch.offset;
   }
@@ -1820,8 +1803,8 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   const auto view = state.view;
   const auto& batch = batches_.groups[index];
   const bool direct = batch.direct || resources_.directDraws;
-  const bool compact = resources_.directDraws && !batch.direct;
-  const uint32_t count = compact ? culler_.count(view, index) : batch.count;
+  const bool compact = (resources_.directDraws || batches_.indirectFirstInstance) && !batch.direct;
+  const uint32_t count = direct && compact ? culler_.count(view, index) : batch.count;
   if (!count || batch.countState == Batch::kMissingCount) return;
   const auto& mesh = resources_.meshes[batch.mesh];
   const auto& mat = state.material ? *state.material : resources_.materials[batch.material];
@@ -1832,8 +1815,9 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   if (state.pipeline != pipeline.Get()) {
     pass.SetPipeline(pipeline);
     state.pipeline = pipeline.Get();
-    state.group3 = nullptr;
   }
+  // perf: the pass keeps its bindings across pipeline changes. reuse the
+  // scene texture group when successive materials read the same view.
   if (group3 && *group3 && state.group3 != group3->Get()) {
     pass.SetBindGroup(3, *group3);
     state.group3 = group3->Get();
@@ -1852,7 +1836,9 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     pass.SetIndexBuffer(mesh.indices, mesh.indexFormat);
     state.mesh = &mesh;
   }
-  if ((material || skinned || batch.level != UINT32_MAX) && state.attrs != mesh.attrs.Get()) {
+  // perf: omit slot 1 only for the shared position-only shadow pipelines.
+  // published renderers and material variants can still require that slot.
+  if ((material || !resources_.positionOnlyShadows) && state.attrs != mesh.attrs.Get()) {
     pass.SetVertexBuffer(1, mesh.attrs);
     state.attrs = mesh.attrs.Get();
   }
@@ -2165,6 +2151,8 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     }
   }
   auto& volume = p.list[p.active];
+  // an idle view keeps drawing until the light has spread. a volume that always updates never settles.
+  if (volume.update) settling_ = 32;
   // one orthographic projection per update. never expose a partially rebuilt grid.
   if (!p.axis) p.capturing = volume.key;
   const auto center = fromCore(volume.center);
@@ -2258,7 +2246,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   }
 
   if (uploads_.resize(resources_.device, now.capacity)) {
-    culler_.resize(now.capacity, resources_.maxBatches, uploads_.current(), uploads_.previous());
+    culler_.resize(now.capacity, resources_.maxBatches, uploads_.slot(0), uploads_.slot(1));
     rebuildSceneBindings();
   }
   if (now.number != lastTick_) {
@@ -2268,17 +2256,18 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
       if (batches_.levels || !levels_.empty()) syncLevels(now);
       ensureBatchCapacity(batches_.groups.size());
       if (batches_.candidates.size() > culler_.slots()) {
-        culler_.resize(now.capacity, resources_.maxBatches, uploads_.current(), uploads_.previous(),
+        culler_.resize(now.capacity, resources_.maxBatches, uploads_.slot(0), uploads_.slot(1),
             uint32_t(std::bit_ceil(batches_.candidates.size())));
         rebuildSceneBindings();
       }
-#if defined(__APPLE__) && TARGET_OS_IOS
-      // on metal the empty indirect draws cost more than clipping a short list.
-      // keep large lists and depth occlusion entirely on the gpu.
-      resources_.directDraws = batches_.candidates.size() <= 4096 && batches_.hideable < kOcclusionTriangles;
-#endif
+      // perf: clipping a short list on the cpu avoids empty metal draws and
+      // halved the draw calls sent through the iOS preview. keep depth culling on the gpu.
+      if (resources_.adaptiveDirect)
+        resources_.directDraws = batches_.candidates.size() <= 4096 && batches_.hideable < kOcclusionTriangles;
       culler_.upload(batches_.candidates);
       updateBatchOffsets();
+    } else if (batches_.freshPatch.first < batches_.freshPatch.end) {
+      culler_.patchCandidates(batches_.candidates, batches_.freshPatch.first, batches_.freshPatch.end);
     }
     uploads_.write(queue, ticks, schema_);
     if (resources_.skinned) uploadSkins(now);
@@ -3560,11 +3549,13 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       orthoHeight <= 0.f;
   effectDepth |= occludes;
   bool liquid = false, blended = false, blendedDepthWrites = false;
+  uint32_t lastReader = 0;
   if (!plain && !camera.material) for (const auto& batch : batches_.groups) {
     const auto& material = materialFlags_[batch.material];
     if (material.opaque || (display && material.display) || !(batch.layers & camera.layers)) continue;
     blended = true;
     liquid |= material.liquid;
+    if (material.liquid) lastReader = std::max<uint32_t>(lastReader, batch.material);
     blendedDepthWrites |= material.depthWrite;
   }
   const auto& reflectionSkyPipeline = resources_.environment.layout
@@ -3944,7 +3935,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   if (occlude && !plain && resources_.occlusion.hide)
     hideOccluded(encoder, camera, toCore(eye), std::abs(projMat.m[5]) * viewportH / 2);
   if (culler_.candidateCount()) {
-    culler_.encode(encoder, beginPass(PassKind::Cull));
+    culler_.encode(encoder, uploads_.parity(), beginPass(PassKind::Cull));
     endPass();
   }
   if (resources_.ocean.clock && !camera.survey) encodeOcean(encoder, gameTime);
@@ -3968,16 +3959,8 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
     for (uint32_t cascade = 0; cascade < sun->cascadeCount; ++cascade) {
       if (!resources_.shadows[cascade] || !shadow->cascades[cascade]) continue;
       const auto view = RenderPass(size_t(RenderPass::NearShadow) + cascade);
-      wgpu::RenderPassDepthStencilAttachment depth;
-      depth.view = shadow->cascades[cascade];
-      depth.depthClearValue = 1;
-      depth.depthLoadOp = wgpu::LoadOp::Clear;
-      depth.depthStoreOp = wgpu::StoreOp::Store;
-      wgpu::RenderPassDescriptor descriptor{};
-      descriptor.label = passName(PassKind::Shadow);
-      descriptor.depthStencilAttachment = &depth;
-      descriptor.timestampWrites = beginPass(PassKind::Shadow, &stats.draws);
-      const auto pass = encoder.BeginRenderPass(&descriptor);
+      const auto pass = beginDepth(encoder, shadow->cascades[cascade], false, PassKind::Shadow,
+          beginPass(PassKind::Shadow, &stats.draws));
       pass.SetBindGroup(0, sceneBindings_[size_t(view)], 1, &mainFrameOffset);
       drawShadows(pass, view, camera.layers & sun->casters, cascade, resources_.shadows[cascade]);
       pass.End();
@@ -3987,16 +3970,8 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
 
   if (dirtyTiles) {
     const bool clear = dirtyTiles == tiles.size();
-    wgpu::RenderPassDepthStencilAttachment depth;
-    depth.view = atlas_;
-    depth.depthClearValue = 1;
-    depth.depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
-    depth.depthStoreOp = wgpu::StoreOp::Store;
-    wgpu::RenderPassDescriptor descriptor{};
-    descriptor.label = passName(PassKind::Atlas);
-    descriptor.depthStencilAttachment = &depth;
-    descriptor.timestampWrites = beginPass(PassKind::Atlas, &stats.draws);
-    const auto pass = encoder.BeginRenderPass(&descriptor);
+    const auto pass = beginDepth(encoder, atlas_, !clear, PassKind::Atlas,
+        beginPass(PassKind::Atlas, &stats.draws));
     for (uint32_t i = 0; i < tiles.size(); ++i) {
       const auto& tile = tiles[i];
       if (tile.cached) continue;
@@ -4041,14 +4016,20 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   const wgpu::BindGroup ssrGroup = !camera.survey && resources_.ssr.layout
       ? prepareSsr(targets, camera, look, ssr)
       : wgpu::BindGroup{};
+  // where a blended material writes depth, what reads the scene draws in a pass before it, with
+  // everything that sorts below the last reader.
+  const auto readsDepth = [&](uint32_t material) {
+    const auto& flags = materialFlags_[material];
+    return flags.liquid || (!flags.depthWrite && material < lastReader);
+  };
   const auto drawScene = [&](BatchPass& scene, ScenePass mode) {
     for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
       const auto& batch = batches_.groups[index];
       if (!(batch.layers & camera.layers)) continue;
       const auto& material = resources_.materials[batch.material];
       if (material.flags.opaque != (mode == ScenePass::Opaque) || (display && material.flags.display) ||
-          (mode == ScenePass::Liquid && !material.flags.liquid) ||
-          (mode == ScenePass::AfterLiquid && material.flags.liquid)) continue;
+          (mode == ScenePass::Liquid && !readsDepth(batch.material)) ||
+          (mode == ScenePass::AfterLiquid && readsDepth(batch.material))) continue;
       const bool skinned = bool(resources_.meshes[batch.mesh].skin);
       const auto& pipeline = camera.survey ? (skinned ? material.skin->survey : material.survey)
                                            : (skinned ? material.skin->scene : material.scene);

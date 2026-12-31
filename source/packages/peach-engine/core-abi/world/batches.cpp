@@ -50,6 +50,7 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
     const RenderSchema& schema, std::span<const MeshBounds> meshes, std::span<const MaterialFlags> materials) {
   const auto& now = *ticks.current;
   const auto& before = *ticks.previous;
+  freshPatch = {};
   if (!lastTick) {
     // one spare material entry aliases the default at id zero. leave at least
     // half the slots empty so a missing asset always terminates its probe.
@@ -64,7 +65,7 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
         materialIndex_.lookup(0) = {0, i};
     }
   } else if (*lastTick == before.number && now.capacity == before.capacity &&
-      now.extent == before.extent && !fresh_ && missingAssets.empty() &&
+      now.extent == before.extent && !directFresh_ && missingAssets.empty() &&
       now.columns.size() == before.columns.size()) {
     // a new instance suppresses interpolation for just one tick. poses and
     // tints stream independently of batch membership.
@@ -100,33 +101,48 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       }
     }
     if (unchanged) {
-      if (!instCounts) return false;
-      const uint32_t end = std::min(instCounts->dirty.end, now.extent);
-      bool patchable = true;
-      for (uint32_t i = instCounts->dirty.first; i < end; ++i) {
-        const uint32_t nextCount = word(instCounts, i), prevCount = word(prevInstCounts, i);
-        if (nextCount != prevCount && (!nextCount || !prevCount)) {
-          patchable = false;
-          break;
-        }
-      }
-      if (patchable) {
-        const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
-        for (auto& batch : groups) {
-          const uint32_t row = batch.offset & 0xfffff;
-          if (!batch.direct || present(mask, schema.particles, row)) continue;
-          const uint32_t nextCount = word(instCounts, row);
-          if (batch.level != UINT32_MAX && nextCount != batch.count) {
-            patchable = false;
+      bool keep = !instCounts;
+      if (!keep) {
+        const uint32_t end = std::min(instCounts->dirty.end, now.extent);
+        keep = true;
+        for (uint32_t i = instCounts->dirty.first; i < end; ++i) {
+          const uint32_t nextCount = word(instCounts, i), prevCount = word(prevInstCounts, i);
+          if (nextCount != prevCount && (!nextCount || !prevCount)) {
+            keep = false;
             break;
           }
-          batch.count = nextCount;
         }
-        if (patchable) return false;
+        if (keep) {
+          const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+          for (auto& batch : groups) {
+            const uint32_t row = batch.offset & 0xfffff;
+            if (!batch.direct || present(mask, schema.particles, row)) continue;
+            const uint32_t nextCount = word(instCounts, row);
+            if (batch.level != UINT32_MAX && nextCount != batch.count) {
+              keep = false;
+              break;
+            }
+            batch.count = nextCount;
+          }
+        }
+      }
+      if (keep) {
+        if (fresh_) {
+          for (uint32_t i = 0; i < candidates.size(); ++i) {
+            if (candidates[i].instance & kFresh) {
+              candidates[i].instance &= ~kFresh;
+              freshPatch.merge({i, i + 1});
+            }
+          }
+          fresh_ = false;
+          uncovered = false;
+        }
+        return false;
       }
     }
   }
   fresh_ = false;
+  directFresh_ = false;
   models_.clear();
   size_t known = std::exchange(modelCount_, 0);
   levels = false;
@@ -195,6 +211,7 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       const uint32_t layers = layersOf(index);
       const bool shadows = materials[material].shadows && !present(mask, schema.noShadowCast, index);
       const auto entry = instanceEntry(index, particle ? schema.particles : schema.instances);
+      if (entry & kFresh) directFresh_ = true;
       auto& direct = byMaterial_[material].direct;
       direct.push_back({mesh, material, entry, count, layers,
           shadows ? layers : 0u, true});
@@ -259,7 +276,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       if (mesh != model.mesh) {
         mesh = model.mesh;
         groups.push_back({mesh, material, offset, 0});
-        for (auto& records : draws) records.push_back({meshes[mesh].indexCount, 0});
+        for (auto& records : draws)
+          records.push_back({meshes[mesh].indexCount, 0, 0, 0, indirectFirstInstance ? offset : 0});
       }
       model.batch = uint32_t(groups.size() - 1);
       ++groups.back().count;

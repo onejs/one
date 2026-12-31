@@ -122,7 +122,10 @@ export function nativeSkiaTree(target = 'host') {
     target === 'ios-simulator' ||
     (target === 'host' && process.platform === 'darwin')
       ? join(here, 'dawn-metal-libraries.patch')
-      : null
+      : target === 'host' && process.platform === 'linux'
+        ? // dawn 77e3a0e4: vulkan surfaces honor their alpha mode. drop it once skia pins that
+          join(here, 'dawn-vulkan-alpha.patch')
+        : null
   if (dawnPatch) hash.update(readFileSync(dawnPatch))
   const key = hash.digest('hex').slice(0, 16)
   const root = join(builderHome, 'builders/canvaskit/closure-native/sources', key)

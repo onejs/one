@@ -477,7 +477,11 @@ export async function uploadToR2(
     // prove that this exact immutable write completed.
     if (condition && uncertain && response.status === 412) {
       const text = await response.text()
-      const existing = await readR2ObjectWithMetadata(key, 5000, bucket)
+      const existing = await readR2ObjectWithMetadata(
+        key,
+        r2BodyDeadlineMs(30_000, payload.length),
+        bucket,
+      )
       if (
         existing?.bytes.equals(decode()) &&
         (existing.contentEncoding ?? undefined) === encoding
@@ -563,7 +567,13 @@ export async function uploadToR2Immutable(
       if (!(error instanceof R2PreconditionFailed)) throw error
     }
   }
-  const existing = await readR2ObjectWithMetadata(key, undefined, bucket, options.signal)
+  const readbackTimeoutMs = r2BodyDeadlineMs(30_000, payload.length)
+  const existing = await readR2ObjectWithMetadata(
+    key,
+    readbackTimeoutMs,
+    bucket,
+    options.signal,
+  )
   if (existing === null) return put(true)
   const expected = decode()
   const existingDecoded =
@@ -592,7 +602,12 @@ export async function uploadToR2Immutable(
     return await put({ etag: existing.etag })
   } catch (error) {
     if (!(error instanceof R2PreconditionFailed)) throw error
-    const winner = await readR2ObjectWithMetadata(key, undefined, bucket, options.signal)
+    const winner = await readR2ObjectWithMetadata(
+      key,
+      readbackTimeoutMs,
+      bucket,
+      options.signal,
+    )
     if (
       winner?.bytes.equals(expected) &&
       (winner.contentEncoding ?? undefined) === encoding
@@ -620,6 +635,17 @@ export async function readR2Object(
 const PARALLEL_R2_MIN_BYTES = 32 * 1024 * 1024
 const PARALLEL_R2_CHUNK_BYTES = 16 * 1024 * 1024
 const PARALLEL_R2_CONCURRENCY = 8
+const R2_MIN_BODY_BYTES_PER_SEC = 512 * 1024
+const R2_MAX_BODY_DEADLINE_MS = 300_000
+
+// keep short idle stalls distinct from whole-body deadlines so large immutable
+// readbacks complete at realistic throughput while throttled sockets still retry.
+function r2BodyDeadlineMs(timeoutMs: number, contentLength: number | null): number {
+  if (!contentLength || contentLength <= 0) return timeoutMs
+  const stallMs = Math.min(timeoutMs, 25_000)
+  const sized = stallMs + Math.ceil((contentLength / R2_MIN_BODY_BYTES_PER_SEC) * 1000)
+  return Math.max(timeoutMs, Math.min(R2_MAX_BODY_DEADLINE_MS, sized))
+}
 
 // raw byte-range GET over node:https/http so neither Bun nor Node auto-decompresses
 // partial gzip slices (Node 24 undici fetch auto-gunzips 206 responses).
@@ -631,6 +657,7 @@ function fetchRawR2Range(
   raw: Buffer,
   etag: string | null,
   stallMs: number,
+  deadlineMs: number,
 ): Promise<boolean> {
   const target = raw.subarray(start, start + PARALLEL_R2_CHUNK_BYTES)
   const expected = target.length
@@ -646,6 +673,7 @@ function fetchRawR2Range(
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(deadlineTimer)
       if (typeof result === 'boolean') resolve(result)
       else reject(result)
     }
@@ -656,6 +684,7 @@ function fetchRawR2Range(
         path,
         method: 'GET',
         headers,
+        family: endpointUrl.hostname.includes(':') ? undefined : 4,
       },
       (res) => {
         const status = res.statusCode ?? 0
@@ -695,6 +724,13 @@ function fetchRawR2Range(
       req.destroy(error)
       finish(error)
     }, stallMs)
+    const deadlineTimer = setTimeout(() => {
+      const error = new Error(
+        `R2 range download for ${key} exceeded ${deadlineMs}ms (${received}/${expected} bytes)`,
+      )
+      req.destroy(error)
+      finish(error)
+    }, deadlineMs)
     req.on('error', finish)
     req.end()
   })
@@ -722,6 +758,7 @@ export async function readR2ObjectParallel(
   const endpointUrl = new URL(config.endpoint)
   const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
   const stallMs = Math.min(timeoutMs, 25_000)
+  const chunkDeadlineMs = Math.min(timeoutMs, 60_000)
   const raw = Buffer.allocUnsafe(contentLength)
   const ranges = Math.ceil(contentLength / PARALLEL_R2_CHUNK_BYTES)
   let next = 0
@@ -741,6 +778,7 @@ export async function readR2ObjectParallel(
               raw,
               head.etag,
               stallMs,
+              chunkDeadlineMs,
             )
             if (!filled) failed = true
             break
@@ -849,6 +887,7 @@ async function requestR2(options: {
         ),
       )
     let timer = setTimeout(stalled, stallMs)
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
     let retryable = true
     try {
@@ -865,6 +904,22 @@ async function requestR2(options: {
           throw new Error(`R2 request failed for ${label} (${response.status}): ${text}`)
         }
       } else {
+        const lengthHeader = response.headers.get('content-length')
+        const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN
+        const bodyDeadlineMs = r2BodyDeadlineMs(
+          timeoutMs,
+          Number.isFinite(parsedLength) ? parsedLength : null,
+        )
+        deadlineTimer = setTimeout(
+          () =>
+            controller.abort(
+              new DOMException(
+                `R2 request for ${label} exceeded ${bodyDeadlineMs}ms (${received} bytes received)`,
+                'TimeoutError',
+              ),
+            ),
+          bodyDeadlineMs,
+        )
         const chunks: Buffer[] = []
         reader = response.body?.getReader()
         while (reader) {
@@ -875,8 +930,6 @@ async function requestR2(options: {
           received += chunk.value.byteLength
           chunks.push(Buffer.from(chunk.value))
         }
-        const lengthHeader = response.headers.get('content-length')
-        const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN
         return {
           bytes: Buffer.concat(chunks, received),
           lastModified: response.headers.get('last-modified'),
@@ -892,6 +945,7 @@ async function requestR2(options: {
       if (last || !retryable) throw controller.signal.reason
     } finally {
       clearTimeout(timer)
+      if (deadlineTimer) clearTimeout(deadlineTimer)
       signal?.removeEventListener('abort', onCallerAbort)
       reader?.releaseLock()
     }

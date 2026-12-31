@@ -2714,7 +2714,7 @@ extern "C" peach_status peach_core_scroll_to(peach_core* core, peach_node handle
     x = cssSnapOffset(core, slot, 0, x, y, NAN);
     y = cssSnapOffset(core, slot, 1, y, x, NAN);
   }
-  core->active->input->scroll_to(slot, x, y, native && allow_overflow, core->active->time);
+  programScroll(core, slot, x, y, native && allow_overflow);
   return PEACH_OK;
 }
 bool peach_core_impl::keyScroll(peach_core* core, int slot, int axis, ScrollStep step, double sign) {

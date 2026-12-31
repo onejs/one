@@ -264,6 +264,7 @@ void visualStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
 double visualOutlineWidth(int slot) { return recordForRead(slot).outlineWidth; }
 int visualBlendMode(int slot) { return recordForRead(slot).mixBlendMode; }
 bool visualHasBlendMode(int slot) { return recordForRead(slot).hasMixBlendMode; }
+bool visualBackfaceHidden(int slot) { return recordForRead(slot).backfaceVisibility == 1; }
 VisualIsolation visualIsolation(int slot) { return recordForRead(slot).isolation; }
 
 OutlineStroke visualOutline(int slot, bool dark) {

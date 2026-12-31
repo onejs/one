@@ -340,6 +340,41 @@ double frameIntervalMs() {
   return FrameRecord::bitsToDouble(state.frLoadU64(offsetof(FrameRecord, interval_bits), record.interval_bits));
 }
 
+void mergeFrameNextDueMs(double candidate_ms) {
+  auto& state = clockState();
+  state.frMergeNextDue(peach_frame_number(), candidate_ms);
+}
+
+uint64_t beginCompositorTick(double display_time_ms, double interval_ms,
+                             double producer_next_due_ms) {
+  auto& state = clockState();
+  auto& rec = state.record();
+  const uint32_t odd_seq =
+      state.frAddU32(offsetof(FrameRecord, publish_seq), rec.publish_seq, 1u) + 1u;
+  const uint64_t next_n =
+      state.frAddU64(offsetof(FrameRecord, frame_number), rec.frame_number, 1u) + 1u;
+  const bool det = state.frLoadU32(offsetof(FrameRecord, mode), rec.mode) ==
+                   kFrameModeDeterministic;
+  state.frStoreU64(offsetof(FrameRecord, display_time_bits), rec.display_time_bits,
+                   FrameRecord::doubleToBits(display_time_ms));
+  if (std::isfinite(interval_ms) && interval_ms > 0.0) {
+    state.frStoreU64(offsetof(FrameRecord, interval_bits), rec.interval_bits,
+                     FrameRecord::doubleToBits(interval_ms));
+  }
+  state.frStoreU64(offsetof(FrameRecord, next_due_bits), rec.next_due_bits,
+                   FrameRecord::doubleToBits(producer_next_due_ms));
+  state.frAndU32(offsetof(FrameRecord, demand_reasons), rec.demand_reasons,
+                 ~kDemandCompositorMotion);
+  state.frStoreU32(offsetof(FrameRecord, publish_seq), rec.publish_seq, odd_seq + 1u);
+  peach::setFrameClock(next_n, display_time_ms, det ? 0.0 : interval_ms);
+  return next_n;
+}
+
+uint32_t frameTickWake() {
+  const auto& state = clockState();
+  return state.frLoadU32(offsetof(FrameRecord, tick_wake), state.record().tick_wake);
+}
+
 void awaitCoalescedInput(bool (*has_input)(void*), void* ctx) {
   const auto& state = clockState();
   if (!state.table_relay.bound() || !state.table_relay.wait ||
@@ -444,7 +479,8 @@ bool hasPendingAppCallbacks() { return !clockState().app_callbacks.empty(); }
 uint32_t owedFrameDemand() {
   const auto& state = clockState();
   if (!state.bound_record && !state.table_relay.bound()) return kDemandNone;
-  constexpr uint32_t kRepeating = kDemandAnimation | kDemandAppCallback | kDemandScroll;
+  constexpr uint32_t kRepeating =
+      kDemandAnimation | kDemandAppCallback | kDemandScroll | kDemandCompositorMotion;
   return state.frLoadU32(offsetof(FrameRecord, demand_reasons), state.record().demand_reasons) &
          ~kRepeating;
 }

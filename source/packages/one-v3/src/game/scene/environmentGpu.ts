@@ -64,7 +64,7 @@ fn atmosphere(ray: vec3f) -> vec3f {
 }
 `
 
-export const environmentSkyWGSL = (air: boolean) => /* wgsl */ `
+export const environmentSkyWGSL = (air: boolean, skybox = true) => /* wgsl */ `
 struct ProbeRegion {
   centerGain: vec4f,
   extentBlend: vec4f,
@@ -82,16 +82,24 @@ struct EnvironmentFrame {
 
 ${air ? scatteringWGSL : ''}
 
-fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
+${
+  air || skybox
+    ? `fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   var rgb = background;
   let sky = environment.skybox;
   ${air ? 'if (sky.w < 1.0 && environment.rayleigh.w > 0.0) { rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w); }' : ''}
-  if (sky.w > 0.0) {
+  ${
+    skybox
+      ? `if (sky.w > 0.0) {
     let d = vec3f(sky.x * ray.x - sky.y * ray.z, ray.y, sky.y * ray.x + sky.x * ray.z);
     let lod = clamp(spread / 1.3, 0.0, 1.0) * f32(textureNumLevels(skyFaces) - 1u);
     rgb = mix(rgb, textureSampleLevel(skyFaces, environmentSampler, d, lod).rgb * sky.z, sky.w);
+  }`
+      : ''
   }
   return rgb;
+}`
+    : ''
 }
 
 `
@@ -142,10 +150,14 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
 }
 `
 
-const environmentWGSL = (air: boolean, reflections: boolean) => /* wgsl */ `
-${environmentSkyWGSL(air)}
+const environmentWGSL = (
+  air: boolean,
+  reflections: boolean,
+  skybox: boolean,
+) => /* wgsl */ `
+${environmentSkyWGSL(air, skybox)}
 @group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
-@group(2) @binding(5) var skyFaces: texture_cube<f32>;
+${skybox ? '@group(2) @binding(5) var skyFaces: texture_cube<f32>;' : ''}
 @group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
 @group(2) @binding(7) var environmentSampler: sampler;
 
@@ -198,6 +210,7 @@ export class EnvironmentGpu {
     air: boolean,
     reflections: boolean,
     format: GPUTextureFormat = 'rgba16float',
+    skybox = true,
   ) {
     const mip = await cachedPostPipeline(device, `environment/mip/${format}`, () => {
       const module = device.createShaderModule({ code: mipShader })
@@ -212,7 +225,7 @@ export class EnvironmentGpu {
       shadowEntries,
       lightProbes,
       mip,
-      environmentWGSL(air, reflections),
+      environmentWGSL(air, reflections, skybox),
     )
   }
 

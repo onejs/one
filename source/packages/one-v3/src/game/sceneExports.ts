@@ -74,7 +74,12 @@ export { buffer, bufferSlot, readBuffer, writeBuffer } from './scene/buffers'
 export { loadSceneColor, loadSceneDepth, viewCamera } from './scene/cameraInput'
 export { compute, Compute, ComputeInput } from './scene/compute'
 export { light, lightCount, LightSample } from './scene/lightInput'
-export { EffectInput, sampleSceneColor, sampleSceneDepth } from './scene/effectInput'
+export {
+  distanceBehind,
+  EffectInput,
+  sampleSceneColor,
+  sampleSceneDepth,
+} from './scene/effectInput'
 export { Instances } from './scene/instances'
 export { Particles } from './scene/particles'
 export { Atmosphere, LightProbes, ReflectionProbe, Skybox } from './scene/environment'

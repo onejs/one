@@ -11,6 +11,7 @@ import {
   reactStyleProperty,
   type InlineStyle,
 } from './dom-inline-style'
+import { observing } from './dom-mutations'
 import { DOMTokenList } from './dom-token-list'
 
 type AttributeSource = { readonly tag: string; readonly props: object }
@@ -203,7 +204,8 @@ export abstract class ElementAttributes extends ElementGeometry {
 
   private writeStyle(style: InlineStyle | null) {
     if (!this.dom) return
-    const previous = this.getAttribute('style')
+    // perf: moving an element needn't serialize its entire old style each frame.
+    const previous = style === null || observing ? this.getAttribute('style') : null
     if (style === null && previous === null) return
     hasElementWrites = true
     inlineWrites.set(this, style)

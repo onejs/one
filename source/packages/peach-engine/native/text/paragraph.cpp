@@ -667,9 +667,10 @@ std::unique_ptr<peach_text::AttributedParagraph> peach_text::readAttributedParag
         else if (kind == 3) { if (stack.size() <= 1) reader.valid = false; else stack.pop_back(); }
         else if (kind == 5) {
             attributes.style = reader.word();
-            attributes.firstIndent = reader.precise();
-            attributes.headIndent = reader.precise();
-            attributes.minimumHeight = reader.precise();
+            for (double* value : {&attributes.firstIndent, &attributes.headIndent, &attributes.tailIndent,
+                                  &attributes.minimumHeight, &attributes.maximumHeight, &attributes.heightMultiple,
+                                  &attributes.lineSpacing, &attributes.spacing, &attributes.spacingBefore})
+                *value = reader.precise();
             attributes.align = static_cast<int32_t>(reader.word());
             if (!reader.word()) empty = attributes;
         } else if (kind == 6 || kind == 4) {

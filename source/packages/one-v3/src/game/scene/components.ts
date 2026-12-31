@@ -520,6 +520,8 @@ export type Geometry = {
 
 export type MeshGeometry = Geometry & { uv1?: Float32Array; alpha?: Float32Array }
 
+export type SceneReads = { sceneDepth?: boolean; sceneColor?: boolean }
+
 export type AlphaMode = 'opaque' | 'mask' | 'blend' | 'premultiplied' | 'add' | 'multiply'
 
 type MaterialTextures = {
@@ -568,6 +570,8 @@ export type MaterialOptions = MaterialTextures & {
   doubleSided?: boolean
   depthWrite?: boolean
   sort?: number
+  /** what a see-through material's surface hook reads of the solid scene behind it, with sampleSceneColor, sampleSceneDepth and distanceBehind */
+  reads?: SceneReads
   vertex?: TgpuFn
   /** surface hook: (SurfaceInput) -> Surface */
   surface?: TgpuFn
@@ -604,6 +608,7 @@ export type Material = MaterialTextures &
     doubleSided: boolean
     depthWrite: boolean
     sort: number
+    reads?: SceneReads
     vertex?: TgpuFn
     surface?: TgpuFn
     light?: TgpuFn
@@ -818,12 +823,22 @@ export function registerMaterial(
     throw new RangeError(
       'Scene.material cannot write depth while transmission is above 0',
     )
+  const reads =
+    options.reads?.sceneDepth || options.reads?.sceneColor
+      ? { ...options.reads }
+      : undefined
+  if (reads && transmission === 0 && (alpha === 'opaque' || alpha === 'mask'))
+    throw new RangeError(
+      `Scene.material reads the scene behind it only when it is see-through, not alpha: '${alpha}'`,
+    )
+  if (reads && options.depthWrite)
+    throw new RangeError('Scene.material cannot write depth while it reads the scene')
   const tonemapped = options.tonemapped ?? true
   // transmission and water read the opaque scene before the display layer exists, and
   // multiply has nothing beneath it in the layer
-  if (!tonemapped && (transmission > 0 || hooks?.liquid || alpha === 'multiply'))
+  if (!tonemapped && (transmission > 0 || reads || hooks?.liquid || alpha === 'multiply'))
     throw new RangeError(
-      'Scene.material cannot skip tone mapping on a transmissive, water or multiply material',
+      'Scene.material cannot skip tone mapping on a transmissive, water or multiply material, or one that reads the scene',
     )
   const roughness = clampUnit(options.roughness ?? 0.8, 'roughness')
   const metalness = clampUnit(options.metalness ?? 0, 'metalness')
@@ -856,6 +871,7 @@ export function registerMaterial(
       options.depthWrite ??
       (transmission === 0 && (alpha === 'opaque' || alpha === 'mask')),
     sort: options.sort ?? 0,
+    reads,
     vertex: options.vertex,
     surface: options.surface,
     light: options.light,

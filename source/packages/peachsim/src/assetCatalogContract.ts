@@ -485,6 +485,40 @@ export function parseAssetCatalogJson(raw: string): unknown {
   return JSON.parse(out)
 }
 
+// perf: the browser decodes ICO directly. keep its largest rendition's dimensions
+// with the original bytes so the catalog needs neither ffmpeg nor a second decode.
+export function readIcoDimensions(
+  bytes: Uint8Array,
+  readPng: (image: Uint8Array) => { width: number; height: number } | null,
+) {
+  if (bytes.byteLength < 22 || bytes[0] || bytes[1] || bytes[2] !== 1 || bytes[3])
+    return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const count = view.getUint16(4, true)
+  const end = 6 + count * 16
+  if (end > bytes.length) return null
+  let width = 0
+  let height = 0
+  for (let entry = 6; entry < end; entry += 16) {
+    const size = view.getUint32(entry + 8, true)
+    const offset = view.getUint32(entry + 12, true)
+    if (!size || offset < end || offset + size > bytes.length) return null
+    let w = bytes[entry] || 256
+    let h = bytes[entry + 1] || 256
+    if (size >= 24 && view.getUint32(offset) === 0x89504e47) {
+      const png = readPng(bytes.subarray(offset, offset + size))
+      if (!png) return null
+      w = png.width
+      h = png.height
+    }
+    if (w * h > width * height) {
+      width = w
+      height = h
+    }
+  }
+  return width && height && width <= 16384 && height <= 16384 ? { width, height } : null
+}
+
 export function readHeifImageMediaType(
   bytes: Uint8Array,
 ): 'image/heic' | 'image/heif' | null {

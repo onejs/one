@@ -1,6 +1,7 @@
 /// <reference path="../../platform/web/assets.d.ts" />
 
 import { observeBounds, observedBounds } from '../../platform/observedBounds'
+import { isWebKit } from '../../platform/webkit'
 import { sceneHooks } from './input'
 import animation from './world-animation.wasm?url'
 import effects from './world-effects.wasm?url'
@@ -41,11 +42,7 @@ export function startBrowserScene(
   frameDue: (time: number) => boolean,
 ) {
   // webkit can drop entire batches of indexed indirect draws. compact them in wasm.
-  const { userAgent } = navigator
-  const directDraws =
-    /\bAppleWebKit\//.test(userAgent) &&
-    !/\b(?:Chrome|HeadlessChrome|Chromium)\//.test(userAgent)
-  const browserResources = directDraws ? { ...resources, directDraws } : resources
+  const browserResources = isWebKit() ? { ...resources, directDraws: true } : resources
   return host.renderer(
     { canvas, context },
     world.attachNativeWorld(host.create),

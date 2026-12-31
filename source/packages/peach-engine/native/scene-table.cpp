@@ -336,7 +336,7 @@ double resolveOrigin(double mode, double value, double offset, double size) {
 }
 
 void absolutePosition(int slot, bool self, double& outX, double& outY,
-                      bool ignorePresentation, double (*sticky)(int)) {
+                      bool ignorePresentation, ScreenPoint (*sticky)(int)) {
   double x = 0, y = 0;
   for (int at = slot; at >= 0;) {
     const int32_t* i = scene_integers + at * kI32Stride;
@@ -356,7 +356,11 @@ void absolutePosition(int slot, bool self, double& outX, double& outY,
       x += d[kTranslateX];
       y += d[kTranslateY];
     }
-    if (sticky && (flags & kStickyHeader)) y += sticky(at);
+    if (sticky && (flags & kStickyHeader)) {
+      const auto pinned = sticky(at);
+      x += pinned.x;
+      y += pinned.y;
+    }
     if (flags & kPortalView) break;
     at = i[kParent];
   }
@@ -557,6 +561,13 @@ Damage visualDamage(int slot, double left, double top, double right, double bott
                     int isolatedRoot) {
   if (!(right > left && bottom > top)) return kNoDamage;
   const auto box = visualBox(slot, left, top, right, bottom, isolatedRoot);
+  return clip ? clippedBox(slot, box, ClipUse::Visual) : box;
+}
+
+Damage visualDamageSkipSelf(int slot, double left, double top, double right, double bottom,
+                            bool clip) {
+  if (!(right > left && bottom > top)) return kNoDamage;
+  const auto box = visualBox(slot, left, top, right, bottom, -1, false, true);
   return clip ? clippedBox(slot, box, ClipUse::Visual) : box;
 }
 
@@ -949,7 +960,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_flags_write(int slot, int kind, 
 }
 
 #ifndef PEACH_CORE_ABI
-double peach_scene_sticky_offset(int slot);
+peach_scene::ScreenPoint peach_scene_sticky_offset(int slot);
 #endif
 
 namespace {

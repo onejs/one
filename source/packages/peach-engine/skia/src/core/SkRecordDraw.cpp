@@ -549,12 +549,24 @@ private:
 
     bool adjustForSaveLayerPaints(SkRect* rect, int savesToIgnore = 0) const {
         for (int i = fSaveStack.size() - 1 - savesToIgnore; i >= 0; i--) {
+            const SkPaint* paint = fSaveStack[i].paint;
+            if (!paint) {
+                continue;
+            }
+            // a box around tilted content cannot be taken out of the tilt and back:
+            // its corners may lie behind the viewer
+            if (fSaveStack[i].ctm.hasPerspective()) {
+                if (paint->getImageFilter()) {
+                    return false;
+                }
+                continue;
+            }
             auto inverse = fSaveStack[i].ctm.invert();
             if (!inverse) {
                 return false;
             }
             inverse->mapRect(rect);
-            if (!AdjustForPaint(fSaveStack[i].paint, rect)) {
+            if (!AdjustForPaint(paint, rect)) {
                 return false;
             }
             fSaveStack[i].ctm.mapRect(rect);

@@ -792,6 +792,16 @@ static void contract() {
     walk();
     check(!visited.contains(footer));
     check(visited.contains(purple));
+    // a platform's own scroll view follows a scroll by code
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    const auto list = cssNode(PEACH_NODE_SCROLL, root, {{"width", "360px"}, {"height", "100px"}});
+    cssNode(PEACH_NODE_BOX, list, {{"width", "360px"}, {"height", "900px"}});
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(peach_core_scroll_to(cullCore, list, 0, 120, 0) == PEACH_OK);
+    {
+      const peach_core_impl::SurfaceScope scope(cullCore, cullSurface);
+      check(cullCore->active->scrollShifts[peach_core_impl::slotOf(cullCore, list)] == 120);
+    }
     peach_core_destroy(cullCore);
   }
 

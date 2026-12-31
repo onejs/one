@@ -40,6 +40,7 @@ enum FrameDemandReason : uint32_t {
   kDemandTransition = 1u << 8,
   kDemandExternal = 1u << 9,
   kDemandLaunchZoom = 1u << 10,
+  kDemandCompositorMotion = 1u << 11,
 };
 
 enum FrameProducerId : uint32_t {

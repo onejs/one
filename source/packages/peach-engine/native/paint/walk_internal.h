@@ -1,4 +1,5 @@
 #pragma once
+#include "backdrop_policy.h"
 #include "../text/word_fade_ink.h"
 #include "../core/host_census.h"
 #include "glass_author_input.h"
@@ -354,7 +355,6 @@ extern "C" int peach_surface_render_svg(int, double, double, double, double, dou
 #endif
 extern int peach_host_client_flags;
 extern "C" bool peach_backdrop_live_under(int root);
-extern "C" int peach_backdrop_group_sample(int slot, double dpr, int width, int height, double* out);
 extern bool peach_metal_output(int slot, double* out);
 extern "C" const double* peach_backdrop_band(int slot, double height);
 extern "C" int32_t* peach_paint_excluded_input(int count);

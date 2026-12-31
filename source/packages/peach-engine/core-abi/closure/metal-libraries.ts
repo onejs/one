@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync } from 'node:zlib'
 
@@ -9,9 +10,14 @@ export async function bundleMetalLibraries(
   bundle: string,
   sdk: 'iphonesimulator' | 'iphoneos' | 'macosx',
   toolchainKey: string,
-  packPath = join(import.meta.dir, 'dawn-metal-shaders.json.br'),
+  // the app's own scene programs, recorded on a phone by scripts/debug/perf/metal-sources.
+  appPack: string,
 ) {
-  const pack = await readFile(packPath)
+  const packs = await Promise.all(
+    [join(import.meta.dir, 'dawn-metal-shaders.json.br'), appPack]
+      .filter((path) => existsSync(path))
+      .map((path) => readFile(path)),
+  )
   const compiler = execFileSync('xcrun', ['--sdk', sdk, 'metal', '--version'])
   const target = {
     iphonesimulator: 'air64-apple-ios26.0-simulator',
@@ -22,7 +28,7 @@ export async function bundleMetalLibraries(
   const languageVersion = (4 << 16) | minor
   const options = ['--sdk', sdk, 'metal', `-std=metal4.${minor}`, '-target', target]
   const key = createHash('sha256')
-    .update(pack)
+    .update(Buffer.concat(packs))
     .update(toolchainKey)
     .update(compiler)
     .update(JSON.stringify(options))
@@ -30,7 +36,9 @@ export async function bundleMetalLibraries(
   const root = join(homedir(), 'builders/canvaskit/closure-native/metal-libraries')
   const cache = join(root, key)
   if (!(await Bun.file(join(cache, 'ready')).exists())) {
-    const sources: string[] = JSON.parse(brotliDecompressSync(pack).toString('utf8'))
+    const sources = new Set<string>(
+      packs.flatMap((pack) => JSON.parse(brotliDecompressSync(pack).toString('utf8'))),
+    )
     await mkdir(root, { recursive: true })
     const work = await mkdtemp(join(root, `${key}-`))
     try {
@@ -38,7 +46,7 @@ export async function bundleMetalLibraries(
       await mkdir(libraries)
       const pending = sources.values()
       const results = await Promise.allSettled(
-        [0, 1].map(async () => {
+        Array.from({ length: Math.min(8, availableParallelism()) }, async () => {
           for (const source of pending) {
             const hash = createHash('sha256').update(source).digest('hex')
             const name = `${hash}-${languageVersion}-0`

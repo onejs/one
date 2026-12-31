@@ -43,23 +43,28 @@ struct IndirectDraw {
 
 using Matrix = std::array<float, 16>;
 
+wgpu::Buffer makeBuffer(const wgpu::Device& device, uint64_t size, wgpu::BufferUsage usage);
+wgpu::BindGroup makeBindGroup(const wgpu::Device& device, const wgpu::BindGroupLayout& layout,
+    std::span<const wgpu::BindGroupEntry> entries);
+
 class Culler {
  public:
   explicit Culler(const wgpu::Device& device, wgpu::StringView shader);
-  void resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& current,
-      const wgpu::Buffer& previous, uint32_t slots = 0);
+  void resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& slot0,
+      const wgpu::Buffer& slot1, uint32_t slots = 0);
   uint32_t slots() const { return slots_; }
   // where levels are measured from: the share of the view a radius of 1 covers at a distance of 1,
   // or at any distance when negative
   const std::array<float, 4>& measured() const { return measure_; }
   void measure(const std::array<float, 3>& eye, float share) { measure_ = {eye[0], eye[1], eye[2], share}; }
   void upload(std::span<const Candidate> candidates);
+  void patchCandidates(std::span<const Candidate> candidates, uint32_t first, uint32_t end);
   void order(std::span<const uint32_t> indices);
   void beginFrame(RenderPass pass, const Matrix& viewProjection,
       std::span<const IndirectDraw> draws, float alpha, float mirrorHeight, uint32_t layers);
   void prepareDirect(const Ticks&, const RenderSchema&, std::span<const Candidate>, float alpha);
   uint32_t count(RenderPass pass, uint32_t index) const { return views_[size_t(pass)].counts[index]; }
-  void encode(const wgpu::CommandEncoder& encoder,
+  void encode(const wgpu::CommandEncoder& encoder, uint32_t parity,
       const wgpu::PassTimestampWrites* timestamps = nullptr);
   const wgpu::Buffer& candidates() const { return candidates_; }
   uint32_t candidateCount() const { return count_; }
@@ -72,7 +77,7 @@ class Culler {
     wgpu::Buffer frame;
     wgpu::Buffer instances;
     wgpu::Buffer draws;
-    wgpu::BindGroup group;
+    std::array<wgpu::BindGroup, 2> groups;
     std::vector<uint32_t> counts;
     bool active = false;
   };

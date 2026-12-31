@@ -56,7 +56,9 @@ int offsetParent(const DomTree& tree, int slot) {
   return -1;
 }
 
-int scrollIntoViewParent(const DomTree& tree, int slot) {
+}  // namespace
+
+int peach_core_impl::scrollIntoViewParent(const DomTree& tree, int slot) {
   using namespace peach_core_style;
   switch (cssValue(tree, slot, k_position, PEACH_ENUM_position_static)) {
     case PEACH_ENUM_position_fixed: return peach_layout::fixedContainingBlock(slot);
@@ -64,6 +66,8 @@ int scrollIntoViewParent(const DomTree& tree, int slot) {
     default: return parentOf(tree, slot);
   }
 }
+
+namespace {
 
 double scrollPadding(const CssSnapStyle& style, int edge, double span) {
   return std::max(0.0, style.padding[edge] + span * style.fraction[edge]);

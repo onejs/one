@@ -146,6 +146,15 @@ export const textureGpu = {
   flush: new Set<(id: number, source: TextureWriteSource) => void>(),
 }
 
+// images this module decoded from bytes, and so has to close.
+const decoded = new WeakSet<TextureAsset['source']>()
+
+// perf: WebKit keeps a dropped bitmap's pixels until it next collects. Home Rally decodes two
+// pictures for every scene it opens, which left about 25 MB behind each time.
+function closeDecoded(source: TextureAsset['source']) {
+  if (decoded.delete(source) && isImageBitmap(source)) source.close()
+}
+
 export const textureStore = /* @__PURE__ */ new AssetStore<TextureAsset>(
   'texture',
   ({ source }) => {
@@ -195,18 +204,27 @@ export function texture(
     validateTextureSource(image, layout)
     return { source: image, options: layout }
   }
+  const decode = async (bytes: Uint8Array<ArrayBuffer>) => {
+    const { decodeTexture } = await import('./textureDecode')
+    const image = await decodeTexture(bytes)
+    decoded.add(image)
+    return prepare(image)
+  }
   if (typeof source === 'object' && !(source instanceof Uint8Array))
     return textureStore.register(prepare(source), asset)
-  return textureStore.register(async () => {
+  const load = async () => {
     const image = typeof source === 'function' ? await source() : source
-    if (typeof image === 'object' && !(image instanceof Uint8Array)) return prepare(image)
-    const { decodeTexture } = await import('./textureDecode')
-    if (typeof image !== 'string') return prepare(await decodeTexture(image))
+    if (image instanceof Uint8Array) return decode(image)
+    if (typeof image === 'object') return prepare(image)
     const response = await fetch(image)
     if (!response.ok)
       throw new Error(`Scene.texture could not fetch ${image} (${response.status})`)
-    return prepare(await decodeTexture(new Uint8Array(await response.arrayBuffer())))
-  }, asset)
+    return decode(new Uint8Array(await response.arrayBuffer()))
+  }
+  return textureStore.register(load, {
+    ...asset,
+    onDrop: (dropped) => closeDecoded(dropped.source),
+  })
 }
 
 /** writes fresh pixels or a live canvas/video/ImageBitmap into an existing 2D Scene.texture */
@@ -216,6 +234,8 @@ export function writeTexture(id: number, source: TextureWriteSource): void {
   if ('levels' in asset.source || (asset.options.kind ?? '2d') !== '2d')
     throw new TypeError('Scene.writeTexture writes uncompressed 2d textures only')
   validateTextureSource(source, asset.options, 'Scene.writeTexture')
+  const previous = asset.source
   asset.source = source
   for (const flush of textureGpu.flush) flush(id, source)
+  if (previous !== source) closeDecoded(previous)
 }

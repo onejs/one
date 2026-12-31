@@ -34,15 +34,36 @@ type PartRender<State> =
   | ReactElement<ElementProps>
   | ((props: ElementProps, state: State) => ReactElement)
 
-export type PartProps<State> = Omit<PartElementProps, 'style' | 'className'> & {
+interface Preventable {
+  // skips what the part itself does for this event
+  preventOneHandler(): void
+}
+export type PreventableEvent = SyntheticEvent & Preventable
+// a handler written on the part reads the method; one forwarded from another element's props
+// fits the second shape, whose unlike overloads keep it from typing `event`
+type PartHandler<Handler> = Handler extends (event: infer Event) => void
+  ?
+      | { bivarianceHack(event: Event & Preventable): void }['bivarianceHack']
+      | {
+          bivarianceHack<_>(event: Event): void
+          bivarianceHack(event: Event): void
+        }['bivarianceHack']
+  : Handler
+type PartEvents<Props> = {
+  [Name in keyof Props]: Name extends `on${string}`
+    ? PartHandler<Props[Name]>
+    : Props[Name]
+}
+
+export type PartProps<State> = PartEvents<
+  Omit<PartElementProps, 'style' | 'className'>
+> & {
   style?: PartStyle<State>
   className?: PartClassName<State>
   render?: PartRender<State>
   // the role the active skin draws this part with (`one/skin`)
   skin?: string
 }
-
-export type PreventableEvent = SyntheticEvent & { preventOneHandler: () => void }
 
 type Handler = (event: SyntheticEvent) => void
 
@@ -238,6 +259,12 @@ function buildPart<State>(
   { render, style, className, skin: _skin, ...caller }: PartProps<State>,
   skinned?: { role: SkinRole; scale: number; stripValue?: number },
 ): ReactElement {
+  for (const key of Object.keys(caller)) {
+    const handler: unknown = Reflect.get(caller, key)
+    // merging gives the event its method only where the part handles it too
+    if (isHandlerKey(key) && isHandler(handler) && !isHandler(Reflect.get(own, key)))
+      Reflect.set(caller, key, (event: SyntheticEvent) => handler(preventable(event)))
+  }
   const resolvedCallerStyle = typeof style === 'function' ? style(state) : style
   const resolvedCallerClassName =
     typeof className === 'function' ? className(state) : className

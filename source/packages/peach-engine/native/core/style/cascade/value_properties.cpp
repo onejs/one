@@ -342,6 +342,30 @@ std::string gridValue(ValueView tokens, const LengthContext& context, uint32_t& 
           i = end;
           continue;
         }
+        if (!line) {
+          if (const auto pair = lengthPair(tokens.subspan(i, end - i + 1), context, reads)) {
+            result += lengthText(*pair, true);
+            i = end;
+            continue;
+          }
+          if (cssEqual(token.text, "min") || cssEqual(token.text, "max") || cssEqual(token.text, "clamp")) {
+            result += cssEqual(token.text, "min") ? "min(" : cssEqual(token.text, "max") ? "max(" : "clamp(";
+            for (auto rest = tokens.subspan(i + 1, end - i - 1);;) {
+              const auto comma = valueSeparator(rest, Kind::Comma);
+              ValueTokens argument{{.kind = Kind::Function, .text = "calc", .spelling = "calc("}};
+              argument.insert(argument.end(), rest.begin(), rest.begin() + comma);
+              argument.push_back({.kind = Kind::CloseParen, .spelling = ")"});
+              const auto pair = lengthPair(argument, context, reads);
+              result += pair ? lengthText(*pair, false) : gridValue(argument, context, reads, line);
+              if (comma == rest.size()) break;
+              result += ',';
+              rest = rest.subspan(comma + 1);
+            }
+            result += ')';
+            i = end;
+            continue;
+          }
+        }
       }
     } else if (!line && token.kind == Kind::Dimension && !cssEqual(token.text, "px")) {
       if (auto length = pointValue(tokens.subspan(i, 1), context, reads)) {

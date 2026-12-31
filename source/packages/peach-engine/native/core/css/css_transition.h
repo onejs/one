@@ -38,6 +38,7 @@ public:
   void stopPresentation(CssHost&, int slot);
   void motions(int slot, std::vector<CssMotion>&) const;
   void times(int slot, double time, std::vector<double>&) const;
+  bool moves(int slot, uint32_t field) const;
   void overlaySampled(int slot, double time, peach::css::Records&) const;
   bool active() const { return !slots_.empty() || !transforms_.empty() || !filters_.empty() || !shadows_.empty(); }
   bool advance(CssHost&, double time, std::vector<int>& transformSlots);
@@ -103,7 +104,7 @@ private:
   void updateShadows(int slot, double time, const peach::css::ComputedStyle& before,
                      const peach::css::ComputedStyle& after, bool hidden, peach::css::Records&);
   bool updateTransforms(CssHost&, int slot, double time, const peach::css::ComputedStyle* before,
-                        const peach::css::ComputedStyle& after, bool hidden);
+                        const peach::css::ComputedStyle& after, bool hidden, bool vectorShape);
   std::unordered_map<int, std::vector<Tween>> slots_;
   std::unordered_map<int, TransformTweens> transforms_;
   std::unordered_map<int, FilterTweens> filters_;

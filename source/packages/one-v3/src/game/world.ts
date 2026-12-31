@@ -522,6 +522,7 @@ export type DataStore = {
   kind: 'data'
   info: Extract<ComponentInfo, { kind: 'data' }>
   columns: Record<string, Column>
+  columnsVersion: number
   shared?: Record<string, SharedColumn>
   previous?: Record<string, Column>
   columnAccess?: 'read' | 'write'
@@ -544,7 +545,8 @@ type Store =
       changedTick: Uint32Array
     }
 
-function markDirtySlot(store: DataStore, index: number) {
+/** @internal */
+export function markDirtySlot(store: DataStore, index: number) {
   const slots = store.dirtySlots
   if (!slots || store.dirtyOverflow) return
   const epoch = store.dirtyEpoch!
@@ -555,55 +557,73 @@ function markDirtySlot(store: DataStore, index: number) {
 }
 
 class VecCursor {
+  private col: Column
+  private shared: SharedColumn | undefined
+  private ver: number
   constructor(
     private store: DataStore,
     private key: string,
     private width: number,
     private row: Row,
     private world: World,
-  ) {}
+  ) {
+    this.col = store.columns[key]
+    this.shared = store.shared?.[key]
+    this.ver = store.columnsVersion
+  }
+  private sync() {
+    const store = this.store
+    this.col = store.columns[this.key]
+    this.shared = store.shared?.[this.key]
+    this.ver = store.columnsVersion
+    return this.col
+  }
   get x() {
-    return this.store.columns[this.key][this.row.index * this.width]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
+    return column[this.row.index * this.width]
   }
   set x(v: number) {
-    const column = this.store.columns[this.key]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
     const at = this.row.index * this.width
     const prev = column[at]
     column[at] = v
     if (column[at] !== prev) this.mark()
   }
   get y() {
-    return this.store.columns[this.key][this.row.index * this.width + 1]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
+    return column[this.row.index * this.width + 1]
   }
   set y(v: number) {
-    const column = this.store.columns[this.key]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
     const at = this.row.index * this.width + 1
     const prev = column[at]
     column[at] = v
     if (column[at] !== prev) this.mark()
   }
   get z() {
-    return this.store.columns[this.key][this.row.index * this.width + 2]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
+    return column[this.row.index * this.width + 2]
   }
   set z(v: number) {
-    const column = this.store.columns[this.key]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
     const at = this.row.index * this.width + 2
     const prev = column[at]
     column[at] = v
     if (column[at] !== prev) this.mark()
   }
   get w() {
-    return this.store.columns[this.key][this.row.index * this.width + 3]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
+    return column[this.row.index * this.width + 3]
   }
   set w(v: number) {
-    const column = this.store.columns[this.key]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
     const at = this.row.index * this.width + 3
     const prev = column[at]
     column[at] = v
     if (column[at] !== prev) this.mark()
   }
   set(x: number, y: number, z = 0, w = 0) {
-    const column = this.store.columns[this.key]
+    const column = this.ver === this.store.columnsVersion ? this.col : this.sync()
     const at = this.row.index * this.width
     const p0 = column[at]
     const p1 = column[at + 1]
@@ -628,7 +648,7 @@ class VecCursor {
     store.changedTick[index] = this.world.changeEpoch
     store.changeSeq++
     markDirtySlot(store, index)
-    store.shared?.[this.key].mark(index)
+    this.shared?.mark(index)
     if (store.info.render) this.world.requestRender()
   }
 }
@@ -668,6 +688,8 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
               if (this.s.info.render) this.w.requestRender()
               if (field.type === 'asset') {
                 this.w.assetRefEpoch++
+                if (!this.w.assetColumnsExposed && !this.w.dying[this.r.index])
+                  this.w.adjustAssetRef(prev >>> 0, encoded >>> 0)
                 if (encoded) referenceAsset(this.w, encoded)
               }
               if (info.id === Parent.id && key === 'entity') {
@@ -850,10 +872,15 @@ export class World {
   changeEpoch = 1
   /** @internal bumped on any change to entity asset references */
   assetRefEpoch = 0
+  /** @internal bumped only when an asset's live refcount transitions 0 <-> 1 */
+  assetEdgeEpoch = 0
+  /** @internal incremental live entity reference counts per asset id (exact while !assetColumnsExposed) */
+  readonly assetRefCounts = new Map<number, number>()
   /** @internal true once any asset-bearing component column is exposed for raw writes */
   assetColumnsExposed = false
   dying: Uint8Array
   private live: Uint8Array
+  private hasChild: Uint8Array
   private generation: Uint16Array
   private mask: Uint32Array
   private storage?: NativeStorage
@@ -924,6 +951,7 @@ export class World {
     }
     this.dying = new Uint8Array(this.capacity)
     this.live = new Uint8Array(this.capacity)
+    this.hasChild = new Uint8Array(this.capacity)
     if (options.plugins) this.use(...options.plugins)
   }
 
@@ -1075,6 +1103,7 @@ export class World {
         }
       }
       store.shared = shared
+      store.columnsVersion++
     }
     storage.start(this.version)
     this.storage = storage
@@ -1158,6 +1187,19 @@ export class World {
     if (parentId) this.unlinkChild(parentId, id)
     this.childLists.delete(id)
     const index = id & 0xfffff
+    this.hasChild[index] = 0
+    if (!this.assetColumnsExposed) {
+      const stores = this.assetStores
+      for (let s = 0; s < stores.length; s++) {
+        const store = stores[s]!
+        if (!hasComponentAt(this.mask, index, store.info.id)) continue
+        const keys = store.info.assetKeys
+        for (let k = 0; k < keys.length; k++) {
+          const prev = store.columns[keys[k]!][index] >>> 0
+          if (prev) this.adjustAssetRef(prev, 0)
+        }
+      }
+    }
     this.dying[index] = 1
     this.assetRefEpoch++
     this.pending.push(index)
@@ -1201,6 +1243,8 @@ export class World {
   }
 
   children(id: number): readonly number[] {
+    const slot = id & 0xfffff
+    if (!this.hasChild[slot]) return emptyNumbers
     return this.childLists.get(id) ?? emptyNumbers
   }
 
@@ -1250,12 +1294,34 @@ export class World {
   }
 
   /** @internal */
+  adjustAssetRef(prev: number, next: number) {
+    if (prev === next) return
+    const counts = this.assetRefCounts
+    if (prev !== 0) {
+      const left = (counts.get(prev) ?? 0) - 1
+      if (left <= 0) {
+        counts.delete(prev)
+        this.assetEdgeEpoch++
+      } else {
+        counts.set(prev, left)
+      }
+    }
+    if (next !== 0) {
+      const cur = counts.get(next) ?? 0
+      counts.set(next, cur + 1)
+      if (cur === 0) this.assetEdgeEpoch++
+    }
+  }
+
+  /** @internal */
   syncParentLink(childId: number, oldParent: number, newParent: number) {
     if (oldParent) this.unlinkChild(oldParent, childId)
     if (newParent) {
       let list = this.childLists.get(newParent)
       if (!list) this.childLists.set(newParent, (list = []))
       if (!list.includes(childId)) list.push(childId)
+      const slot = newParent & 0xfffff
+      if (slot < this.hasChild.length) this.hasChild[slot] = 1
     }
   }
 
@@ -1264,7 +1330,11 @@ export class World {
     if (!list) return
     const at = list.indexOf(childId)
     if (at >= 0) list.splice(at, 1)
-    if (!list.length) this.childLists.delete(parentId)
+    if (!list.length) {
+      this.childLists.delete(parentId)
+      const slot = parentId & 0xfffff
+      if (slot < this.hasChild.length) this.hasChild[slot] = 0
+    }
   }
 
   /** a row for one entity; each call returns its own row, so two entities can be read at once */
@@ -1338,11 +1408,16 @@ export class World {
         const width = widths[field.type]
         const value = given[key] ?? store.info.defaults[key]
         const column = store.columns[key]
+        const prevAsset = field.type === 'asset' && alreadyHad ? column[index] >>> 0 : 0
         if (width === 1) column[index] = encodeScalar(field, value)
         else if (Array.isArray(value))
           for (let i = 0; i < width; i++) column[index * width + i] = value[i] ?? 0
         if (store.info.render) store.shared?.[key].mark(index)
-        if (field.type === 'asset' && column[index]) referenceAsset(this, column[index])
+        if (field.type === 'asset') {
+          const nextAsset = column[index] >>> 0
+          if (!this.assetColumnsExposed) this.adjustAssetRef(prevAsset, nextAsset)
+          if (nextAsset) referenceAsset(this, nextAsset)
+        }
         if (store.previous) {
           const previous = store.previous[key]
           for (let i = 0; i < width; i++)
@@ -1378,7 +1453,16 @@ export class World {
         if (store.kind === 'js') store.values[index] = undefined
         else {
           markDirtySlot(store, index)
-          if (store.info.assetKeys.length) this.assetRefEpoch++
+          if (store.info.assetKeys.length) {
+            this.assetRefEpoch++
+            if (!this.assetColumnsExposed && !this.dying[index]) {
+              const keys = store.info.assetKeys
+              for (let k = 0; k < keys.length; k++) {
+                const prev = store.columns[keys[k]!][index] >>> 0
+                if (prev) this.adjustAssetRef(prev, 0)
+              }
+            }
+          }
           if (store.info.render) this.requestRender()
         }
       }
@@ -1456,6 +1540,9 @@ export class World {
     const live = new Uint8Array(capacity)
     live.set(this.live)
     this.live = live
+    const hasChild = new Uint8Array(capacity)
+    hasChild.set(this.hasChild)
+    this.hasChild = hasChild
     for (const store of this.stores.values()) {
       const nextAdded = new Uint32Array(capacity)
       nextAdded.set(store.addedTick)
@@ -1481,6 +1568,7 @@ export class World {
             capacity * widths[store.info.fields[key].type],
           )
       }
+      store.columnsVersion++
     }
     for (const query of this.queries.values()) query.grow(capacity)
     this.capacity = capacity
@@ -1523,6 +1611,7 @@ export class World {
         kind: 'data',
         info,
         columns,
+        columnsVersion: 1,
         shared,
         columnExposed: false,
         changeSeq: 0,
@@ -1616,6 +1705,7 @@ export class World {
       if (info.assetKeys.length) {
         this.assetColumnsExposed = true
         this.assetRefEpoch++
+        this.assetEdgeEpoch++
       }
       if (info.render && shared)
         for (const column of Object.values(shared)) column.exposed = true

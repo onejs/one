@@ -145,6 +145,10 @@ TransformRecord g_scratch;
 std::unordered_map<int, std::array<double, 4>> flexTransforms;
 uint32_t g_oneOwnedCount = 0;
 
+bool hasFlexTransform(int slot) {
+  return !flexTransforms.empty() && flexTransforms.contains(slot);
+}
+
 TransformRecord& recordForWrite(int slot) {
   if (slot < 0) return g_scratch;
   const size_t need = static_cast<size_t>(slot) + 1;
@@ -1451,8 +1455,7 @@ std::optional<std::array<double, 4>> flexTransform(int slot) {
 }
 
 bool transformActive(int slot) {
-  return recordForRead(slot).hasActiveTransform ||
-      (!flexTransforms.empty() && flexTransforms.contains(slot));
+  return recordForRead(slot).hasActiveTransform || hasFlexTransform(slot);
 }
 bool transformTextActive(std::string_view text) {
   TransformRecord record;
@@ -1489,7 +1492,7 @@ bool transformMayLeavePlane(int slot) {
 }
 
 bool transformSamplesTextBacking(int slot, bool swift) {
-  if (swift && !flexTransforms.empty() && flexTransforms.contains(slot)) return true;
+  if (swift && hasFlexTransform(slot)) return true;
   const auto& ops = recordForRead(slot).ops;
   for (const auto& op : ops) {
     if (swift && isScaleKey(op.keyKind) &&
@@ -1587,7 +1590,7 @@ extern "C" void peach_transform_read_origin(
 }
 
 bool peach_style_store::transformGeometrySizes(int slot) {
-  if (!flexTransforms.empty() && flexTransforms.contains(slot)) return true;
+  if (hasFlexTransform(slot)) return true;
   for (const auto& op : recordForRead(slot).ops) {
     if (op.keyKind < 3 || op.keyKind > kTKeyMatrix) continue;
     if (op.keyKind == kTKeyMatrix) return true;
@@ -1888,7 +1891,9 @@ static void fillSceneRecordImpl(int slot, bool zeroTail) {
   } else {
     flags &= ~(peach_scene::kTransformStyle | peach_scene::kExtentTransform);
   }
-  if (rec.sceneUnbounded) {
+  // the bounded ops describe the authored style alone. controller poses also
+  // need the full matrix when a style or box is reapplied during a glide.
+  if (rec.sceneUnbounded || hasFlexTransform(slot)) {
     flags |= peach_scene::kTransformUnbounded;
   } else {
     flags &= ~peach_scene::kTransformUnbounded;

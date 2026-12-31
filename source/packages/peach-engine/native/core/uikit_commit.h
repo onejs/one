@@ -88,7 +88,7 @@ struct RepeatAnimation {
   uint32_t reserved = 0;
 };
 struct EventSlot { uint32_t root, handler; };
-struct PressEvents { EventSlot action; uint32_t pressIn, pressOut; };
+struct PressEvents { EventSlot action; uint32_t pressIn, pressOut, repeats, tap; };
 struct LongPressSlot { EventSlot event; double delayMs, maximumDistance; };
 enum class InputTargetKind : uint32_t { clear, touch, scroll, hitTest };
 struct InputTarget { uint32_t root; InputTargetKind kind; };
@@ -122,7 +122,7 @@ struct BitmapContents {
 };
 static_assert(sizeof(Transform) == 128 && sizeof(Mask) == 8 && sizeof(Recognizer) == 8);
 static_assert(sizeof(Control) == 8 && sizeof(Animation) == 56 && sizeof(RepeatAnimation) == 80 && sizeof(EventSlot) == 8);
-static_assert(sizeof(PressEvents) == 16 && sizeof(LongPressSlot) == 24);
+static_assert(sizeof(PressEvents) == 24 && sizeof(LongPressSlot) == 24);
 static_assert(sizeof(Bitmap) == 16 && sizeof(BitmapRelease) == 8 && sizeof(BitmapContents) == 112);
 
 struct TouchSample {
@@ -140,7 +140,7 @@ struct PanSample {
 enum class Input : uint32_t {
   touch, pan, beginDrag, scroll, endDrag, rest, zoom, editor, momentumBegin, scrollToTop, action,
   scrollPhaseChange, accessibilityEnabled, devicePose, keyboardPresentation = 14,
-  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest, clipboard = 21, wheel,
+  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest, clipboard = 21, wheel, observeTouch,
 };
 static_assert(static_cast<uint32_t>(Input::action) == 10);
 static_assert(static_cast<uint32_t>(Input::accessibilityEnabled) == 12);
@@ -149,6 +149,7 @@ static_assert(static_cast<uint32_t>(Input::keyboardPresentation) == 14);
 static_assert(static_cast<uint32_t>(Input::flushTouchMoves) == 17);
 static_assert(static_cast<uint32_t>(Input::clipboard) == 21);
 static_assert(static_cast<uint32_t>(Input::wheel) == 22);
+static_assert(static_cast<uint32_t>(Input::observeTouch) == 23);
 inline constexpr uint32_t kBatchTouchMovePhase = (1u << 31) | 1u;
 inline constexpr uint32_t kAccessibilityLabelsOnly = 1;
 inline constexpr uint32_t kBatchScrollMovePhase = 1u << 31;
@@ -161,6 +162,7 @@ inline constexpr int32_t kTouchCapabilitiesWithSystemGesture = 2;
 inline constexpr int32_t kTouchCapabilitiesWithFrameScrollDefer = 3;
 inline constexpr int32_t kTouchCapabilitiesWithDevice = 4;
 inline constexpr int32_t kTouchCapabilitiesWithWheel = 5;
+inline constexpr int32_t kTouchCapabilitiesWithObserver = 6;
 
 struct InputHeader {
   uint32_t version, operation, root, phase;
@@ -178,6 +180,8 @@ struct KeyboardPresentation {
 static_assert(sizeof(KeyboardPresentation) == 80);
 // clear uses replace's response and calls the field's clear action.
 enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, clear };
+// fourth word of a guest editor replacement, read by SwiftNativeTextInput.
+enum class EditorEdit : uint32_t { replace, mark, commit, key };
 bool ownsEditor(peach_node node);
 void setClipboardText(peach_node node, std::string_view utf8);
 
@@ -195,6 +199,12 @@ InputTargetKind inputTargetKind(peach_node node);
 bool ownsNode(peach_node node);
 bool hasAction(peach_node node);
 bool hasPressEvents(peach_node node);
+// holding the node repeats its action
+bool repeatsPress(peach_node node);
+// a control's action rather than a tap gesture's
+bool isPress(peach_node node);
+// the pointer's held press on a linked app came round again
+void repeatSharedPress(uint32_t pointer);
 bool activate(peach_node node);
 bool setPressed(peach_node node, bool pressed);
 std::optional<bool> activateNamed(peach_node node, std::string_view name);
@@ -248,6 +258,11 @@ struct WheelInput {
   Result send(peach_node receiver, peach_node scroll, uint32_t phase, double timeMs,
               double x = 0, double y = 0, double dx = 0, double dy = 0, bool discrete = false);
 };
+// a touch another control owns, shown to the app whose content is under it. false once nobody there looks.
+// a button, menu or tap gesture under the finger marks the first contact as pressed.
+inline constexpr uint32_t kObservedPressPhaseBit = 1u << 8;
+uint32_t scopeAround(peach_node hit);
+bool observeTouch(uint32_t scope, uint32_t phase, double timestamp, std::span<const TouchSample> samples);
 bool deferTouchMoves(bool defer);
 void flushDeferredTouchMoves();
 bool flushTouchMovesBeforeHit();

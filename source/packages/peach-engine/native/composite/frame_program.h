@@ -336,6 +336,7 @@ struct Matrix {
   b: vec4f,
   alt: vec4f,
   weight: vec4f,
+  coverageOrigin: vec2f,
 }
 @group(0) @binding(0) var<uniform> m: Matrix;
 @group(0) @binding(1) var coverage: texture_2d<f32>;
@@ -349,7 +350,7 @@ struct Matrix {
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let at = vec2i(position.xy);
   let dst = textureLoad(under, at, 0);
-  let src = textureLoad(coverage, at, 0);
+  let src = textureLoad(coverage, at - vec2i(m.coverageOrigin), 0);
   if (m.alt.w > 0.0 && m.alt.w < 1.0) {
     // adaptive plus uses the coverage parameters for the sampled strip.
     let darker = vec3f(m.r.w, m.g.w, m.b.w);
@@ -394,6 +395,9 @@ struct Matrix {
   return result;
 }
 )";
+
+// five vectors and the coverage origin, padded to the shader matrix alignment
+using MatrixUniforms = float[24];
 
 // one quad's uniforms, as the shader's Quad lays them out
 struct QuadUniforms {
@@ -533,9 +537,9 @@ class FrameProgram {
     prefixHashed_ = 0;
     root_ = view;
     rootTexture_ = texture;
-    // a group takes an offscreen the size of the surface where it or a group in it draws glass, a
-    // displacement or a color matrix, whose programs read and write surface-sized targets. a
-    // variable blur of what is under it reads only its own crop
+    // glass and displacement need surface coordinates. a variable blur only reads its crop.
+    // perf: a color matrix reads the whole space of its parent, but its coverage and mask
+    // need only the layer bounds. this avoids two full-screen stores per tinted button.
     whole_.assign(layers.size(), false);
     reading_.assign(layers.size(), false);
     noClipPass_.assign(layers.size(), false);
@@ -552,7 +556,7 @@ class FrameProgram {
         const bool cropped = kind == kMaterialLayer && readsCrop(layers[i]);
         for (size_t group : open) {
           reading_[group] = true;
-          if (!cropped) whole_[group] = true;
+          if (!cropped && (group != i || !recolors(effect))) whole_[group] = true;
         }
       }
       if (kind == kGroupLayer && (effect == kDisplacementGroup || recolors(effect)))
@@ -632,12 +636,9 @@ class FrameProgram {
                         layers[d.row].fields, d.affine, d.clip);
         continue;
       }
-      if (op.colorMatrix >= 0) {
-        recolor(encoder, op, colorMatrixOps_[op.colorMatrix]);
-        continue;
-      }
-      const bool draws = !op.draws.empty();
-      if (!draws && !op.clear) continue;
+      const auto* matrix = op.colorMatrix < 0 ? nullptr : &colorMatrixOps_[op.colorMatrix];
+      if (!matrix && op.draws.empty() && !op.clear) continue;
+      const auto recolor = matrix ? prepareRecolor(encoder, op, *matrix) : nullptr;
       WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
       attachment.view = op.target;
       attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
@@ -649,10 +650,15 @@ class FrameProgram {
       WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
       uint32_t activeScissor[4] = {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]};
       bool scissorSet = false;
-      if (!draws) {
+      if (matrix || op.draws.empty()) {
         procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
                                                activeScissor[3]);
         scissorSet = true;
+      }
+      if (matrix) {
+        procs_.renderPassEncoderSetPipeline(pass, colorMatrixPipeline());
+        procs_.renderPassEncoderSetBindGroup(pass, 0, recolor, 1, &matrix->uniforms);
+        procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
       }
       WGPURenderPipeline activePipeline = nullptr;
       for (const Draw& draw : op.draws) {
@@ -699,6 +705,13 @@ class FrameProgram {
         Op& prior = ops_[j];
         if (prior.plain() && prior.draws.empty() && !prior.clear) continue;
         if (prior.target == op.target) {
+          // perf: draw the quads immediately following a tint in its pass. the
+          // backdrop copy stays before it and the screen needs one less reload.
+          if (prior.colorMatrix >= 0 && j + 1 == i) {
+            prior.draws = std::move(op.draws);
+            op.draws.clear();
+            break;
+          }
           if (!prior.plain()) break;
           bool redrawn = false;
           for (size_t k = j + 1; k < i && !redrawn; ++k)
@@ -1047,7 +1060,7 @@ class FrameProgram {
             Target* cur = &content;
             Target* next = &spare;
             auto runMatrix = [&]() {
-              float uniforms[20] = {};
+              MatrixUniforms uniforms{};
               for (int k = 0; k < 12; k++) uniforms[k] = static_cast<float>(layer.fields[kRecolor + k]);
               uniforms[15] = -2.0f;
               Op mat{next->view, true, false, {0, 0, bw, bh}, {}};
@@ -1717,10 +1730,13 @@ class FrameProgram {
     markTargetDirty(texture, dirtyRect);
     const Layer& layer = (*layers_)[row];
     ops_.push_back(std::move(current));
-    Op mask{spare.view, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {}};
+    const auto area = local(spare, bounds);
+    Op mask{spare.view, true, false, {area[0], area[1], area[2], area[3]}, {}};
     quad(mask, layer, content.view, spare, true);
     ops_.push_back(std::move(mask));
-    float uniforms[20] = {};
+    MatrixUniforms uniforms{};
+    uniforms[20] = spare.x;
+    uniforms[21] = spare.y;
     std::array<uint32_t, 4> strip{};
     if (layer.fields[kTexture] == kPlusVibrancyGroup) {
       for (int c = 0; c < 3; c++) {
@@ -1937,7 +1953,7 @@ class FrameProgram {
     matrixEntries[0].visibility = WGPUShaderStage_Fragment;
     matrixEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
     matrixEntries[0].buffer.hasDynamicOffset = true;
-    matrixEntries[0].buffer.minBindingSize = 80;
+    matrixEntries[0].buffer.minBindingSize = sizeof(MatrixUniforms);
     for (int k = 1; k < 3; k++) {
       matrixEntries[k].binding = k;
       matrixEntries[k].visibility = WGPUShaderStage_Fragment;
@@ -2041,9 +2057,7 @@ class FrameProgram {
   }
 
   // copies what is under a color matrix group out of its target, then recolors it in place
-  void recolor(WGPUCommandEncoder encoder, const Op& op, const ColorMatrixOp& c) {
-    if (op.scissor[2] == 0 || op.scissor[3] == 0) return;
-    const auto cmPipeline = colorMatrixPipeline();
+  WGPUBindGroup prepareRecolor(WGPUCommandEncoder encoder, const Op& op, const ColorMatrixOp& c) {
     WGPUTextureView underView = c.sourceView;
     if (!underView) {
       // a surface larger than the frame recolors past the frame's edge
@@ -2076,22 +2090,7 @@ class FrameProgram {
       procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
       underView = under_.view;
     }
-    WGPUBindGroup group = matrixBindGroup(c.coverage, underView);
-    WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-    attachment.view = op.target;
-    attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
-    attachment.storeOp = WGPUStoreOp_Store;
-    attachment.clearValue = {0, 0, 0, 0};
-    WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-    passDesc.colorAttachmentCount = 1;
-    passDesc.colorAttachments = &attachment;
-    WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
-    procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-    procs_.renderPassEncoderSetPipeline(pass, cmPipeline);
-    procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &c.uniforms);
-    procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
-    procs_.renderPassEncoderEnd(pass);
-    procs_.renderPassEncoderRelease(pass);
+    return matrixBindGroup(c.coverage, underView);
   }
 
   // a displacement group: what is drawn so far, then its content warped through the group's
@@ -2385,11 +2384,13 @@ class FrameProgram {
     Bound& entry = matrixBound_[{coverage, under}];
     entry.used = true;
     if (entry.group) return entry.group;
+    // a frame binds its first tint before the pipeline that shares this layout exists
+    prepareColorMatrixLayout();
     WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
                                      WGPU_BIND_GROUP_ENTRY_INIT};
     entries[0].binding = 0;
     entries[0].buffer = uniforms_;
-    entries[0].size = 80;
+    entries[0].size = sizeof(MatrixUniforms);
     entries[1].binding = 1;
     entries[1].textureView = coverage;
     entries[2].binding = 2;

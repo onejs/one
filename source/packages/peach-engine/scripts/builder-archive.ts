@@ -149,7 +149,11 @@ export function builderArchive(
   if (!fleet && !pinned) return undefined
   const readObject =
     component === 'swift-framework-products' ||
-    component === 'swift-distribution-steps-v2'
+    component === 'swift-distribution-steps-v2' ||
+    component === 'swift-distribution-wasm' ||
+    component === 'swift-shards' ||
+    component === 'swift-guest-engine-objects' ||
+    component === 'swift-guest-skia'
       ? readR2ObjectParallel
       : readR2Object
   const read = async () => {

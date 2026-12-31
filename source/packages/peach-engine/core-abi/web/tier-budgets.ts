@@ -36,7 +36,8 @@ export const LIGHT_WEB_JS = [
 
 // tier 1's native gesture and nested-scroll kernels, 30,565 measured; no renderer or Skia
 export const TIER1_GESTURES_BROTLI = 33_600
-// the game template's world.wasm, 62,095 measured; optional kernels load on demand
+// the game template's world.wasm, 67,820 measured on a mac and about 200 more on linux; optional
+// kernels load on demand
 export const WORLD_WASM_BROTLI = 68_300
 
 // the closure core's abi wasm with Skia, 2,927,569 measured; 197 KB of it is the png

@@ -1,4 +1,4 @@
-import{hdrFormat as v}from"./post.js";import{viewPointWGSL as d}from"./screenDepth.js";import{billboardBit as m,entityIndexMask as y}from"./visibility.js";var o=e=>`
+import{hdrFormat as v}from"./post.js";import{viewPointWGSL as m}from"./screenDepth.js";import{billboardBit as d,entityIndexMask as y}from"./visibility.js";var o=e=>`
 struct MotionFrame { previousViewProjection: mat4x4f, ${e?"jitter: vec4f":""} }
 fn cameraJitter() -> vec2f { return ${e?"motion.jitter.xy":"vec2f(0.0)"}; }`,h=e=>`
 ${o(e)}
@@ -26,7 +26,7 @@ struct MotionVertex {
     let safeScale = select(vec3f(1.0), currentScale, abs(currentScale) > vec3f(0.00001));
     let previousPosition = vec3f(previousPose[p], previousPose[p + 1u], previousPose[p + 2u]);
     let offset = v.world - vec3At(0u, entity);
-    if ((v.entityFlags & ${m}u) != 0u) {
+    if ((v.entityFlags & ${d}u) != 0u) {
       let right = vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x);
       let up = vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y);
       let facing = mat3x3f(right, up, cross(right, up));
@@ -54,7 +54,7 @@ ${o(e)}
 @group(1) @binding(0) var<uniform> motion: MotionFrame;
 @group(1) @binding(1) var movement: texture_2d<f32>;
 
-${d}
+${m}
 
 fn cameraShift(ndc: vec2f, depthValue: f32) -> vec2f {
   let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
@@ -65,8 +65,7 @@ fn cameraShift(ndc: vec2f, depthValue: f32) -> vec2f {
   return clip.xy / clip.w + cameraJitter() - ndc;
 }
 
-fn motionVectorAt(pixel: vec2f, at: vec2i, depthValue: f32) -> vec2f {
-  let hit = textureLoad(movement, at, 0);
+fn motionVectorAt(pixel: vec2f, depthValue: f32, hit: vec4f) -> vec2f {
   let viewport = frame.region.zw;
   let uv = (pixel - frame.region.xy) / viewport;
   let ndc = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
@@ -75,64 +74,93 @@ fn motionVectorAt(pixel: vec2f, at: vec2i, depthValue: f32) -> vec2f {
     shift += (1.0 - hit.z) * cameraShift(ndc, depthValue);
   }
   let velocity = shift * viewport * vec2f(0.5, -0.5) * frame.params.w;
-  let limit = min(32.0, 0.06 * min(viewport.x, viewport.y));
+  let limit = min(24.0, 0.05 * min(viewport.x, viewport.y));
   return velocity * min(1.0, limit / max(length(velocity), 0.001));
+}
+
+fn tapVisible(
+  at: vec2i,
+  depthValue: f32,
+  depthSpan: f32,
+  velocity: vec2f,
+  radius: f32,
+  centerDynamic: bool,
+  velScale: vec2f,
+) -> f32 {
+  let m = textureLoad(movement, at, 0);
+  if (m.z > 0.0) {
+    // static scenery never smears dynamic foreground actors (player kart, flying sparks, pins)
+    // along the camera's background velocity, including all 4 MSAA border samples.
+    if (!centerDynamic) { return 0.0; }
+    let actorVel = (m.xy / m.z) * velScale;
+    return 1.0 - smoothstep(radius * 0.25, radius * 0.55, length(actorVel - velocity));
+  }
+  if (centerDynamic) {
+    let d = textureLoad(depth, at, 0);
+    return 1.0 - smoothstep(0.0, depthSpan, max(0.0, depthValue - d));
+  }
+  return 1.0;
 }
 
 @fragment fn motionBlur(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let xy = position.xy;
   let pixel = vec2i(xy);
-  let center = textureLoad(source, pixel, 0);
-  if (any(xy < frame.region.xy) || any(xy >= frame.region.xy + frame.region.zw)) { return center; }
-  let depthValue = textureLoad(depth, pixel, 0);
-  let velocity = motionVectorAt(xy, pixel, depthValue);
-  let radius = length(velocity);
-  if (radius < 0.75) { return center; }
-  let taps = min(12u, u32(ceil(radius)));
-  let invTaps = 1.0 / f32(taps + 1u);
-  let depthSpan = max(0.0001, (1.0 - depthValue) * 0.2);
   let lo = frame.region.xy;
   let hi = lo + frame.region.zw - 1.0;
-  let step = velocity * invTaps;
-  let invDepthSpan = 1.0 / depthSpan;
-  let halfInvTaps = 0.5 * invTaps;
+  let center = textureLoad(source, pixel, 0);
+  if (any(xy < lo) || any(xy >= lo + frame.region.zw)) { return center; }
+  let depthValue = textureLoad(depth, pixel, 0);
+  let hit = textureLoad(movement, pixel, 0);
+  let velocity = motionVectorAt(xy, depthValue, hit);
+  let radius = length(velocity);
+  if (radius < 1.0) { return center; }
+  // symmetric centered shutter with <= 2 px max tap spacing avoids both one-sided ghosting
+  // and comb aliasing without adding noise jitter on 4x MSAA displays.
+  let pairs = min(6u, max(1u, u32(ceil(radius * 0.5))));
+  let step = 0.5 / f32(pairs);
+  let stepVel = velocity * step;
   var sum = center;
   var weight = 1.0;
-  var tWeight = 1.0;
-  var i = 1u;
-  for (; i + 1u <= taps; i += 2u) {
-    let at1 = vec2i(clamp(xy + step * f32(i), lo, hi));
-    let at2 = vec2i(clamp(xy + step * f32(i + 1u), lo, hi));
-    let d1 = textureLoad(depth, at1, 0);
-    let d2 = textureLoad(depth, at2, 0);
-    let w1 = tWeight - halfInvTaps;
-    tWeight = w1 - halfInvTaps;
-    let dd1 = abs(d1 - depthValue);
-    if (dd1 < depthSpan) {
-      let u = dd1 * invDepthSpan;
-      let contribution = w1 * (1.0 - u * u * (3.0 - 2.0 * u));
-      sum += contribution * textureLoad(source, at1, 0);
-      weight += contribution;
+  if (hit.z <= 0.0) {
+    // static scenery taps need only movement.z == 0; issue color and movement loads together
+    var delta = stepVel;
+    var falloff = 1.0 - step;
+    for (var i = 1u; i <= pairs; i++) {
+      let pA = vec2i(clamp(xy + delta, lo, hi));
+      let pB = vec2i(clamp(xy - delta, lo, hi));
+      let mA = textureLoad(movement, pA, 0).z;
+      let mB = textureLoad(movement, pB, 0).z;
+      let cA = textureLoad(source, pA, 0);
+      let cB = textureLoad(source, pB, 0);
+      let wA = select(0.0, falloff, mA <= 0.0);
+      let wB = select(0.0, falloff, mB <= 0.0);
+      sum += wA * cA + wB * cB;
+      weight += wA + wB;
+      delta += stepVel;
+      falloff -= step;
     }
-    let dd2 = abs(d2 - depthValue);
-    if (dd2 < depthSpan) {
-      let u = dd2 * invDepthSpan;
-      let contribution = tWeight * (1.0 - u * u * (3.0 - 2.0 * u));
-      sum += contribution * textureLoad(source, at2, 0);
-      weight += contribution;
-    }
-  }
-  if (i <= taps) {
-    tWeight -= halfInvTaps;
-    let at = vec2i(clamp(xy + step * f32(i), lo, hi));
-    let dd = abs(textureLoad(depth, at, 0) - depthValue);
-    if (dd < depthSpan) {
-      let u = dd * invDepthSpan;
-      let contribution = tWeight * (1.0 - u * u * (3.0 - 2.0 * u));
-      sum += contribution * textureLoad(source, at, 0);
-      weight += contribution;
+  } else {
+    let depthSpan = max(0.0001, (1.0 - depthValue) * 0.2);
+    let velScale = frame.region.zw * vec2f(0.5, -0.5) * frame.params.w;
+    var delta = stepVel;
+    var falloff = 1.0 - step;
+    for (var i = 1u; i <= pairs; i++) {
+      let pA = vec2i(clamp(xy + delta, lo, hi));
+      let pB = vec2i(clamp(xy - delta, lo, hi));
+      let wA = falloff * tapVisible(pA, depthValue, depthSpan, velocity, radius, true, velScale);
+      let wB = falloff * tapVisible(pB, depthValue, depthSpan, velocity, radius, true, velScale);
+      if (wA > 0.0) {
+        sum += wA * textureLoad(source, pA, 0);
+        weight += wA;
+      }
+      if (wB > 0.0) {
+        sum += wB * textureLoad(source, pB, 0);
+        weight += wB;
+      }
+      delta += stepVel;
+      falloff -= step;
     }
   }
   return sum / weight;
 }
-`;async function P(e,a,n){let t=n.antialias==="taa",l=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),u=e.createBindGroupLayout({entries:[]}),i=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await a.postPipeline("motionBlur",x(t),[i]),input:i,vertices:l,empty:u,vertexWGSL:h(t),material(r,p,c,s,f){return{layout:p,vertex:{module:r,entryPoint:"motionVertex",buffers:c},fragment:{module:r,entryPoint:"motionVector",targets:[{format:v}]},primitive:{topology:"triangle-list",cullMode:s?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:f}}}}}export{P as motionGpu};
+`;async function V(e,a,l){let t=l.antialias==="taa",n=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),c=e.createBindGroupLayout({entries:[]}),i=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await a.postPipeline("motionBlur",x(t),[i]),input:i,vertices:n,empty:c,vertexWGSL:h(t),material(r,s,p,f,u){return{layout:s,vertex:{module:r,entryPoint:"motionVertex",buffers:p},fragment:{module:r,entryPoint:"motionVector",targets:[{format:v}]},primitive:{topology:"triangle-list",cullMode:f?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:u}}}}}export{V as motionGpu};

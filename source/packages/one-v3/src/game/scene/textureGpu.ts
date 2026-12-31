@@ -56,8 +56,8 @@ type TextureGpu = {
 
 export class TextureUploads {
   private textures = new Map<number, Map<boolean, TextureGpu>>()
-  private mips2d = new Map<GPUTextureFormat, GPURenderPipeline>()
-  private mips3d = new Map<boolean, GPUComputePipeline>()
+  private readonly mips2d: Map<GPUTextureFormat, GPURenderPipeline>
+  private readonly mips3d: Map<boolean, GPUComputePipeline>
   private neutral = new Map<string, TextureGpu>()
   private colorMipModule?: GPUShaderModule
   private disposed = false
@@ -72,9 +72,19 @@ export class TextureUploads {
     this.textures.delete(id)
   })
 
-  constructor(private device: GPUDevice) {
-    this.filter = device.createSampler({ minFilter: 'linear', magFilter: 'linear' })
+  constructor(
+    private device: GPUDevice,
+    private readonly pooled?: TextureUploads,
+  ) {
     textureGpu.flush.add(this.onWrite)
+    this.mips2d = pooled?.mips2d ?? new Map()
+    this.mips3d = pooled?.mips3d ?? new Map()
+    if (pooled) {
+      this.filter = pooled.filter
+      this.colorMipModule = pooled.colorMipModule
+      return
+    }
+    this.filter = device.createSampler({ minFilter: 'linear', magFilter: 'linear' })
     // prewarm 2d mipmap render pipelines asynchronously so the first texture upload does not compile synchronously
     if (typeof device.createRenderPipelineAsync === 'function') {
       const module = (this.colorMipModule = device.createShaderModule({ code: colorMip }))
@@ -137,8 +147,14 @@ export class TextureUploads {
         `a ${options.format} texture needs a Scene.textureSlot of that format`,
       )
     const color = options.colorSpace === undefined ? srgb : options.colorSpace === 'srgb'
-    let versions = this.textures.get(asset.id)
-    if (!versions) this.textures.set(asset.id, (versions = new Map()))
+    // perf: a device keeps budgeted images until eviction, saving a 14 MiB
+    // upload between phone preview views. writable storage belongs to one view.
+    const textures =
+      asset.record.pool && !options.format && this.pooled
+        ? this.pooled.textures
+        : this.textures
+    let versions = textures.get(asset.id)
+    if (!versions) textures.set(asset.id, (versions = new Map()))
     let gpu = versions.get(color)
     if (!gpu) {
       gpu = this.upload(source, options, color)

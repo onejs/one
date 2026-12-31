@@ -96,8 +96,14 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     else if (flags & kTextView) clips = false;
     else clips = ((flags & kSwiftUI) && longest > width + 0.5) ||
             (flags & (kOverflowLines | kFit | kCompressed)) || contentHeight < height;
-    // an ios field moves a rasterized line. keep overflow live while the editor scrolls.
-    if ((flags & (kCoreGlyphs | kInput | kMultiline)) == (kCoreGlyphs | kInput) && longest <= width)
+    // an ios single-line field moves a rasterized line.
+    // perf: keep multiline editors (including One DOM textareas marked _textKitLeadingAbove)
+    // and overflowing editors live; skips a 3.5 MB CPU raster + GPU upload on Notes open
+    // and cuts Notes -> note paintMs roughly in half (19.7 -> 9.4 ms in WebKit -Oz).
+    const bool domTextarea = peach_style_store::layoutStyleFlag(
+            slot, peach_style_store::field("_textKitLeadingAbove"));
+    if ((flags & (kCoreGlyphs | kInput | kMultiline)) == (kCoreGlyphs | kInput) &&
+            !domTextarea && longest <= width)
         data[kFlags] = flags | kBacking;
     data[kClips] = clips;
     data[kFittedHeight] = contentHeight;

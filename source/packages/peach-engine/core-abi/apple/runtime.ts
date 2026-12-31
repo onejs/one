@@ -534,7 +534,7 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
         if (pending.size || !existsSync(modules)) throw error
       }
     }
-    return { ...compileKit, swiftFlags: ['-I', modules, ...flags] }
+    return { ...compileKit, modules, swiftFlags: ['-I', modules, ...flags] }
   }
   if (
     xcode.localeCompare(producer.xcode, 'en', {
@@ -596,13 +596,14 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
   }
 }
 
-function readCompileKit(directory: string, kit: CompileKit): AppleCompileKit {
+function readCompileKit(directory: string, kit: CompileKit) {
   for (const { path, sha256: expected } of kit.files)
     if (sha256(join(directory, path)) !== expected)
       throw new Error('One runtime compile kit file changed: ' + path)
   const resolveFlag = (flag: string) => flag.replaceAll(kitToken, directory)
   return {
     directory,
+    modules: directory,
     swiftFlags: kit.swiftFlags.map(resolveFlag),
     nativeFlags: kit.nativeFlags.map(resolveFlag),
     headers: kit.headers.map((header) => join(directory, header)),

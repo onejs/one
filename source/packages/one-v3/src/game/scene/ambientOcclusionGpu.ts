@@ -129,8 +129,9 @@ fn horizonArc(h1: f32, h2: f32, gamma: f32, cosN: f32, sinN: f32) -> f32 {
   return clamp((0.25 * sum) / unoccluded, 0.0, 1.0);
 }
 
-// half-res Jimenez GTAO: 2 IGN-rotated slices x 3 steps per side with thickness falloff
-// so foreground objects do not project dark halos onto distant backgrounds.
+// half-res Jimenez GTAO: 2 tile-rotated slices x 3 steps per side with thickness falloff
+// so foreground objects do not project dark halos onto distant backgrounds. depth holds front
+// faces only, so distance toward the eye counts three times.
 @fragment fn traceHalf(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let basis = makeRayBasis();
   let fullPixel = clamp(floor(position.xy) * 2.0 + 0.5, basis.lower, basis.hi);
@@ -148,8 +149,10 @@ fn horizonArc(h1: f32, h2: f32, gamma: f32, cosN: f32, sinN: f32) -> f32 {
   let pixels = min(96.0, projection / select(max(center.z, 0.001), 1.0, basis.ortho));
   if (pixels < 1.5) { return vec4f(1.0, center.z, 0.0, 1.0); }
 
-  let noise = ign(floor(position.xy));
-  let stepNoise = fract(noise * 7.231);
+  // the upsample averages 3x3 taps, so nine fixed directions a tile leave no grain behind.
+  let cell = vec2u(position.xy) % 3u;
+  let noise = (f32(cell.x + 3u * ((cell.x + cell.y) % 3u)) + 0.5) / 18.0;
+  let stepNoise = (f32(cell.y + 3u * ((cell.x + 2u * cell.y) % 3u)) + 0.5) / 9.0;
   let invSpan = 1.0 / (max(radius, 0.001) * 1.1);
   let maxDist = radius * 1.65;
   let maxDistSq = maxDist * maxDist;
@@ -203,9 +206,11 @@ fn horizonArc(h1: f32, h2: f32, gamma: f32, cosN: f32, sinN: f32) -> f32 {
           let sq1 = dot(d1, d1);
           if (sq1 > 1e-8 && sq1 < maxDistSq) {
             let inv1 = inverseSqrt(sq1);
-            let cosTheta1 = clamp(dot(d1, viewDir) * inv1, -1.0, 1.0);
+            let along1 = dot(d1, viewDir);
+            let cosTheta1 = clamp(along1 * inv1, -1.0, 1.0);
             if (cosTheta1 > cosLim1) {
-              let falloff = clamp(1.5 - (sq1 * inv1) * invSpan, 0.0, 1.0);
+              let nearer = max(along1, 0.0);
+              let falloff = clamp(1.5 - sqrt(sq1 + 8.0 * nearer * nearer) * invSpan, 0.0, 1.0);
               let candidate = mix(maxH1, acos(cosTheta1) + 0.035, falloff * falloff);
               if (candidate < h1) {
                 h1 = candidate;
@@ -220,9 +225,11 @@ fn horizonArc(h1: f32, h2: f32, gamma: f32, cosN: f32, sinN: f32) -> f32 {
           let sq2 = dot(d2, d2);
           if (sq2 > 1e-8 && sq2 < maxDistSq) {
             let inv2 = inverseSqrt(sq2);
-            let cosTheta2 = clamp(dot(d2, viewDir) * inv2, -1.0, 1.0);
+            let along2 = dot(d2, viewDir);
+            let cosTheta2 = clamp(along2 * inv2, -1.0, 1.0);
             if (cosTheta2 > cosLim2) {
-              let falloff = clamp(1.5 - (sq2 * inv2) * invSpan, 0.0, 1.0);
+              let nearer = max(along2, 0.0);
+              let falloff = clamp(1.5 - sqrt(sq2 + 8.0 * nearer * nearer) * invSpan, 0.0, 1.0);
               let candidate = mix(maxH2, acos(cosTheta2) + 0.035, falloff * falloff);
               if (candidate < h2) {
                 h2 = candidate;

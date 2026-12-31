@@ -153,8 +153,14 @@ struct Player {
     return (!onDemand && settings->speed > 0) || interaction.hasCameraMotion();
   }
 
+  // perf: a capped view publishes each pose. extra light probe and taa
+  // frames are only needed once its simulation has armed an idle wake.
+  bool settling() const {
+    return renderer->settling() && (!onDemand || inputWake);
+  }
+
   bool hasPendingFrame() const {
-    return active && settings && (dirty || isRunning() || renderer->settling());
+    return active && settings && (dirty || isRunning() || settling());
   }
 
   bool overCapacity() const {
@@ -199,7 +205,7 @@ struct Player {
       stats.push_back(sample);
     }
     wakeInput();
-    const bool more = running || renderer->settling();
+    const bool more = running || settling();
     if (more && overCapacity()) {
       waitingCapacity = true;
       return false;
@@ -239,6 +245,7 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
       !shaderLength || !resources(Object(input), render))
     return nullptr;
   render.directDraws = Object(input).get("directDraws").boolean();
+  render.adaptiveDirect = Object(input).get("adaptiveDirect").boolean();
   render.sameBinding = sameBinding;
   shareBindings(render);
   const std::span<const uint32_t> renderIds(schema, schemaWords);
@@ -343,9 +350,11 @@ EMSCRIPTEN_KEEPALIVE void peach_web_world_frame_limit(Player* player, uint32_t m
   player->maxInFlight = maxInFlight;
 }
 
-EMSCRIPTEN_KEEPALIVE bool peach_web_world_ack_frame(Player* player, uint32_t count) {
+// the simulation and port both sample progress: -1 full, 0 ready, 1 ready and needs a wake.
+EMSCRIPTEN_KEEPALIVE int peach_web_world_ack_frame(Player* player, uint32_t count) {
   if (int32_t(count - player->ackedFrames) > 0) player->ackedFrames = count;
-  if (!player->waitingCapacity || player->overCapacity()) return false;
+  if (player->overCapacity()) return -1;
+  if (!player->waitingCapacity) return 0;
   player->waitingCapacity = false;
   return player->hasPendingFrame();
 }

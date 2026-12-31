@@ -27,6 +27,7 @@ import {
 import {
   computeBackingSize,
   dynamicScaler,
+  frameSchedule,
   resolveQuality,
   type FrameStats,
   type Quality,
@@ -105,6 +106,7 @@ export function View({
     return ids
   }, [cameraKey])
   const nativeCameraListRef = useRef(nativeCameraList)
+  const singleCamera = nativeCameraList[1] === 0
   const {
     dprMin,
     dprMax,
@@ -165,11 +167,15 @@ export function View({
     present === 'on-demand' ||
     (frameRate !== 'display' && !!globalThis.__peachStartWorldRenderer)
   const latest = useRef({ onFrame, onReady, onError, present, drawOnDemand })
-  const drawnRef = useRef<((interval: number) => void) | undefined>(undefined)
+  const drawnRef = useRef<((interval: number, work: number) => void) | undefined>(
+    undefined,
+  )
   const [mounts, remount] = useReducer((count: number) => count + 1, 0)
   const backingRef = useRef({
     width: 0,
     height: 0,
+    surfaceW: 0,
+    surfaceH: 0,
     scene: [0, 0] satisfies [number, number],
     logicalW: 0,
     logicalH: 0,
@@ -205,12 +211,29 @@ export function View({
         cssW,
         cssH,
         displayDpr,
-        qualityRef.current,
+        resolvedQuality,
         scaler?.scale,
       )
+      // perf: resizing the native surface discarded queued frames (up to 142 ms between
+      // pictures on iphone). later cameras clip the output in scene pixels.
+      const surface =
+        globalThis.__peachStartWorldRenderer &&
+        singleCamera &&
+        resolvedQuality.dynamicScale &&
+        resolvedQuality.antialias !== 'taa'
+          ? computeBackingSize(
+              cssW,
+              cssH,
+              displayDpr,
+              resolvedQuality,
+              resolvedQuality.dynamicScale.max,
+            )
+          : sized
       backingRef.current = {
         width: sized.width,
         height: sized.height,
+        surfaceW: surface.width,
+        surfaceH: surface.height,
         scene: sized.scene,
         logicalW: cssW,
         logicalH: cssH,
@@ -222,14 +245,14 @@ export function View({
     resize()
     drawnRef.current =
       scaler &&
-      ((interval) => {
-        if (scaler.frame(interval)) resize()
+      ((interval, work) => {
+        if (scaler.frame(interval, work)) resize()
       })
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(resize)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [world, resolvedQuality])
+  }, [world, resolvedQuality, singleCamera])
 
   // stop ticks when the canvas leaves the tree, before its owner releases scene assets.
   useLayoutEffect(() => {
@@ -274,26 +297,9 @@ export function View({
     // onReady: unsettled, then settled after a tick, then fired on a frame drawn after it
     let readiness: 'waiting' | 'settled' | 'fired' = 'waiting'
 
-    // a subframe can receive the same rAF timestamp twice. share one deadline
-    // but let the simulation and renderer each consume it only once per view.
-    let lastFrame = -1
-    let nextFrame = 0
-    let due = false
-    const frameGate = () => {
-      let seen = -1
-      return (time: number) => {
-        if (time === seen) return false
-        seen = time
-        if (time === lastFrame) return due
-        lastFrame = time
-        const rate = qualityRef.current.frameRate
-        const interval = rate === 'display' || readiness !== 'fired' ? 0 : 1000 / rate
-        due = !interval || time >= nextFrame - interval / 4
-        if (due)
-          nextFrame = (time - nextFrame > interval / 4 ? time : nextFrame) + interval
-        return due
-      }
-    }
+    const frameGate = frameSchedule(() =>
+      readiness === 'fired' ? qualityRef.current.frameRate : 'display',
+    )
     const tickDue = frameGate()
     void Promise.all([
       prepareScene(element, world, frameGate()),
@@ -336,17 +342,17 @@ export function View({
             player(10, demand)
           }
           if (backing !== applied) {
-            const { width, height, scene: size } = backing
+            const { width, height, scene: size, surfaceW, surfaceH } = backing
             if (element.width !== width) element.width = width
             if (element.height !== height) element.height = height
             if (
               !applied ||
-              width !== applied.width ||
-              height !== applied.height ||
+              surfaceW !== applied.surfaceW ||
+              surfaceH !== applied.surfaceH ||
               size[0] !== applied.scene[0] ||
               size[1] !== applied.scene[1]
             )
-              scene.publishTargets(player, width, height, size)
+              scene.publishTargets(player, surfaceW, surfaceH, size)
             applied = backing
           }
           writeNativeSceneSettings(
@@ -366,10 +372,11 @@ export function View({
           if (report || drawn || readiness === 'settled') {
             const rows = player(2)
             if (drawn && readiness === 'fired')
-              for (let i = 0; i < rows.length; i += 9) drawn(rows[i])
+              for (let i = 0; i < rows.length; i += 9) drawn(rows[i], sim + rows[i + 1])
             if (rows.length >= 9 && readiness === 'settled') {
               readiness = 'fired'
               setPresented(true)
+              scene.compileSurveys()
               latest.current.onReady?.()
             }
             if (rows.length >= 9 && report) {
@@ -409,12 +416,25 @@ export function View({
           reportFrames(0)
           if (world.needsFrame || !armWake()) wake()
         }
+        let lastStep = -Infinity
         const tick = (time = performance.now()) => {
           if (!live) return
-          if (!tickDue(time)) {
+          // perf: skipping a pose forces two full transform uploads on the
+          // next draw. defer the step until the preview has room, but keep
+          // processing input and fixed steps during a presentation stall.
+          const defer =
+            player.backpressured &&
+            views.count === 1 &&
+            latest.current.drawOnDemand &&
+            !world.paused &&
+            readiness === 'fired' &&
+            time - lastStep < 50 &&
+            player.backpressured()
+          if (defer || !tickDue(time)) {
             frame = requestAnimationFrame(tick)
             return
           }
+          lastStep = time
           // assets that land mid-tick reach systems (prefab spawns, material swaps) next advance
           const loadedBefore = readiness !== 'fired' && !worldAssetStatus(world).loading
           const sim = views.advance(world, time)
@@ -430,6 +450,7 @@ export function View({
             const assets = worldAssetStatus(world)
             if (assets.failed) {
               readiness = 'fired'
+              scene.compileSurveys()
               fail(new Error(`one/game asset failed to load: ${assets.failed}`))
             } else
               readiness =

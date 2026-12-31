@@ -52,8 +52,10 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
         const double selectionX = placeholder ? contentX - g[text::kClipOffset] : contentX;
         peach_text_input::paintTextInput(stage, slot, canvas, selectionX, selectionY, walkDpr, options);
     };
-    const auto button = inlineField && peach_text_input::clearButton
-        ? peach_text_input::clearButton(slot) : peach_text_input::ClearButton{};
+    const auto button = input && peach_text_input::clearButton
+        ? peach_text_input::clearButton(owner) : peach_text_input::ClearButton{};
+    const double fieldX = inlineField ? boxX : boxX - doubles(slot)[kX] + doubles(owner)[kScrollX];
+    const double fieldY = inlineField ? boxY : boxY - doubles(slot)[kY] + doubles(owner)[kScrollY];
     const bool clips = record.clip || inputPadding || button.paint || inlineScrollY > 0;
     if (!rich) {
         if (inlineField && clips) {
@@ -87,7 +89,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
             }
         }
         canvas->save();
-        if (button.paint) width = std::min(width, boxX + button.left - left);
+        if (button.paint) width = std::min(width, fieldX + button.left - left);
         canvas->clipRect(SkRect::MakeLTRB(left, top, left + width, top + height), SkClipOp::kIntersect, false);
     }
     const double originX = x + record.clipOffset + record.offsetX;
@@ -163,7 +165,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     }
     selection(PaintStage::readonlyHighlight);
     if (clips) canvas->restore();
-    if (button.paint) button.paint(canvas, boxX + button.centerX, boxY + button.centerY, button.font);
+    if (button.paint) button.paint(canvas, fieldX + button.centerX, fieldY + button.centerY, button.font);
     selection(PaintStage::handles,
               inlineField && paintFieldSelection(slot) != slot ? 0 : peach_text_input::textHandlesOnly);
     if (!(flags & 7)) {

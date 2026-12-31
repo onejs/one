@@ -2,11 +2,14 @@ package dev.peach.core;
 
 import android.content.Context;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -125,10 +128,16 @@ final class PeachBottomSheet extends FrameLayout {
       next.setContentView(content, new ViewGroup.LayoutParams(
           ViewGroup.LayoutParams.MATCH_PARENT, 0));
     }
+    // material pads the sheet above the system bar. the page pads for it itself, as on ios and
+    // the web, so its content reaches down over that padding
+    View body = content.getParent() instanceof LinearLayout ? (View) content.getParent() : content;
+    ((ViewGroup.MarginLayoutParams) body.getLayoutParams()).bottomMargin = -bottomInset();
+    ((ViewGroup) body.getParent()).setClipToPadding(false);
     if (uiSheet) configureDetents(props, true);
     else {
-      resizeContent((int) Math.round(activity.getWindow().getDecorView().getHeight()
-          * props.fraction));
+      int available = activity.getWindow().getDecorView().getHeight();
+      resizeContent(Math.min(available,
+          (int) Math.round(available * props.fraction) + bottomInset()));
       next.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
     }
     if (!props.modal)
@@ -151,16 +160,22 @@ final class PeachBottomSheet extends FrameLayout {
     guardedBack.setEnabled(guarded);
   }
 
+  private int bottomInset() {
+    return ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView())
+        .getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+  }
+
   private void configureDetents(Props props, boolean initial) {
     BottomSheetBehavior<FrameLayout> behavior = dialog.getBehavior();
     int available = Math.max(1, activity.getWindow().getDecorView().getHeight());
     float density = getResources().getDisplayMetrics().density;
+    int inset = bottomInset();
     TreeSet<Integer> heights = new TreeSet<>();
     for (double point : props.detents)
       if (Double.isFinite(point) && point > 0) heights.add(pixels(point, available, density));
     if (heights.isEmpty()) {
       double contentHeight = props.contentHeight;
-      int fitted = contentHeight > 0 ? (int) Math.ceil(contentHeight * density) + handleHeight
+      int fitted = contentHeight > 0 ? (int) Math.ceil(contentHeight * density) + handleHeight - inset
           : (int) Math.round(available * 0.5);
       heights.add(Math.max(1, Math.min(available, fitted)));
     }
@@ -171,7 +186,7 @@ final class PeachBottomSheet extends FrameLayout {
     Integer middle = heights.higher(lower);
     if (requested > lower && requested < upper && heights.contains(requested)) middle = requested;
     boolean half = middle != null && middle < upper;
-    resizeContent(Math.max(1, upper - handleHeight));
+    resizeContent(Math.max(1, (half ? upper : Math.min(available, upper + inset)) - handleHeight));
     behavior.setFitToContents(!half);
     behavior.setSkipCollapsed(lower == upper);
     behavior.setPeekHeight(lower);

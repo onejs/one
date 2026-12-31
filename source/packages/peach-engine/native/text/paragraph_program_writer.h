@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -132,11 +133,13 @@ public:
 
     // the attributes of the paragraphs the following text starts; restore
     // returns to an enclosing run's without claiming an empty paragraph
-    void paragraphAttributes(uint32_t index, double firstLineHeadIndent, double headIndent,
-                             double minimumLineHeight, int32_t textAlign, bool restore) {
+    // values: first line, head and tail indent, minimum, maximum and multiple line height, line
+    // spacing, spacing after and before
+    void paragraphAttributes(uint32_t index, const std::array<double, 9>& values, int32_t textAlign,
+                             bool restore) {
         operation(5);
         word(index);
-        for (double value : {firstLineHeadIndent, headIndent, minimumLineHeight}) {
+        for (double value : values) {
             bytes_.resize(bytes_.size() + 8);
             std::memcpy(bytes_.data() + bytes_.size() - 8, &value, 8);
         }

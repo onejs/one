@@ -86,7 +86,7 @@ void peach_core_impl::revealNode(peach_core* core, int slot) {
     if (at < 0) return;
     const auto* d = core->table->doubles(at);
     if (x == d[peach_scene::kScrollX] && y == d[peach_scene::kScrollY]) return;
-    core->active->input->scroll_to(at, x, y, false, core->active->time);
+    programScroll(core, at, x, y, false);
   });
 }
 
@@ -99,6 +99,12 @@ extern "C" size_t peach_node_scroll_into_view(peach_core* core, peach_node handl
   if (slot < 0) return 0;
   ClosureGeometryHost host(core);
   return nodeScrollIntoView(host, slot, block, inline_align, out, cap);
+}
+
+bool peach_core_impl::scrollsWith(peach_core* core, int box, int slot) {
+  ClosureGeometryHost host(core);
+  while (slot >= 0 && slot != box) slot = scrollIntoViewParent(host, slot);
+  return slot >= 0;
 }
 
 extern "C" size_t peach_node_client_rects(peach_core* core, peach_node handle, peach_rect* out, size_t capacity) {

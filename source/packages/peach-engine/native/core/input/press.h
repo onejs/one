@@ -28,13 +28,16 @@ enum Op : int {
   kArmLong = 2,
   // the client took the long press; no press in rearms it
   kLongFired = 3,
-  // args: x, y; answers State bits, kRetained when the region holds the point
+  // args: x, y; answers State bits, kRetained when the region holds the point,
+  // kRepeated once the hold has repeated
   kState = 4,
   // args: x, y; answers 1 for a press in, 2 for a press out, else 0
   kMove = 5,
+  // the hold repeats the action from half a second after each press in
+  kArmRepeat = 6,
 };
 
-enum State : int { kPressed = 1, kRetained = 2 };
+enum State : int { kPressed = 1, kRetained = 2, kRepeated = 4 };
 
 struct Route {
   int owner = 0, surface = 0;
@@ -61,7 +64,7 @@ void retire(int slot);
 bool has_any();
 void frame(double now, std::vector<Emitted>& out);
 void frame_contact(int owner, int surface, uint32_t pointer, double time, std::vector<Emitted>& out);
-// the earliest press-in or long press deadline, NaN when none is armed
+// the earliest press-in, long press or repeat deadline, NaN when none is armed
 double next_deadline();
 
 using RippleFeedbackFn = void (*)(int slot, uint32_t contact, bool pressed, double x, double y);

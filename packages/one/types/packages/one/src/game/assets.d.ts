@@ -98,7 +98,7 @@ export declare function worldAssetStatus(world: World): {
     loading: boolean;
     failed?: string;
 };
-export declare function syncAssetLifetimes(): AssetMemoryStats;
+export declare function syncAssetLifetimes(exactUses?: boolean): AssetMemoryStats;
 export declare const Assets: Readonly<{
     pool: typeof pool;
     hold: typeof hold;

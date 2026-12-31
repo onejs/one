@@ -274,7 +274,12 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
     case PEACH_SCENE_CARET: {
       if (!record.length) return true;
       using peach_text_input::CaretPaint;
-      if (record.length != sizeof(CaretPaint)) return false;
+      // a shown clear button's font follows the caret
+      if (record.length != sizeof(CaretPaint) && record.length != sizeof(CaretPaint) + sizeof(double)) return false;
+      if (record.length > sizeof(CaretPaint)) {
+        const auto font = read<double>(record.bytes + sizeof(CaretPaint));
+        if (!(std::isfinite(font) && font > 0)) return false;
+      }
       const auto caret = read<CaretPaint>(record.bytes);
       return std::all_of(caret.begin(), caret.end(), [](double value) { return std::isfinite(value); }) &&
           caret[2] >= 0 && caret[6] >= 0 && caret[6] <= 1 && caret[7] >= 0 && caret[7] <= 1;

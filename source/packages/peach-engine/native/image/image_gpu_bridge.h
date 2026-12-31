@@ -20,6 +20,8 @@ SkImage* findNativeLiveImage(std::string_view channel);
 // `slot` is the node showing the channel, or -1 when several do
 void visitNativeLiveFrames(int root, void* context,
                            void (*visit)(void*, std::string_view, SkImage*, int slot));
+// the nodes showing a Metal layer's channel, or every Metal layer's when it is empty
+void visitNativeLayerSlots(std::string_view channel, void* context, void (*visit)(void*, int slot));
 std::string scopedLiveFrameChannel(std::string_view scope, std::string_view channel);
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
                             uint32_t width, uint32_t height, bool opaque,

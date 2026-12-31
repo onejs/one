@@ -65,6 +65,7 @@ export async function linkLinuxHost({
   const dependencies = [
     'gtk4 >= 4.12',
     'pangocairo',
+    'pangoft2',
     'libadwaita-1 >= 1.4',
     'wayland-client',
     'fontconfig',

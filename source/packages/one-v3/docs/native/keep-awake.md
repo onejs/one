@@ -96,9 +96,9 @@ resolves, changes nothing, and `isEnabled` resolves to `false`.
 
 | | iOS | macOS | Android | Web |
 | --- | --- | --- | --- | --- |
-| Mechanism | Idle timer flag | `ProcessInfo` activity | Unavailable | Screen Wake Lock |
-| Scope | Whole app | Display and system sleep | | This page |
-| Refusal | Never | Never | | Rejects |
+| Mechanism | Idle timer flag | `ProcessInfo` activity | `FLAG_KEEP_SCREEN_ON` | Screen Wake Lock |
+| Scope | Whole app | Display and system sleep | The app's window | This page |
+| Refusal | Never | Never | Never | Rejects |
 
 ## Limits and gotchas
 

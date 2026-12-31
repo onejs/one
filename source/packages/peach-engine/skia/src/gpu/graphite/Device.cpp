@@ -706,9 +706,13 @@ sk_sp<Image> Device::makeImageCopy(const SkIRect& subset,
                                    SkBackingFit backingFit) {
     ASSERT_SINGLE_OWNER
 
-    // Although we have our own DrawContext here, we pass a nullptr to both flushPendingWork and
-    // Image::Copy so that tasks end up on the root task list.
-    this->flushPendingWork(/*drawContext=*/nullptr);
+    // perf: a backdrop outside the pending draws can be copied first, avoiding
+    // a full-surface store and reload between disjoint glass controls.
+    if (this->isScratchDevice() || fMustFlushDependencies || !fDC->canReadBeforeDraws() ||
+        fRecorder->priv().caps()->useDrawListLayer() ||
+        fColorDepthBoundsManager->getMostRecentDraw(Rect(subset)) != DrawOrder::kNoIntersection) {
+        this->flushPendingWork(/*drawContext=*/nullptr);
+    }
 
     std::string label = fDC->target().proxy()->label();
     if (label.empty()) {

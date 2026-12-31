@@ -16,10 +16,13 @@
 #include "../pointer_lane.h"
 #endif
 #include <emscripten/emscripten.h>
+#include <unicode/ubrk.h>
 #include <unicode/uchar.h>
+#include <unicode/utf16.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 extern "C" uintptr_t peach_scene_slots_lanes(int);
 extern "C" const double* peach_paint_selection_record(uint64_t node);
@@ -312,17 +315,30 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
   const double minX = options[17] && !options[8] ? 1.0 - options[28] : 1.0;
   output = {1, std::max(minX, x), top, height};
 }
-bool word(int start, int end) {
-  bool ascii = false;
-  for (int at = start; at < end;) {
-    UChar32 cp = text[at++];
-    if (cp >= 0xd800 && cp <= 0xdbff && at < end && text[at] >= 0xdc00 && text[at] <= 0xdfff)
-      cp = 0x10000 + ((cp - 0xd800) << 10) + text[at++] - 0xdc00;
-    if (u_hasBinaryProperty(cp, UCHAR_EMOJI_PRESENTATION) || cp == 0xfe0f || cp == 0x200d || cp == 0x20e3 ||
-        (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff)) return false;
-    ascii |= (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_';
+struct Segment { int start, end; bool word; };
+// the word, emoji or single character that starts at or runs over index
+Segment segment(int index) {
+  UErrorCode error = U_ZERO_ERROR;
+  const std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> words(
+      ubrk_open(UBRK_WORD, nullptr, reinterpret_cast<const UChar*>(text.data()), text.size(), &error), ubrk_close);
+  if (U_FAILURE(error)) { status = -1; return {}; }
+  int end = ubrk_following(words.get(), index);
+  const int kind = ubrk_getRuleStatus(words.get());
+  int start = ubrk_previous(words.get());
+  if (kind >= UBRK_WORD_NUMBER) {
+    // UIKit splits dotted words but keeps decimal numbers together.
+    if (kind == UBRK_WORD_LETTER) {
+      if (text[index] == u'.') return {index, index + 1, false};
+      for (int at = index; at > start; --at) if (text[at - 1] == u'.') { start = at; break; }
+      for (int at = index; at < end; ++at) if (text[at] == u'.') { end = at; break; }
+    }
+    return {start, end, true};
   }
-  return ascii;
+  const auto [first, last] = grapheme(index);
+  UChar32 character;
+  U16_GET(text.data(), 0, first, static_cast<int>(text.size()), character);
+  return {first, last, u_hasBinaryProperty(character, UCHAR_EXTENDED_PICTOGRAPHIC) ||
+                           u_hasBinaryProperty(character, UCHAR_EMOJI_PRESENTATION)};
 }
 }
 extern "C" {
@@ -348,19 +364,40 @@ EMSCRIPTEN_KEEPALIVE int peach_selection_host(int slot) {
   return host;
 }
 EMSCRIPTEN_KEEPALIVE const double* peach_selection_word(int index) {
-  status = 0;
-  if (text.empty()) { output = {0, 0}; return output.data(); }
-  const auto positions = peach_text::graphemeBoundaries(text, status);
-  if (positions.size() < 2) { output = {0, 0}; return output.data(); }
-  index = std::max(0, std::min(static_cast<int>(text.size()) - 1, index));
-  int at = std::upper_bound(positions.begin(), positions.end(), index) - positions.begin() - 1;
-  at = std::clamp(at, 0, static_cast<int>(positions.size()) - 2);
-  int first = at, last = at;
-  if (word(positions[at], positions[at + 1])) {
-    while (first > 0 && word(positions[first - 1], positions[first])) --first;
-    while (last + 2 < positions.size() && word(positions[last + 1], positions[last + 2])) ++last;
+  status = peach_text_require_utf16(text.data(), text.size());
+  output = {0, 0};
+  if (text.empty() || status) return output.data();
+  const auto found = segment(std::clamp(index, 0, static_cast<int>(text.size()) - 1));
+  output = {static_cast<double>(found.start), static_cast<double>(found.end)};
+  return output.data();
+}
+// what the edit menu's Select takes at a caret: the word it touches, else back to the start of
+// the word before it, else on to the first word (RAN, iOS 27.2)
+const double* peach_selection_word_touching(int caret) {
+  status = peach_text_require_utf16(text.data(), text.size());
+  const int size = text.size();
+  caret = std::clamp(caret, 0, size);
+  output = {static_cast<double>(caret), static_cast<double>(caret)};
+  if (status) return output.data();
+  for (int at = caret; at >= 0 && at >= caret - 1; --at) {
+    if (at == size) continue;
+    const auto found = segment(at);
+    if (!found.word) continue;
+    output = {static_cast<double>(found.start), static_cast<double>(found.end)};
+    return output.data();
   }
-  output = {static_cast<double>(positions[first]), static_cast<double>(positions[last + 1])};
+  for (int at = caret; at > 0;) {
+    const auto found = segment(at - 1);
+    if (found.word) { output[0] = found.start; return output.data(); }
+    if (found.start >= at) break;
+    at = found.start;
+  }
+  for (int at = caret; at < size;) {
+    const auto found = segment(at);
+    if (found.word) { output[1] = found.start; return output.data(); }
+    if (found.end <= at) break;
+    at = found.end;
+  }
   return output.data();
 }
 // the caret a word granularity placement at index, inside the text, snaps to:

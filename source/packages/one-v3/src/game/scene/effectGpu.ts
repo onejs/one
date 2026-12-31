@@ -36,6 +36,12 @@ type Descriptor = NonNullable<ReturnType<typeof effectStore.get>>
 const effectShaderInput = (msaa: boolean, opaque = false) => /* wgsl */ `
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var depth: texture_depth_${msaa ? 'multisampled_' : ''}2d;
+
+fn scene_pixelAt(uv: vec2f) -> vec2i {
+  let low = vec2i(frame.region.xy);
+  return clamp(vec2i(frame.region.xy + uv * frame.region.zw), low, low + vec2i(frame.region.zw) - 1);
+}
+fn scene_depthAt(at: vec2i) -> f32 { return textureLoad(depth, at, 0); }
 struct EffectFrame {
   params: vec4f, region: vec4f, timeWeight: vec4f,
   eye: vec4f, right: vec4f, up: vec4f, forward: vec4f,

@@ -220,7 +220,7 @@ struct AppPortalOrder {
 AppPortalOrder appPortalOrder(int root);
 // a hoisted member's parent origin below its stacking host's child origin
 void hoistedEntryOrigin(int host, int child, double& x, double& y);
-double stickyHeaderTranslateY(int slot);
+peach_scene::ScreenPoint stickyHeaderTranslate(int slot);
 
 }  // namespace peach_paint
 

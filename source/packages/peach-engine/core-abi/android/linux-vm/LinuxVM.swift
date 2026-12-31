@@ -27,18 +27,28 @@ func resolve(_ path: String) -> String {
   return String(cString: real)
 }
 
-// every top-level directory a path in the command reaches, after the host's links
+// the topmost directory of a path, past the ones macOS guards something in: ~/Desktop in the
+// home, com.apple.Music in ~/Library/Caches, removable disks in /Volumes. the file sharing
+// opens everything in a directory the guest lists, and macOS asks the user about those
+let passed = [NSHomeDirectory() + "/Library/Caches/", "/Volumes/"]
 func root(_ path: String) -> String? {
-  guard path.hasPrefix("/") else { return nil }
-  let top = { (path: String) in path.split(separator: "/").first.map { "/" + $0 } }
-  // the path may not exist yet, so its top-level directory resolves on its own too
-  let component = top(resolve(path)).flatMap { top(resolve($0)) }
-  return component.flatMap { files.fileExists(atPath: $0) ? $0 : nil }
+  let parts = path.split(separator: "/")
+  let directories = parts.indices.map { "/" + parts[...$0].joined(separator: "/") }
+    .prefix { access($0 + "/.", F_OK) == 0 }
+  return directories.first { directory in !passed.contains { $0.hasPrefix(directory + "/") } }
+    ?? directories.last
 }
 let paths = [cwd, system, NSTemporaryDirectory()] + command.map {
   $0.hasPrefix("-") ? String($0.split(separator: "=", maxSplits: 1).last ?? "") : $0
 }
-let shares = Set(paths.compactMap(root)).sorted()
+let named = paths.filter { $0.hasPrefix("/") }
+let direct = Set((named + named.map(resolve)).compactMap(root) + ["/tmp", "/var"])
+let all = direct.union(direct.map(resolve).compactMap(root))
+// one inside another is reached through it
+let roots = Set(all.filter { inner in !all.contains { inner.hasPrefix($0 + "/") } })
+// a link at the top, like /tmp, is a link in the guest too; any other holds what it leads to
+let links = roots.filter { resolve($0) != $0 && $0.lastIndex(of: "/") == $0.startIndex }
+let shares = roots.subtracting(links).sorted()
 
 // e_machine of an x86-64 ELF program
 let header = FileHandle(forReadingAtPath: command[0])?.readData(ofLength: 20) ?? Data()
@@ -70,11 +80,7 @@ try write(
   "mounts", shares.enumerated().flatMap { ["m\($0.offset)", $0.element] })
 try write(
   "links",
-  ["/system", system]
-    + ["/tmp", "/var"].flatMap { link in
-      let target = resolve(link)
-      return target != link && shares.contains(root(target) ?? "") ? [link, target] : []
-    })
+  ["/system", system] + links.flatMap { [$0, resolve($0)] })
 if x86 { try Data().write(to: request.appendingPathComponent("rosetta")) }
 try write("argv", command)
 try write("env", ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" })
@@ -109,7 +115,7 @@ configuration.serialPorts = [
 ]
 configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 configuration.directorySharingDevices = ([("one", request.path)] + shares.enumerated().map {
-  ("m\($0.offset)", $0.element)
+  ("m\($0.offset)", resolve($0.element))
 }).map { tag, path in
   let device = VZVirtioFileSystemDeviceConfiguration(tag: tag)
   device.share = VZSingleDirectoryShare(

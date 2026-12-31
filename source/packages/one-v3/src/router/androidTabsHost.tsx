@@ -16,7 +16,8 @@ interface AndroidTabAppearance {
   resolveColor(
     color: TabsScreenOptions['tabBarActiveTintColor'],
   ): ReturnType<React.ContextType<typeof BarAppearanceContext>['processColor']>
-  resolveImage(source: unknown): { uri: string } | undefined
+  // an image import, which react native numbers
+  resolveImage?(source: unknown): { uri: string } | undefined
 }
 
 export function createAndroidTabsHost({
@@ -86,13 +87,22 @@ export function createAndroidTabsHost({
                   typeof icon.name === 'string'
                     ? icon.name
                     : undefined
-                const image =
+                const picture =
                   icon &&
                   typeof icon === 'object' &&
                   'type' in icon &&
                   icon.type === 'image' &&
                   'source' in icon
-                    ? resolveImage(icon.source)
+                    ? icon
+                    : undefined
+                const source = Array.isArray(picture?.source)
+                  ? picture.source[0]
+                  : picture?.source
+                const uri =
+                  typeof source === 'object' && 'uri' in source ? source.uri : source
+                const tinting =
+                  picture && 'tinted' in picture && picture.tinted === false
+                    ? 'original'
                     : undefined
                 return (
                   <AndroidTabsScreen
@@ -100,7 +110,11 @@ export function createAndroidTabsHost({
                     screenKey={key}
                     title={options.tabBarLabel ?? options.title ?? name}
                     drawableIconResourceName={resource}
-                    imageIconResource={image}
+                    imageIconResource={
+                      typeof uri === 'string' ? { uri } : resolveImage?.(source)
+                    }
+                    iconTinting={tinting}
+                    selectedIconTinting={tinting}
                     icon={isValidElement(plainIcon) ? plainIcon : undefined}
                     selectedIcon={isValidElement(focusedIcon) ? focusedIcon : undefined}
                     preventNativeSelection={options.tabBarSelectionEnabled === false}
@@ -118,6 +132,14 @@ export function createAndroidTabsHost({
                       tabBarItemActiveIndicatorColor: resolveColor(
                         options.tabBarActiveIndicatorColor,
                       ),
+                      tabBarItemTitleFontFamily: options.tabBarLabelStyle?.fontFamily,
+                      tabBarItemTitleSmallLabelFontSize:
+                        options.tabBarLabelStyle?.fontSize,
+                      tabBarItemTitleLargeLabelFontSize:
+                        options.tabBarLabelStyle?.fontSize,
+                      tabBarItemTitleFontWeight:
+                        options.tabBarLabelStyle?.fontWeight?.toString(),
+                      tabBarItemTitleFontStyle: options.tabBarLabelStyle?.fontStyle,
                       normal: {
                         tabBarItemTitleFontColor: resolveColor(
                           options.tabBarInactiveTintColor ??

@@ -266,6 +266,10 @@ export type MeshGeometry = Geometry & {
     uv1?: Float32Array;
     alpha?: Float32Array;
 };
+export type SceneReads = {
+    sceneDepth?: boolean;
+    sceneColor?: boolean;
+};
 export type AlphaMode = 'opaque' | 'mask' | 'blend' | 'premultiplied' | 'add' | 'multiply';
 type MaterialTextures = {
     colorTexture?: number;
@@ -300,6 +304,7 @@ export type MaterialOptions = MaterialTextures & {
     doubleSided?: boolean;
     depthWrite?: boolean;
     sort?: number;
+    reads?: SceneReads;
     vertex?: TgpuFn;
     surface?: TgpuFn;
     light?: TgpuFn;
@@ -334,6 +339,7 @@ export type Material = MaterialTextures & MaterialHooks & {
     doubleSided: boolean;
     depthWrite: boolean;
     sort: number;
+    reads?: SceneReads;
     vertex?: TgpuFn;
     surface?: TgpuFn;
     light?: TgpuFn;

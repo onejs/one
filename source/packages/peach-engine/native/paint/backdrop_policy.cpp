@@ -1,3 +1,4 @@
+#include "backdrop_policy.h"
 #include "boundary_policy.h"
 #include "classify_policy.h"
 #include "backdrop_color.h"
@@ -28,7 +29,7 @@ using Rect = std::array<double,4>;
 using Result = std::array<double,9>;
 Result result;
 int passDepth = 0;
-std::array<std::unordered_map<int,Result>,2> captures;
+std::unordered_map<int, Result> captures;
 Table& table() { return sceneSlots(); }
 peach_scene::ScreenGeometry sharedGeometry;
 uint64_t membershipVersion = 1;
@@ -114,7 +115,7 @@ struct BelongsCacheHash {
   }
 };
 
-std::array<std::unordered_map<int, SynthCacheEntry>, 2> synthCache;
+std::unordered_map<int, SynthCacheEntry> synthCache;
 std::unordered_map<int, BorrowerCacheEntry> borrowerCache;
 std::unordered_map<BelongsCacheKey, BelongsCacheEntry, BelongsCacheHash> belongsCache;
 
@@ -476,12 +477,12 @@ bool hasBorrower(int groupId, const Group& group) {
   return found;
 }
 
-Result sampleCapture(int slot, bool pixels);
+Result sampleCapture(int slot);
 
 bool needsLiveCapture(int slot, int group) {
   const auto found = groups.find(group);
   if (found == groups.end() || !hasBorrower(group, found->second)) return false;
-  return !sampleCapture(slot, false)[0];
+  return !sampleCapture(slot)[0];
 }
 
 bool belongsToRoot(int slot, int root) {
@@ -539,12 +540,11 @@ bool solidPage(peach_scene::ScreenGeometry& geometry, Deps& deps, int at, const 
   return false;
 }
 
-Result synthesize(int slot, bool pixels) {
+Result synthesize(int slot) {
   const double clock2 = peach_scene_bookkeeping_clock()[2];
   const double visRev = peach_paint_visible_revision();
   const int pBits = currentPolicyBits();
-  auto& cache = synthCache[pixels ? 1 : 0];
-  auto& entry = cache[slot];
+  auto& entry = synthCache[slot];
   if (entry.valid && entry.clock2 == clock2 && entry.visRev == visRev &&
       entry.policyBits == pBits && entry.memberVer == membershipVersion &&
       geomDepsMatch(entry.deps)) {
@@ -672,12 +672,11 @@ Result synthesize(int slot, bool pixels) {
   return finish(out);
 }
 
-Result sampleCapture(int slot, bool pixels) {
-  if (!passDepth) return synthesize(slot, pixels);
-  auto& cache = captures[pixels];
-  const auto found = cache.find(slot);
-  if (found != cache.end()) return found->second;
-  return cache.emplace(slot, synthesize(slot, pixels)).first->second;
+Result sampleCapture(int slot) {
+  if (!passDepth) return synthesize(slot);
+  const auto found = captures.find(slot);
+  if (found != captures.end()) return found->second;
+  return captures.emplace(slot, synthesize(slot)).first->second;
 }
 
 int groupName(const PaintValue& value) {
@@ -703,8 +702,8 @@ void updateMembership(int slot, int capture, int borrow) {
   if (!capture && state.live) changeCapture(slot, state, false);
   state.capture = capture;
   state.borrow = borrow;
-  for (auto& cache : captures) cache.erase(slot);
-  for (auto& cache : synthCache) cache.erase(slot);
+  captures.erase(slot);
+  synthCache.erase(slot);
   ++membershipVersion;
   if (!capture && !borrow) {
     membership.erase(slot);
@@ -744,7 +743,7 @@ extern "C" const double* peach_backdrop_band(int slot, double height) {
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE const double* peach_backdrop_policy(int operation, int slot,
-    double query, int kit, double dpr, double width, double surfaceHeight) {
+    double query) {
   result={};
   if (operation==6) {
     for (const auto& [group, members] : groups) {
@@ -757,7 +756,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const double* peach_backdrop_policy(int operatio
       const bool active = hasBorrower(group, members);
       for (const int capturer : members.capturers) {
         if (!belongsToRoot(capturer, slot)) continue;
-        const bool live = active && !sampleCapture(capturer, false)[0];
+        const bool live = active && !sampleCapture(capturer)[0];
         auto& state = membership.at(capturer);
         if (state.live != live) changeCapture(capturer, state, live);
       }
@@ -769,7 +768,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const double* peach_backdrop_policy(int operatio
     Result sample{};
     if (found != groups.end())
       for (const int capturer : found->second.capturers) {
-        sample = sampleCapture(capturer, dpr > 0);
+        sample = sampleCapture(capturer);
         if (sample[0]) break;
       }
     result = sample;
@@ -783,15 +782,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE const double* peach_backdrop_policy(int operatio
     }
     return capturerSlots.data();
   } else if (operation==3) {
-    if (slot) { if (!passDepth++) for (auto& cache:captures) cache.clear(); }
-    else if (!--passDepth) for (auto& cache:captures) cache.clear();
-  }
-  if (operation==8 && dpr > 0 && result[0]) {
-    const auto points=result;
-    result[1]=peach_scene::maximum(0,std::floor(points[1]*dpr));
-    result[2]=peach_scene::maximum(0,std::floor(points[2]*dpr));
-    result[3]=peach_scene::minimum(width,std::ceil((points[1]+points[3])*dpr));
-    result[4]=peach_scene::minimum(surfaceHeight,std::ceil((points[2]+points[4])*dpr));
+    if (slot) { if (!passDepth++) captures.clear(); }
+    else if (!--passDepth) captures.clear();
   }
   return result.data();
 }
@@ -807,12 +799,13 @@ extern "C" int peach_paint_authored_parent(int slot) {
   return parent(slot);
 }
 
-extern "C" int peach_backdrop_group_sample(int slot, double dpr, int width, int height,
-                                           double* out) {
+extern "C" int peach_backdrop_group_sample(int slot, double* out) {
   const auto member = membership.find(slot);
   if (member == membership.end() || !member->second.borrow) return 0;
-  const double* sample = peach_backdrop_policy(8, member->second.borrow, 0, 0, dpr, width, height);
+  const double* sample = peach_backdrop_policy(8, member->second.borrow, 0);
   if (!sample[0]) return 0;
   std::copy_n(sample + 1, 8, out);
+  out[2] += out[0];
+  out[3] += out[1];
   return 1;
 }

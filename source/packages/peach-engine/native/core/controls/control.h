@@ -179,6 +179,8 @@ FrameActivity stepFrame(peach_core* core, double timeMs, double displayMs, bool 
 bool stepSwiftFrame(double timeMs);
 [[gnu::visibility("hidden")]]
 bool stepAfterLayout(peach_core* core, double timeMs);
+[[gnu::visibility("hidden")]]
+bool publishLayerAnimations();
 
 void retire(int slot);
 bool hasAny();

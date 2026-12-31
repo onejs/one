@@ -40,7 +40,7 @@ export type {
   VirtualListProps,
 } from './virtualListTypes'
 
-const viewportStyle = { flex: 1 }
+const viewportStyle = { flex: 1, position: 'relative' } as const
 const nativeScrollListOverscan = 0.75
 
 const exactPlatform: ExactListPlatform = {
