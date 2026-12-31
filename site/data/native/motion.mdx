@@ -29,7 +29,7 @@ function Tilt() {
       'accelerometer',
       100,
       (reading) => setTilt(reading.value.x),
-      (code, message) => console.error(code, message)
+      (error) => console.error(error.code, error.message)
     )
   }, [])
 

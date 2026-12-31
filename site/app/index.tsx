@@ -243,7 +243,7 @@ export default function HomePage() {
     <HomeDemoProvider>
       <HeadInfo
         title="One is the fastest cross-platform framework."
-        description="One turns React DOM and CSS into fully native apps for iOS, macOS, Android, Linux, and the web, with every native API, Bun ahead-of-time compilation, and a tuned C++ core."
+        description="Build websites, web apps and native apps for iOS, macOS, Android and Linux with HTML, CSS and React. Start on the web and add native when you need it."
       />
 
       <main className="page-surface home-page">
@@ -304,8 +304,8 @@ export default function HomePage() {
           </section>
 
           <Section
-            title="Measured on real hardware across five platforms."
-            lead="Canvas frameworks fake native feel, and native wrappers pay a bridge tax. One runs a shared C++ layout and styling core over real OS views and Bun AOT machine code, measured on physical iPad Pro, Android, macOS, Linux, and the web."
+            title="Speed on the web and on devices"
+            lead="We measure One against Next.js, TanStack, UIKit and React Native on a physical iPad Pro, an Android phone, a Mac, Linux and the web."
           >
             <Grid columns={3} mobileColumns={1}>
               {SPEED_HEADLINES.map((stat) => (
@@ -323,8 +323,8 @@ export default function HomePage() {
           </Section>
 
           <Section
-            title="Write web. Ship real native."
-            lead="Keep the HTML and CSS you already know, including Grid, Flex, Tailwind, light-dark(), keyboard insets, and view transitions. Use One.UI for adaptive native controls, or write typed Swift, Objective-C, or Kotlin at any layer."
+            title="The same HTML and CSS on every platform"
+            lead="Grid, Flex, Tailwind, light-dark() and view transitions work in native apps too. Add One.UI for native controls, or write Swift, Objective-C or Kotlin where you need it."
           >
             <Grid columns={4} mobileColumns={2}>
               {COVERAGE_STATS.map((stat) => (
@@ -342,8 +342,8 @@ export default function HomePage() {
           </Section>
 
           <Section
-            title="Shaders, 3D games, and portable apps in the same engine."
-            lead="Composite WGSL shaders over native views, run a TypeScript and WebGPU game loop at up to 240 fps with Skia and Three.js, or package a skinnable app into one self-contained Stage bundle."
+            title="Shaders and 3D games in the same app"
+            lead="Draw WGSL shaders over native views, or run a TypeScript and WebGPU game at up to 240 fps. Two of these examples run here in the page."
           >
             <HomeLiveExamplesGrid />
             <div>
@@ -393,8 +393,8 @@ function HomeBentoGrid() {
         <div className="one-bento-copy">
           <h3 className="one-bento-title">Five platforms with one codebase</h3>
           <p className="one-bento-desc">
-            Write standard HTML, CSS, and React once. Bun AOT compiles your app to machine code
-            while One’s shared C++ layout and CSS engine drives real OS views on every platform.
+            Write HTML, CSS and React once. The web gets plain DOM. On devices, One’s layout and CSS
+            engine drives real system views, and Bun compiles your code to machine code.
           </p>
         </div>
         <div className="one-bento-platforms" aria-label="Platforms and the toolkits One drives">
@@ -423,10 +423,11 @@ function HomeBentoGrid() {
 
       <article className="one-bento-tile one-bento-5">
         <div className="one-bento-copy">
-          <h3 className="one-bento-title">Rich features</h3>
+          <h3 className="one-bento-title">Background work and web content</h3>
           <p className="one-bento-desc">
             <code>'use background'</code> runs an async function on a worker thread.{' '}
-            <code>'use dom'</code> renders web content easily. Loaders can return server driven UI.
+            <code>'use dom'</code> puts web content inside a native app. Loaders can return UI from the
+            server.
           </p>
         </div>
         <DirectivesArt />
@@ -434,10 +435,10 @@ function HomeBentoGrid() {
 
       <article className="one-bento-tile one-bento-4">
         <div className="one-bento-copy">
-          <h3 className="one-bento-title">Per-route render modes</h3>
+          <h3 className="one-bento-title">Static, server or client rendering per page</h3>
           <p className="one-bento-desc">
-            A file suffix picks how each route renders: <code>+ssg</code>, <code>+ssr</code>,{' '}
-            <code>+spa</code>, or <code>+api</code>. Deploy to Cloudflare Workers, Vercel, Node, Bun,
+            A file suffix decides how each page renders, so a blog, a signed-in app and its API can
+            live in one project. Deploy to Cloudflare Workers, Vercel, Node, Bun,
             or any static host.
           </p>
         </div>
@@ -448,8 +449,8 @@ function HomeBentoGrid() {
         <div className="one-bento-copy">
           <h3 className="one-bento-title">Built for coding agents</h3>
           <p className="one-bento-desc">
-            The docs ship inside the binary, and <code>one mcp</code>, <code>one check</code>, and{' '}
-            <code>one verify</code> answer an agent without it reading One’s source.
+            The docs ship inside the binary. <code>one check</code> tells an agent what won’t work on
+            each platform, and <code>one verify</code> builds, tests and audits the app.
           </p>
         </div>
         <AgentsArt />
@@ -700,7 +701,8 @@ const HomeClose = () => (
       We built One from years of building cross-platform apps with{' '}
       <a href="https://tamagui.dev">Tamagui</a> and{' '}
       <a href="https://tamagui.dev/takeout">Takeout</a>, and at{' '}
-      <a href="https://app.uniswap.org">Uniswap</a>.
+      <a href="https://app.uniswap.org">Uniswap</a>. One needs none of them, and works with the
+      tools you already use.
     </p>
   </section>
 )

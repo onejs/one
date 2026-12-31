@@ -52,7 +52,8 @@ that take the box they are given instead of reporting an ideal height, `Form`,
 `List`, `ScrollView`, `Tabs`, `Pager`, and `NavigationStack`, throw when placed
 inside a stack; each needs its own box. Children must be `one/ios` views:
 raw text or ordinary elements throw, and ordinary elements belong in a
-`Slot`.
+`Slot`. `one check` reports them, along with components in the same file that
+render them.
 
 ## HStack, VStack
 

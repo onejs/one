@@ -7,8 +7,9 @@ description: App and system screen brightness
 for video players, barcode scanners, and night modes that need the screen
 brighter or dimmer than the user's setting.
 
-On iOS it reads and writes `UIScreen.main.brightness`. Android has no
-implementation yet, and its host does not include `One.Brightness`. On web
+On iOS it reads and writes `UIScreen.main.brightness`. On Android it sets the
+window's `screenBrightness`, and the system brightness once people grant
+the app permission to modify system settings. On web
 reads resolve 1, writes do nothing, permissions read denied, and listeners
 never fire.
 

@@ -65,6 +65,11 @@ export default {
         destination: '/docs/upgrade',
         permanent: true,
       },
+      ...['useStack', 'useTabs', 'useDrawer'].map((hook) => ({
+        source: `/docs/hooks-${hook}`,
+        destination: '/docs/hooks-useScreen',
+        permanent: true,
+      })),
       {
         source: '/docs/guides-tamagui',
         destination: '/docs/styling',

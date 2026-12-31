@@ -151,7 +151,7 @@ it scroll inside a fixed box instead. On web it is a plain `<input>` or
     {
       "name": "autoCapitalize",
       "type": "\"none\" | \"sentences\" | \"words\" | \"characters\"",
-      "description": "When the keyboard turns on shift."
+      "description": "When the keyboard turns on shift. Defaults to `sentences`, except for email, URL and password fields."
     },
     {
       "name": "autoCorrect",

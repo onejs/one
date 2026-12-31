@@ -1,6 +1,6 @@
 ---
 title: Toolbar and Menus
-description: Declarative Stack.Toolbar items drawn as native bar button items on iOS and toolbar items on macOS
+description: Declarative Stack.Toolbar items drawn as native bar button items on iOS, toolbar items on macOS and Android, and plain buttons on web
 ---
 
 `Stack.Toolbar` declares native toolbar items in the same compound style as
@@ -83,7 +83,7 @@ Buttons take text children or a `Label` child, `icon` as an SF Symbol name or
 image source, `tintColor` including dynamic iOS values, `variant`, `disabled`,
 `hidden`, `selected`, and `onClick`. `separateBackground` opts out of the
 shared background and `hidesSharedBackground` hides it behind the item for iOS
-26 Liquid Glass. A `Badge` child adds a badge to the item.
+26 Liquid Glass. A `Badge` child adds a badge to the item. `identifier` names the item for tests (`data-testid` on web).
 
 ## Bottom toolbar
 
@@ -116,7 +116,7 @@ screen search bar. The bottom toolbar renders nothing off iOS.
 
 | | iOS | macOS | Android | Web |
 | --- | --- | --- | --- | --- |
-| Header items | `UIBarButtonItem` | Window toolbar items | None | Pickers only |
+| Header items | `UIBarButtonItem` | Window toolbar items | Labeled buttons as toolbar actions | Labeled buttons and pickers in a row above the screen |
 | Bottom bar | `UIToolbar` | Renders nothing | Renders nothing | Renders nothing |
 
 ## Limits and gotchas

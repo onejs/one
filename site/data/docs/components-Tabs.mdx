@@ -47,6 +47,21 @@ On web and in the Mac sidebar the icon renders in place, in `color`. The native 
 
 `tabBarIcon` also takes an image descriptor, such as `{ type: 'sfSymbol', name: 'house' }`, or a function of `{ color, size, focused }` that returns an icon element or a descriptor.
 
+### Tab colors
+
+`tabBarActiveTintColor` and `tabBarInactiveTintColor` color the icon and label of the selected tab and of the others. Android also draws a pill behind the selected icon, which `tabBarActiveIndicatorColor` colors. Without it the pill takes a color from the phone's wallpaper on Android 12 and later:
+
+```tsx
+<Tabs
+  screenOptions={{
+    tabBarStyle: { backgroundColor: '#121212' },
+    tabBarActiveTintColor: '#ffffff',
+    tabBarInactiveTintColor: '#a0a0a0',
+    tabBarActiveIndicatorColor: '#2a2a2a',
+  }}
+/>
+```
+
 ### Action tabs
 
 A tab with `action` pushes that href when pressed and never becomes the selected tab. It needs no route file:
@@ -62,7 +77,7 @@ A tab with `action` pushes that href when pressed and never becomes the selected
 />
 ```
 
-`tabPress` listeners run first, and `event.preventDefault()` stops the push. In a custom web tab bar, the screen's `href` from [`useTabs()`](/docs/hooks-useTabs) is the action href, so a `Link` to it pushes it.
+`tabPress` listeners run first, and `event.preventDefault()` stops the push. In a custom web tab bar, the screen's `href` from [`useScreen()`](/docs/hooks-useScreen) is the action href, so a `Link` to it pushes it.
 
 For a press that runs code instead of pushing a route, set `tabBarSelectionEnabled: false` and handle `tabPress`:
 
@@ -89,19 +104,21 @@ For a press that runs code instead of pushing a route, set `tabBarSelectionEnabl
 | `options.inactive` | What a hidden tab does: `'pause'` (default) keeps state and stops effects, `'keep'` keeps it running, `'unmount'` drops it. See [hidden screens](/docs/routing#hidden-screens). |
 | `Tabs.Protected` | Hides tab screens behind a condition; see [`<Protected />`](/docs/components-Protected). |
 
+`Tabs.Screen` and `screenOptions` take the tab options and, for the header iOS shows above a tab, the stack's header options, `contentStyle`, the status bar options, `orientation` and `keyboardHandlingEnabled`. Any other stack option, such as `presentation`, fails the type check.
+
 A tab is mounted the first time it is focused.
 
 ## Web tab bar
 
 On web, `<Tabs />` renders a tab bar below the focused tab, with each tab's `tabBarIcon`, `title` and `tabBarBadge`. In a wide window it becomes a sidebar when `tabBarControllerMode` is `'tabSidebar'` or `tabBarSidebarPreferredPlacement` is `'sidebar'`. `tabBarHidden: true` hides it.
 
-To draw your own, render a component inside `<Tabs>` that reads the tabs with [`useTabs()`](/docs/hooks-useTabs). It replaces the default on web and is ignored on native, so web and native share one layout file:
+To draw your own, render a component inside `<Tabs>` that reads the tabs with [`useScreen()`](/docs/hooks-useScreen). It replaces the default on web and is ignored on native, so web and native share one layout file:
 
 ```tsx fileName=routes/(tabs)/_layout.tsx
-import { Link, Tabs, useTabs } from 'one'
+import { Link, Tabs, useScreen } from 'one'
 
 function WebTabBar() {
-  const { screens, focused } = useTabs()
+  const { screens, focused } = useScreen()
 
   return (
     <>
@@ -116,7 +133,7 @@ function WebTabBar() {
           </Link>
         ))}
       </nav>
-      {focused.element}
+      {focused?.element}
     </>
   )
 }

@@ -12,8 +12,15 @@ when your app manages the library itself; to let someone attach one photo,
 On iOS it uses `PHPhotoLibrary` from the Photos framework. On web there is
 no library: permissions read denied, lists come back empty, and calls that
 return a value reject. On macOS permissions read denied and every call
-rejects. Android and Linux have no implementation: `One.PhotoLibrary` is
-missing there.
+rejects. On Android it uses MediaStore: identifiers are content URIs,
+assets page newest first, partial access through the selected-photos
+grant reads `limited`, and saving needs no runtime permission, so add
+access reads `authorized` once configured. Favorites, deletes and content
+replacement show the system consent dialog for media the app did not
+create. Android keeps no original after an edit, so `revertAssetContent`
+rejects, and it has no albums: `listAlbums` is empty and the other album
+calls reject. Linux has no implementation: `One.PhotoLibrary` is missing
+there.
 
 ## Usage
 

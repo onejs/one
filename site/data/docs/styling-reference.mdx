@@ -39,11 +39,13 @@ Every native target runs the same engine. The differences come from what each pl
 | `system-ui` font | SF Pro | Roboto | SF Pro | GTK font, Segoe UI |
 | `env(safe-area-inset-*)` | device insets | device insets | window insets | 0 |
 | `env(keyboard-inset-*)` | yes | yes | 0 | 0 |
-| `prefers-reduced-motion`, `prefers-contrast: more` | yes | yes | yes | never match |
+| `prefers-reduced-motion`, `prefers-contrast: more` | yes | yes | yes | yes |
 | Default `:focus-visible` ring | none | none | yes | yes |
 | `app-region: drag` | ignored | ignored | yes | Linux only |
 
-Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysContent = true`. The web column is whatever the browser supports, which includes everything here.
+Keyboard insets are 0 until the app runs `if (navigator.virtualKeyboard) navigator.virtualKeyboard.overlaysContent = true`. Firefox and Safari have no `virtualKeyboard`. The web column is whatever the browser supports, which includes everything here.
+
+On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and later, the browsers released since March 2023. It keeps syntax those browsers support, such as `inset`, media ranges and `oklch()`, and adds no fallbacks for older ones.
 
 ## Values
 
@@ -56,6 +58,8 @@ Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysCont
 | Gradients | `linear-gradient()`, `radial-gradient()`, `conic-gradient()`, and their `repeating-` forms, interpolated in `srgb`, `oklab`, `oklch`, or `hsl`. |
 | Filters | Every standard filter function, plus `url()` with a quoted URL. |
 | Transforms | Every 2D and 3D transform function. |
+| Scroll animations | On `scroll()`, use `animation-range` with a start and optional end, or set each end separately. Use `normal`, lengths, percentages or `calc()`. For example, `animation-range: 0 64px` finishes at 64 pixels. Declare the range after `animation`, which resets it. Named ranges and ranges on `view()` are unsupported. |
+| Font smoothing | On macOS, `-webkit-font-smoothing` affects text drawn by One, including nested spans. `auto` keeps Apple’s default. `antialiased` draws lighter text. System controls keep their own rendering. |
 | `env()` | `safe-area-inset-*` and `keyboard-inset-*`. |
 | Media features | `width` `height` `aspect-ratio` `orientation` `resolution` `prefers-color-scheme` `prefers-reduced-motion` `prefers-contrast` `hover` `pointer` `any-hover` `any-pointer`. Media lengths accept `px`, `em`, `rem`, and physical units (not viewport units). `print` never matches. |
 | At-rules | `@layer`, `@media`, `@container` (size and `style()` queries), `@supports` (including `selector()`), `@starting-style`, `@property`, `@keyframes`, and `@font-face`. Nested rules inside a style rule can be `@media`, `@container`, `@supports`, or `@starting-style`. |
@@ -118,8 +122,9 @@ Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysCont
 
 ### Text
 
-`-webkit-background-clip` `-webkit-box-orient` `-webkit-hyphens` `-webkit-line-clamp` `-webkit-text-fill-color` `font` `font-family` `font-size` `font-variant` `font-variant-caps` `font-variant-numeric` `font-variation-settings` `font-weight` `initial-letter` `letter-spacing` `line-clamp` `line-height` `text-decoration` `text-decoration-color` `text-decoration-thickness` `text-indent` `text-size-adjust` `text-underline-offset` `text-wrap` `text-wrap-mode` `vertical-align` `word-spacing`
+`-webkit-background-clip` `-webkit-box-orient` `-webkit-line-clamp` `-webkit-text-fill-color` `font` `font-family` `font-size` `font-variant` `font-variant-caps` `font-variant-numeric` `font-variation-settings` `font-weight` `initial-letter` `letter-spacing` `line-clamp` `line-height` `text-decoration` `text-decoration-color` `text-decoration-thickness` `text-indent` `text-size-adjust` `text-underline-offset` `text-wrap` `text-wrap-mode` `vertical-align` `word-spacing`
 
+- `-webkit-font-smoothing`: auto, none, antialiased, subpixel-antialiased
 - `direction`: inherit, ltr, rtl
 - `font-style`: normal, italic, oblique
 - `hyphens`: manual, none
@@ -135,7 +140,7 @@ Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysCont
 
 ### Motion
 
-`animation` `animation-delay` `animation-direction` `animation-duration` `animation-fill-mode` `animation-iteration-count` `animation-name` `animation-play-state` `animation-timeline` `animation-timing-function` `perspective` `perspective-origin` `rotate` `scale` `transform` `transform-origin` `transition` `transition-behavior` `transition-delay` `transition-duration` `transition-property` `transition-timing-function` `translate` `view-transition-name`
+`animation` `animation-delay` `animation-direction` `animation-duration` `animation-fill-mode` `animation-iteration-count` `animation-name` `animation-play-state` `animation-range` `animation-range-end` `animation-range-start` `animation-timeline` `animation-timing-function` `perspective` `perspective-origin` `rotate` `scale` `transform` `transform-origin` `transition` `transition-behavior` `transition-delay` `transition-duration` `transition-property` `transition-timing-function` `translate` `view-transition-name`
 
 - `backface-visibility`: visible, hidden
 - `transform-box`: content-box, border-box, fill-box, stroke-box, view-box
@@ -168,8 +173,9 @@ Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysCont
 
 ### Other
 
-`-peach-allow-font-scaling` `will-change` `word-wrap`
+`-peach-allow-font-scaling` `-webkit-appearance` `all` `will-change` `word-wrap`
 
+- `appearance`: auto, none
 - `cursor`: auto, default, none, context-menu, help, pointer, progress, wait, cell, crosshair, text, vertical-text, alias, copy, move, no-drop, not-allowed, grab, grabbing, e-resize, n-resize, ne-resize, nw-resize, s-resize, se-resize, sw-resize, w-resize, ew-resize, ns-resize, nesw-resize, nwse-resize, col-resize, row-resize, all-scroll, zoom-in, zoom-out
 - `word-break`: normal, break-all, keep-all
 
@@ -185,7 +191,7 @@ Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.
 
 Common properties the native engine does not read. `one check` reports them in shared code, so keep them in `*.web.css` or `*.web.tsx`.
 
-`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `appearance` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `animation-range` `interpolate-size`
+`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `interpolate-size`
 
 ## Native-only names
 

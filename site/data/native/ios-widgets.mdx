@@ -1,6 +1,6 @@
 ---
 title: iOS Widgets
-description: Home Screen widgets and Live Activities under one/widgets, one/widgets, and WidgetUI
+description: Home Screen widgets on iOS and Android, and Live Activities on iOS
 ---
 
 <NativeHero
@@ -8,16 +8,15 @@ description: Home Screen widgets and Live Activities under one/widgets, one/widg
   alt="One Home Screen widget with content written from React"
 />
 
-`one/widgets` writes data and layouts to the Home Screen widget extension,
-`one/widgets` starts, updates, and ends Live Activities, and
-`WidgetUI` builds widget layouts in JSX that encode to native widget
-views. Plain `write`, `start`, and `update` take a small data record; the
-`*View` variants take a WidgetUI layout written in JSX.
+`one/widgets` provides `Widgets` for Home Screen content on iOS and Android
+and `LiveActivities` for updates on the iOS Lock Screen and Dynamic Island.
+`write`, `start`, and `update` take data records. Their `*View` variants
+take layouts written in JSX with `WidgetUI`.
 
-Use widgets for glanceable Home Screen content and Live Activities for
-time-bound updates on the Lock Screen and Dynamic Island. Both need the
-`widgets` block in `native.app.ios` of the One config and a new iOS build;
-without them every call rejects.
+Configure `native.app.ios.widgets` and rebuild each app. On iOS, One packages
+`PlugIns/OneWidgets.appex` with the app's bundle identifier plus `.widgets`.
+For example, sign the extension for `com.example.reader` as
+`com.example.reader.widgets`. The app and extension share an App Group.
 
 ## Usage
 
@@ -43,14 +42,23 @@ the error. An encoded Live Activity layout must fit in 3,500 UTF-8 bytes.
 
 A `WidgetUI.Button` runs an App Intent without opening the app and queues
 its `action` and `value` in the App Group. The app reads queued taps with
-`Widgets.claimActions()`, which also clears them, or hears them as they
-happen with `Widgets.onAction`.
+`Widgets.claimActions()`, which also clears them. `Widgets.onAction` listens
+while the app is running. A tap does not start a JavaScript worker.
 
 On web there is no widget surface: widget writes and activity updates and
 endings resolve without effect, `claimActions` and `pushToken` resolve
 empty, and listeners never fire. Starting an activity rejects with
 `LiveActivities.start needs an iOS or Android build`. On macOS every call
-rejects. Android builds have no `one/widgets` or `one/widgets`.
+rejects.
+
+On Android the same `native.app.ios.widgets` block adds a home screen
+widget sized from its families (small is 2x2 cells, medium 4x2, large
+4x4). Accessory families have no Android widget. One uses `RemoteViews`
+to draw the latest `write` or `writeView` on every pinned copy. A
+`WidgetUI.Button` queues its action for `claimActions` and `onAction`
+without opening the app. Android draws no SF Symbols, so `writeView`
+rejects a layout containing `WidgetUI.Image`, and Live Activities reject
+there.
 
 ## Widgets
 
@@ -271,9 +279,9 @@ async function widgetPreview() {
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
-| Writes | Native module | No `one/widgets` | No-op |
-| Start | Activity id | No `one/widgets` | Rejects |
-| Token | Push token | | Null |
+| Widget writes | WidgetKit | RemoteViews, no SF Symbols | No-op |
+| Start a Live Activity | Activity ID | Rejects | Rejects |
+| Read a push token | Push token or `null` | `null` | `null` |
 
 On an iOS 27 simulator, Home Screen widgets render and update both typed
 payloads and JSX content. Live Activities render, update and end with both
@@ -287,11 +295,10 @@ the system widget has rendered the new content.
 
 ## Limits and gotchas
 
-- **Widgets need config and a build.** Without the `widgets` block in
-  `native.app.ios`, or on a build that predates it, every call throws.
+- **Widget copies share content.** Each write replaces the current snapshot
+  for all copies. On Android, include at least one Home Screen family in
+  the configuration or widget writes reject.
 - **Activity layouts cap at 3,500 bytes.** The encoded JSX for a Live
   Activity must fit, or `startView` and `updateView` throw.
 - **Encoders throw early.** Unknown elements, bad style values, and non-hex
   colors fail in JavaScript before anything reaches native.
-- **Off iOS nothing renders.** On web, void calls resolve without doing
-  anything, `start` and `startView` reject, and the token reads null.

@@ -80,22 +80,22 @@ A plain component runs only on the server and ships no JavaScript. Put `'use cli
 
 ## Render blocks in a streamed reply
 
-For a streamed reply, pass `source`, `streaming` and `renderBlock` to `Markdown` from `one/markdown`. When a whole component block has arrived, `renderBlock` gets its source while the rest of the reply keeps rendering. Keep `renderBlock` stable between updates so an unchanged block reuses its output.
+For a streamed reply, pass `source`, `streaming` and `renderBlock` to `Markdown` from `one/markdown`. When a whole component block has arrived, `renderBlock` gets its source while the rest of the reply keeps rendering.
 
-Back `renderBlock` with a `+api.ts` endpoint that calls `renderMarkdownBlock`:
+Use `createMarkdownRenderer` to map block names to components in the app. Create the renderer once so an unchanged block reuses its output as more text arrives.
 
-```ts fileName=routes/api/report-block+api.ts
-import { renderMarkdownBlock } from 'one/markdown'
-import { ResultCard } from '../../ui/ResultCard'
+```tsx fileName=ui/StreamedReply.tsx
+import { createMarkdownRenderer, Markdown } from 'one/markdown'
+import { ResultCard } from './ResultCard'
 
-export async function POST(request: Request) {
-  const source = await request.text()
-  if (source.length > 4096) return new Response(null, { status: 413 })
-  return Response.json(await renderMarkdownBlock(source, { components: { ResultCard } }))
+const { render: renderBlock } = createMarkdownRenderer({ components: { ResultCard } })
+
+export function StreamedReply({ text, streaming }: { text: string; streaming: boolean }) {
+  return <Markdown source={text} streaming={streaming} renderBlock={renderBlock} />
 }
 ```
 
-If a streamed block renders a `'use client'` component, also import that module in the route that shows the reply, so the client can hydrate it. Check request size and access in the endpoint as in any API route.
+For a block that needs server data, return the result of `renderMarkdownBlock` from a route loader. One preserves the JSX metadata when it sends loader data to the app. A plain JSON response loses that metadata.
 
 ## Style Markdown with CSS
 

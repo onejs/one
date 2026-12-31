@@ -21,6 +21,31 @@ Import `{ Popover, Tooltip, Toast }` from `one/ui`. On the web they render in th
 
 On the web a popup that doesn't fit on its `side` flips to the opposite side and stays `collisionPadding` (5 px by default) inside the viewport. Set `flip={false}` on `Popover.Popup` to keep the requested side regardless.
 
+A `Popover.Trigger` drawn as a link with `render={<Link href="/docs" />}` follows the link when pressed. Add `openOnHover` to open its popup on hover.
+
+## Skip a part's own handler
+
+Your handler on any `one/ui` part runs before the part's own. Call `event.preventOneHandler()` in it to skip what the part does for that event. This tooltip opens on hover only when its label is cut off:
+
+```tsx fileName=components/FileName.tsx
+import * as UI from 'one/ui'
+
+export function FileName({ name, isCut }: { name: string; isCut: boolean }) {
+  return (
+    <UI.Tooltip.Root>
+      <UI.Tooltip.Trigger
+        onPointerMove={(event) => {
+          if (!isCut) event.preventOneHandler()
+        }}
+      >
+        {name}
+      </UI.Tooltip.Trigger>
+      <UI.Tooltip.Popup>{name}</UI.Tooltip.Popup>
+    </UI.Tooltip.Root>
+  )
+}
+```
+
 ## Toast notifications
 
 Wrap the app or a layout in `UI.Toast.Provider`, render the stack in `UI.Toast.Viewport`, and call `UI.Toast.useToastManager()` from any component inside to add or update a toast:

@@ -1,10 +1,10 @@
 ---
 title: Audio
-description: Play tracks, record microphone files, and answer lock screen controls
+description: Play tracks, record or stream the microphone, and answer lock screen controls
 ---
 
 `One.Audio` plays local files and remote URLs, records the microphone to
-AAC files, and handles interruptions and lock screen controls. Playback
+AAC files or hands its sound to your code live, and handles interruptions and lock screen controls. Playback
 comes in two forms: a singleton (`play`, `pause`, `resume`, `seek`, `stop`)
 that holds one track at a time, and independent `AudioPlayer` instances from
 `createPlayer` or `useAudioPlayer`, each with its own position, volume, and
@@ -34,6 +34,52 @@ await One.Audio.stop()
 
 Every singleton call resolves with the playback status, so a screen can
 drive its transport buttons from the returned value.
+
+## Live microphone audio
+
+`startMicrophone` hands your code the microphone's sound while the person is
+still speaking, for dictation, voice assistants, and level meters. It runs on
+iOS, Android, and web, and rejects on Mac, Linux, and Windows.
+
+```tsx
+import { One } from 'one'
+
+async function dictate(socket: WebSocket) {
+  if ((await One.Audio.requestRecordingPermission()) !== 'granted') return
+
+  const microphone = await One.Audio.startMicrophone({
+    onSamples({ samples, sampleRate }) {
+      const pcm = Int16Array.from(samples, (value) => value * 32767)
+      socket.send(JSON.stringify({ sampleRate }))
+      socket.send(pcm.buffer)
+    },
+    onEnd(reason) {
+      if (reason !== 'stopped') console.warn('The microphone ended:', reason)
+    },
+  })
+
+  return () => microphone.stop()
+}
+```
+
+Each chunk is one channel of `Float32Array` samples from -1 to 1, about ten
+to twenty chunks a second. The array is yours to keep. `sampleRate` is the
+rate the device used, often 48000, and it can change during a stream when
+headphones are connected, so read it from each chunk.
+
+One holds at most two seconds of sound while your code is busy. After that it
+drops the oldest samples and counts them in `dropped` on the next chunk.
+
+`stop()` turns the microphone off, delivers the samples it still held, and
+then calls `onEnd('stopped')`. The stream also ends by itself: with
+`'interrupted'` when a phone call, another app, or the background takes the
+microphone, and with `'failed'` when the device stops working. Call
+`startMicrophone` again to continue.
+
+Set `native.app.audio.microphone` and request the permission first, as for a
+recording. Nothing is written to a file. A stream and a recording cannot run
+together, but players can play during a stream. One does not remove their
+sound from what the microphone hears on iOS and Android.
 
 ## How it works
 
@@ -210,6 +256,11 @@ remover and never fires.
       "description": "End the recording and report its file."
     },
     {
+      "name": "startMicrophone",
+      "type": "(options: MicrophoneOptions) => Promise<{ stop(): void }>",
+      "description": "Hand live microphone samples to onSamples until stop, an interruption, or a failure."
+    },
+    {
       "name": "watchInterruptions",
       "type": "(onEvent: (event: AudioInterruptionEvent) => void) => () => void",
       "description": "Hear began and ended. Returns a stop function."
@@ -233,6 +284,22 @@ remover and never fires.
       "name": "createPlayer",
       "type": "(source: AudioSource, options: AudioPlayerOptions) => AudioPlayer",
       "description": "An independent player. Both arguments default; remove it by hand."
+    }
+  ]}
+/>
+
+<PropsTable
+  title="Microphone options"
+  data={[
+    {
+      "name": "onSamples",
+      "type": "(chunk: { samples: Float32Array; sampleRate: number; dropped: number }) => void",
+      "description": "Each piece of sound, in order. dropped counts samples lost since the last chunk."
+    },
+    {
+      "name": "onEnd",
+      "type": "(reason: 'stopped' | 'interrupted' | 'failed') => void",
+      "description": "Called once, after the last chunk."
     }
   ]}
 />
@@ -667,10 +734,6 @@ remover and never fires.
 | Controls | Lock screen session | Media session | Media Session |
 | Background | Audio mode | Foreground service | Tab must stay open |
 | Mic setup | Usage text | Runtime permission | Browser prompt |
-
-The Android column describes the React Native host (`native.reactNative:
-true`). The default Android host does not include `One.Audio` or the audio
-hooks yet.
 
 ## Limits and gotchas
 

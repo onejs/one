@@ -9,9 +9,9 @@ off heavy work while on battery, to warn before a long capture, or to drop
 optional effects in low power mode.
 
 On iOS it reads `UIDevice` for level and state and `ProcessInfo` for low
-power mode. On web the Battery Status API supplies reads and listeners
-where the browser has it. Android has no implementation yet, and its host
-does not include `One.Battery` or the battery hooks.
+power mode. On Android it reads `BatteryManager` and battery change
+broadcasts, and `PowerManager` for battery saver. On web the Battery Status
+API supplies reads and listeners where the browser has it.
 
 ## Usage
 

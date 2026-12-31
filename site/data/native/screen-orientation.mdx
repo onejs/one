@@ -9,10 +9,11 @@ reports changes. These values describe the interface, which can differ
 from the physical device orientation when rotation lock is on.
 
 On iOS it reads `effectiveGeometry` and requests geometry updates on the
-active window scene. On web it reads `screen.orientation` and locks
+active window scene. On Android it follows the activity's window and
+display rotation. On web it reads `screen.orientation` and locks
 through the browser API. On macOS `getOrientation` resolves `unknown`,
-`lock` and `unlock` reject, and `addChangeListener` throws. Android and
-Linux have no implementation: `One.ScreenOrientation` is missing there.
+`lock` and `unlock` reject, and `addChangeListener` throws. Linux
+and Windows have no `One.ScreenOrientation`.
 
 ## Usage
 
@@ -53,6 +54,17 @@ orientation outside the manifest or window rejects with
 `E_SCREEN_ORIENTATION_UNSUPPORTED`. If the scene never reaches the
 requested orientation, the call rejects with
 `E_SCREEN_ORIENTATION_TIMEOUT` after ten seconds.
+
+On Android, set `native.app.orientation` to `'default'` to allow both
+axes. A portrait or landscape manifest limits locks to that axis. A lock
+resolves when the activity displays the requested orientation. Android
+can ignore a request in a split window or on a large display. After ten
+seconds One restores the previous setting and rejects the lock with
+`E_SCREEN_ORIENTATION_TIMEOUT`. A request outside the manifest or a
+superseded lock rejects with `E_SCREEN_ORIENTATION_UNSUPPORTED`. Without
+an active window, reads and requests reject with
+`E_SCREEN_ORIENTATION_SCENE`. Unlock restores the manifest setting and
+returns the current orientation. Subscribe to follow later changes.
 
 On web, primary portrait and landscape map to portrait and
 landscape left, secondary values to the upside-down and right variants,

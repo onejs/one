@@ -75,11 +75,13 @@ one test --target ios --device <UDID> --app './build-ios-sim/My App.app'
 
 ## Release to a device or the App Store
 
-`one release ios` builds the device app, then signs it for one step. Set `native.app.ios.teamId` (or pass `--team-id`) and give each upload a new `--build-number`:
+`one release ios` builds and signs the device app. Set `native.app.ios.teamId` (or pass `--team-id`) for archives and uploads. Give each upload a new `--build-number`.
+
+For direct installation and `one dev --target ios`, One searches `~/Library/Developer/Xcode/UserData/Provisioning Profiles` and `~/Library/MobileDevice/Provisioning Profiles` for an unexpired development profile covering the device, bundle ID and configured team. An exact app ID takes precedence over a wildcard, then the latest expiry wins. One uses the profile’s team if you omit it. Override the choice with `--provisioning-profile <file>`.
 
 ```bash
 # install on a paired iPhone with a development profile
-one release ios --build-number 1 --install-device <UDID> --provisioning-profile ./dev.mobileprovision
+one release ios --build-number 1 --install-device <UDID>
 
 # archive, or archive and export an App Store package
 one release ios --build-number 12 --archive-only
