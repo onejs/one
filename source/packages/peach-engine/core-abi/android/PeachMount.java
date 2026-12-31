@@ -11,6 +11,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.RectF;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
@@ -1907,8 +1908,8 @@ public final class PeachMount {
     if (followedScroll != null && followedScroll.handle == node) return;
     Node mounted = nodes.get(node);
     if (mounted == null) return;
-    // layout can clamp the old offset before pre-draw applies the page's new one
-    if (mounted.cssScroll != 0 && mounted.pendingInitialScroll && mounted.view.isInLayout()) return;
+    // pre-draw puts the view at the page's new offset, so one it passes on the way is never the page's
+    if (mounted.cssScroll != 0 && mounted.pendingInitialScroll) return;
     if (mounted.sideways != null) {
       x = mounted.sideways.getScrollX();
       y = mounted.view.getScrollY();
@@ -2752,7 +2753,7 @@ public final class PeachMount {
 
   private void node(long handle, long parentHandle, int kind, boolean horizontal, int cssScroll,
                     int accessibility, boolean accessibilityChanged, int interfaceStyle,
-                    double x, double y, double width, double height, float opacity,
+                    double x, double y, double width, double height, float opacity, float[] ink,
                     int background, int foreground, float fontSize, int fontWeight, boolean clips,
                     int image, boolean pixelated, boolean imageRepeat, float[] imageRects,
                     float[] transform, long backgroundRevision,
@@ -2962,8 +2963,14 @@ public final class PeachMount {
         ((PeachPopup) parent.view).scheduleLayout();
     }
     applyTransform(node, transform);
-    view.setAlpha(opacity);
-    boolean styledBackground = radii != null || backgroundRevision != 0
+    // android fades a view through a layer the size of its box, so one that paints past it fades itself
+    RectF faded = null;
+    if (ink != null && view instanceof PeachBackground.Content
+        && (ink[0] < 0 || ink[1] < 0 || ink[2] > width || ink[3] > height))
+      faded = new RectF((float) Math.floor(ink[0] * metrics.density) - 1, (float) Math.floor(ink[1] * metrics.density) - 1,
+          (float) Math.ceil(ink[2] * metrics.density) + 1, (float) Math.ceil(ink[3] * metrics.density) + 1);
+    view.setAlpha(faded == null ? opacity : 1);
+    boolean styledBackground = faded != null || radii != null || backgroundRevision != 0
         || (outlineWidth > 0 && Color.alpha(outlineColor) > 0);
     if (publishedDensity != metrics.density) node.background = null;
     boolean revChanged = backgroundRevision != node.backgroundRevision;
@@ -3000,6 +3007,7 @@ public final class PeachMount {
     }
     if (node.background != null) {
       node.background.setColor(background);
+      node.background.setFade(faded, opacity);
       if (node.background.setRadii(radii, metrics.density) && (clips || view instanceof PictureView))
         view.invalidateOutline();
       node.background.setOutline(outlineWidth * metrics.density, outlineOffset * metrics.density,

@@ -1,15 +1,12 @@
 ---
 title: Database
-description: SQLite on iOS and macOS, plus named key-value stores that also work on web
+description: SQLite on iOS, macOS and Android, plus named key-value stores on web
 ---
 
-`one/database` opens SQLite databases on iOS and macOS. It ships inside
-`one` as a native SQLite build, with synchronous queries for small reads and
-an asynchronous connection that runs queries off the JavaScript thread. Use
-it for local data you query: a message cache, an offline queue, a sync
-store. Its methods match `bun:sqlite`, and in server code running on Bun
-`one/database` is `bun:sqlite`'s `Database`. The default Android host has no
-SQLite yet.
+`one/database` opens SQLite databases on iOS, macOS and Android. Use it for
+local data such as a message cache or an offline queue. The synchronous
+methods match `bun:sqlite`. On a Bun server, the constructor is Bun's own
+`Database`.
 
 For a few named string values, `Database.openKeyValue` gives a small
 store with the same API on every platform, web included. For one app-wide
@@ -49,7 +46,7 @@ SQL text; `prepare(sql)` returns a fresh one. A statement's `all`, `get`,
 as one object of named values.
 
 **Threads.** The `Database` connection runs every query on the JavaScript
-thread, which suits small reads during render. `await Database.openAsync(path)`
+thread. On iOS and macOS, `await Database.openAsync(path)`
 opens a second kind of connection whose methods return promises and run on
 the connection's own thread, so long queries never block the UI. Its
 statements add `iterateValues`, which streams rows in chunks, and `runBatch`,
@@ -62,9 +59,7 @@ the same name later reads what earlier connections wrote. On web each name is
 a prefix in `localStorage` instead, with the same methods and the same
 argument checks.
 
-**Web and Android.** `new Database()` throws on web and in the default
-Android host, which has no SQLite yet. `openKeyValue` works on both, with
-the `localStorage` store described above.
+**Web.** `new Database()` throws. Use `openKeyValue` for string values.
 
 ## API reference
 
@@ -129,8 +124,8 @@ row or `null`, `values` rows as arrays, `run` the `changes` and
 
 | | iOS and macOS | Android | Web |
 | --- | --- | --- | --- |
-| SQLite | Built in | Throws | Throws |
-| Key-value store | One file per name | `localStorage` | `localStorage` |
+| SQLite | Sync and async | Sync | Throws |
+| Key-value store | One file per name | One file per name | `localStorage` |
 
 ## Limits and gotchas
 

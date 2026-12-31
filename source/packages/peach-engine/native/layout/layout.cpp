@@ -1944,6 +1944,32 @@ struct MatchFollower {
 std::unordered_map<int32_t, MatchFollower> gMatchFollowers;
 // the matched views each departing view still moves, by the departing view's slot
 std::unordered_map<int32_t, std::vector<int32_t>> gDepartingMatches;
+// a leaving view rides the animated sizes and paddings already running when it was removed. it
+// holds still in its host when its stack jumps, recenters or starts moving later (RAN iOS 27.0)
+using Move = std::array<double, 2>;
+// a place in one of the stacks around a leaving view: at rest, and as last drawn
+struct Departure {
+  int32_t slot;
+  Move rest{NAN, NAN}, drawn{NAN, NAN}, ahead{NAN, NAN};
+};
+// the leaving views, each with its places from the inside out
+std::unordered_map<int32_t, std::vector<Departure>> gDepartures;
+// views with an animated dimension on them, and on or inside them, by the oldest one's commit
+std::unordered_map<int32_t, uint64_t> gAnimated, gMovers;
+
+Move contentOrigin(int32_t slot) {
+  using namespace peach_swift;
+  const auto& node = gSwift.read(slot);
+  const auto axis = [](float outer, float align, float before, float after) {
+    before = std::isnan(before) ? 0 : before;
+    after = std::isnan(after) ? 0 : after;
+    if (std::isnan(outer)) return double(before);
+    return before + double(outer - before - after) * (align >= 0 ? align : 0.5);
+  };
+  return {axis(node.frame.width, node.params[kFrameAlignX], node.padding.leading, node.padding.trailing),
+          axis(node.frame.height, node.params[kFrameAlignY], node.padding.top, node.padding.bottom)};
+}
+
 // swiftui stacks draw no layer of their own, so moving one moves its children within the host
 bool layerlessSwift(int32_t slot) {
   using namespace peach_swift;
@@ -6403,6 +6429,9 @@ void peach_layout_node_free(int32_t slot) {
   gTextMeasures[slot] = TextMeasure{};
   gPortals.erase(slot);
   gTransitionRoots.erase(slot);
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  gDepartures.erase(slot);
+#endif
   if ((gVerticalGuides[slot].flags >> 3) & 3)
     std::erase(gVerticalRows, slot);
   gVerticalGuides[slot] = VerticalGuide{};
@@ -6968,6 +6997,11 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_apply(int32_t slot) {
   if (binding.retainFrame && !retained) {
     binding.hasFrame = false;
     gTransitionRoots.insert(slot);
+#ifndef PEACH_NO_SWIFT_LAYOUT
+    gDepartures.insert_or_assign(slot, std::vector<Departure>{});
+  } else if (!binding.retainFrame && retained) {
+    gDepartures.erase(slot);
+#endif
   }
   YGNodeRef owner = YGNodeGetOwner(node);
   const bool wasHidden = YGNodeStyleGetDisplay(node) == YGDisplayNone;
@@ -7681,6 +7715,67 @@ static bool holdsPlacedView(const facebook::yoga::Node* node) {
 }
 #endif
 
+#ifndef PEACH_NO_SWIFT_LAYOUT
+static void findMovers() {
+  gAnimated.clear();
+  gMovers.clear();
+  if (gDepartures.empty()) return;
+  peach_swift_animation::eachDimension([](peach_node view, uint64_t started) {
+    const int32_t slot = peach_core_txn::sceneNodeTable()->resolve(view);
+    if (slot < 0 || !gNodes[slot]) return;
+    const auto oldest = [started](auto& found, int32_t at) {
+      auto& commit = found.try_emplace(at, started).first->second;
+      commit = std::min(commit, started);
+    };
+    oldest(gAnimated, slot);
+    for (auto* at = gNodes[slot]; at; at = YGNodeGetOwner(at)) oldest(gMovers, slotOf(at));
+  });
+}
+
+// how far the animations carry a leaving view this pass
+static Move carried(int32_t slot, bool model) {
+  const auto departure = gDepartures.find(slot);
+  if (departure == gDepartures.end() || gWalk.size() < 2) return {};
+  auto& places = departure->second;
+  const uint64_t left = peach_swift_animation::leftAt(peach_core_txn::sceneNodeTable()->handle(slot));
+  const auto running = [left](const auto& found, size_t index) {
+    const auto entry = found.find(slotOf(gWalk[index].node));
+    return entry != found.end() && entry->second <= left;
+  };
+  Move by{};
+  // `now` is a place inside the stack at `inside`
+  const auto step = [&](size_t level, int32_t placed, size_t inside, const Move& now) {
+    if (level < places.size() && places[level].slot != placed) places.resize(level);
+    if (level == places.size()) places.push_back({placed});
+    auto& place = places[level];
+    if (model || !peach_swift_animation::presentsLayout()) place.rest = now;
+    if (model) return;
+    // an animated ancestor offers everything inside it a new size
+    bool rides = running(gMovers, inside);
+    for (size_t above = inside; !rides && above > 0;) rides = running(gAnimated, --above);
+    for (size_t axis = 0; axis < 2; ++axis) {
+      // a step moves the drawing and its lead on the rest place alike. a jump moves only the
+      // drawing and a new target only the lead, so the smaller one is the step
+      const double lead = now[axis] - place.rest[axis];
+      const double moved = now[axis] - place.drawn[axis], gained = lead - place.ahead[axis];
+      if (rides && !std::isnan(moved) && !std::isnan(gained))
+        by[axis] += std::abs(moved) < std::abs(gained) ? moved : gained;
+      place.drawn[axis] = now[axis];
+      place.ahead[axis] = lead;
+    }
+  };
+  size_t at = gWalk.size() - 2, level = 0;
+  const int32_t owner = slotOf(gWalk[at].node);
+  step(level++, -1, at, contentOrigin(owner));
+  for (; at > 0 && layerlessSwift(slotOf(gWalk[at].node)); --at) {
+    const int32_t stack = slotOf(gWalk[at].node);
+    const double* old = peach_scene::scene_doubles + stack * peach_scene::kF64Stride;
+    step(level++, stack, at - 1, {old[0] + gWalk[at].dx - gWalk[at - 1].dx, old[1] + gWalk[at].dy - gWalk[at - 1].dy});
+  }
+  return by;
+}
+#endif
+
 // walks the tree under root in pre-order and records every node whose layout
 // the engine must read: fresh and forced nodes and those Yoga gave a new
 // layout. a node inside a display:none subtree reads as zero, which is the
@@ -7715,6 +7810,7 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
   // a cached stack can move without laying out its children. visit the paths to
   // the drawings it left in place, including the pass that settles the stack.
   for (int32_t slot : gTransitionRoots) peach_layout_force(slot);
+  findMovers();
 #endif
   gReadingBack = true;
   gWalk.push_back({root, 0, false, false});
@@ -7734,6 +7830,11 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
       // a detached native view keeps its published frames until reattached, at its place in the
       // host while the stacks it left move
       if (gBindings[slot].retainFrame) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+        const auto by = carried(slot, model);
+        frame.dx -= by[0];
+        frame.dy -= by[1];
+#endif
         if (frame.dx != 0 || frame.dy != 0) {
           const double* old = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
           gCommits.push_back(

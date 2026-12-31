@@ -7,7 +7,8 @@ description: Sidebar, content, and detail columns from one layout, with UISplitV
 optional content column, and a detail stack. On iPad it is a native
 `UISplitViewController`, on macOS a native split view, and on the web a
 column layout. In a compact window it collapses to a single stack, so the
-same routes push and pop on a phone.
+same routes push and pop on a phone. Folding or resizing keeps the
+sidebar mounted on iOS, with its scroll position and state.
 
 ## Usage
 
@@ -23,18 +24,17 @@ export default function Layout() {
 ```
 
 Links from the sidebar or content column replace the detail column instead of
-pushing over the sidebar. `useSplit()` returns the stack controls plus the
-column state:
+pushing over the sidebar. `useScreen().split` holds the column state:
 
 ```tsx fileName=app/index.tsx
-import { Link, useSplit } from 'one'
+import { Link, useScreen } from 'one'
 
 export default function Sidebar() {
-  const split = useSplit()
+  const { split } = useScreen()
   return (
     <nav>
       <Link href="/inbox">Inbox</Link>
-      {!split.collapsed && (
+      {split && !split.collapsed && (
         <button type="button" onClick={split.toggleSidebar}>
           Hide sidebar
         </button>
@@ -52,14 +52,15 @@ export default function Sidebar() {
 | `content` | `string` | Route shown in the middle column. Omit it for two columns. |
 | `sidebarWidth` | `{ min?: number; ideal: number; max?: number }` | Sidebar width in points. |
 | `defaultColumnVisibility` | `'automatic' \| 'all' \| 'doubleColumn' \| 'detailOnly'` | Initial visible columns. |
-| `columnVisibility` | same as above | Controlled visible columns. |
+| `columnVisibility` | same as above | Controlled visible columns. On iOS the system's sidebar button is left out, so add your own to a column's toolbar. |
 | `onColumnVisibilityChange` | `(visibility) => void` | Called when the visible columns change. |
 | `preferredCompactColumn` | `'sidebar' \| 'content' \| 'detail'` | Column shown first when collapsed. Defaults to `sidebar`. |
 
 `Split` also takes the props every layout navigator takes, such as
-`initialRouteName` and `screenOptions`.
+`initialRouteName` and `screenOptions`. `Split.Screen` and `screenOptions` take the
+[`<Stack />`](/docs/components-Stack) options, since the detail column is a native stack.
 
-## useSplit
+## useScreen().split
 
 | Field | Description |
 | --- | --- |

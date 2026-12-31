@@ -30,9 +30,10 @@ bool projectionMatchesTree(int slot, bool insideDamageSubtree) {
     return false;
 }
 
-bool subtreeProjectionMatchesTree(int root) {
+template<class Predicate>
+static bool descendantsMatch(int root, Predicate matches) {
     for (int at = ints(root)[kFirstChild]; at >= 0;) {
-        if (!projectionMatchesTree(at, true)) return false;
+        if (!matches(at)) return false;
         if (const int child = ints(at)[kFirstChild]; child >= 0) {
             at = child;
             continue;
@@ -41,6 +42,33 @@ bool subtreeProjectionMatchesTree(int root) {
         at = at == root ? -1 : ints(at)[kNextSibling];
     }
     return true;
+}
+
+bool subtreeProjectionMatchesTree(int root) {
+    return descendantsMatch(root, [](int at) { return projectionMatchesTree(at, true); });
+}
+
+// perf: mounting a hidden tab used to repaint the visible screen. an
+// independently drawn descendant can still paint outside the hidden branch.
+static bool confinedToHiddenBranch(int slot, int hidden) {
+    using namespace peach_paint;
+    if (liveMirrorStyleCount) return false;
+    const auto confined = [hidden](int at) {
+        const auto& node = nodeFacts(at);
+        const int flags = ints(at)[kFlags];
+        if ((flags & (kPortalView | kPortalHost | kSourceLayerProjection | kMaskSlot)) ||
+            (node.flags & (kNodeLiveCapture | kNodePromoted | kNodeExternalPaint | kNodeLayoutAnimation)) ||
+            isPortalNodeKind(node.kind)) return false;
+        if (!(flags & kHoisted)) return true;
+        const int host = cssPaintParent(at);
+        if (host < 0) return false;
+        for (int p = parentSlot(at); p >= 0 && p != hidden; p = parentSlot(p))
+            if (p == host) return true;
+        return host == hidden;
+    };
+    for (int at = slot; at != hidden; at = parentSlot(at))
+        if (!confined(at)) return false;
+    return descendantsMatch(slot, confined);
 }
 
 bool axisAlignedViewTransform(int slot, double zoom) {
@@ -139,6 +167,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
             projectionSafe &= axisAlignedViewTransform(parent, zoom);
         }
         if (covered(parent)) return paintDamageOutput.data();
+        if ((pf.flags & kNodeHidden) && coveredActive && confinedToHiddenBranch(slot, parent))
+            return paintDamageOutput.data();
     }
     bool projected = false;
     if (projectionSafe && (target != slot || anchor) && node.kind != paintField("portal-view")) {
@@ -689,7 +719,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
     auto& retained = a.bases[level - 1];
     const bool fresh = owned && a.clip.has && !a.adopting && a.based && !retained.image;
     const bool whole = !a.clip.has || a.adopting || fresh;
-    sk_sp<SkImage> base = retained.image;
+    sk_sp<SkImage> base = std::move(retained.image);
     // what differs from the base this replaces, null for all of it
     SkIRect painted = SkIRect::MakeEmpty();
     const SkIRect* changed = nullptr;
@@ -714,6 +744,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
 #ifdef SK_GRAPHITE
         retained.target.reset();
 #endif
+        // perf: let Graphite reuse the old full-screen texture for the moving sheet's next base.
+        base.reset();
         base = peach_surface_snapshot::snapshot(surface);
     } else if (repainted && disjointLevel0) {
         SkSurface* next = nullptr;

@@ -35,7 +35,7 @@ A plain press navigates: it pushes a new screen unless the destination is alread
 | `onClick` | `(event) => void` | Runs before navigation. `event.preventDefault()` cancels it. |
 | `disabled` | `boolean` | Web: sets `aria-disabled` and ignores clicks. |
 | `mask` | `Href` | Web only: the URL shown in the address bar instead of `href`. |
-| `prefetch` | `boolean` | Web only: `false` opts this link out of prefetching. |
+| `prefetch` | `boolean \| 'code'` | On web, `'code'` fetches the page code and styles without its data. Use `false` to skip prefetching. |
 | `scroll` | `boolean` | Web only: `false` keeps the scroll position after navigating. |
 
 On web, every other `<a>` prop (`className`, `style`, `target`, `rel`, `download`, `aria-*`) passes through to the anchor. On native, `style` takes text styles.
@@ -54,6 +54,15 @@ On web, One prefetches the route module and loader data of same-origin links bef
 | `false` | Nothing |
 
 This applies to every `<a href>` on the page, not only `<Link>`. Links with a `target` other than `_self`, `download`, `rel="external"`, or `prefetch={false}` are skipped.
+
+For a list of items that share a page, use `prefetch="code"` to download its code and styles once. One waits until you open an item to request its loader data. This uses the site's trigger and skips the download when the browser reports that data saver is on.
+
+```tsx
+<nav>
+  <Link href="/items/1" prefetch="code">First item</Link>
+  <Link href="/items/2" prefetch="code">Second item</Link>
+</nav>
+```
 
 A route is ready once its code, loader data and stylesheets have loaded, from a prefetch or an earlier visit. Prefetching downloads a route's stylesheets without applying them. A press on a ready route commits during the press, so the next screen paints on the next frame. A press on a route that isn't ready keeps the current screen until the route loads.
 

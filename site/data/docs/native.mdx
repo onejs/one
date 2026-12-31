@@ -37,16 +37,18 @@ import { LiveActivities, Widgets, WidgetUI } from 'one/widgets'
 | `One.LocalAuthentication` | Unavailable | Face ID / Touch ID | Touch ID | BiometricPrompt (API 30+) | Unavailable |
 | `One.LanguageModel` | Unavailable | Foundation Models (iOS 26+) | Foundation Models (macOS 26+) | Gemini Nano via AICore | Unavailable |
 | `one/database` (SQLite) | Key-value stores only | Sync + `openAsync` worker | Sync + `openAsync` worker | Key-value stores only | Missing |
-| `One.Updates` (OTA) | Not applicable | Signed JS + asset updates | Disabled | Disabled | Not applicable |
+| `One.Updates` (OTA) | Not applicable | Signed JS + asset updates | Disabled | Signed JS + asset updates | Not applicable |
 | Native routes (`.swift` / `.kt`) | TypeScript routes | SwiftUI `.swift` routes | SwiftUI `.swift` routes | Compose `.kt` routes | TypeScript routes |
 
 For a view that runs only on iOS or Android, place the code in the matching platform file. On iOS, keep `one/ios/*` SDK imports out of shared modules so the build links only the frameworks your app uses. Configure OS permissions and entitlements under `native.app` in `one.config.ts`.
 
-`UI.Glass` takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint` and `skin` on every platform. iOS 26 and later draw SwiftUI glass in that variant (a regular or thin material on earlier iOS). macOS draws an `NSGlassEffectView`, which ignores `variant` and `tint`. Android fills it with Material 3 `surfaceContainer`. The web, Linux and Windows draw a backdrop blur with `tint` as its color. Its corners follow the style's `borderRadius`. For SwiftUI's own glass options on iOS, use `iOS.GlassEffect`. For a glass button on macOS, use `macOS.Button` with `bezelStyle="glass"`; `borderShape` takes AppKit's `automatic`, `capsule`, `roundedRectangle` or `circle`.
+`UI.Glass` takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint`, `fallback` and `skin` on every platform. iOS 26 and later draw SwiftUI glass in that variant. macOS draws an `NSGlassEffectView`, which ignores `variant` and `tint`. Everywhere else it is clear, with `tint` as its color, and `fallback` takes an element to draw behind the children, such as `<UI.Blur />`. Its corners follow the style's `borderRadius`. For SwiftUI's own glass options on iOS, use `iOS.GlassEffect`. For a glass button on macOS, use `macOS.Button` with `bezelStyle="glass"`; `borderShape` takes AppKit's `automatic`, `capsule`, `roundedRectangle` or `circle`.
 
 ## macOS SDK bindings
 
 Use a `.macos.tsx` file to import generated Apple frameworks. AppKit calls that require the main actor return promises. Configure the native view during setup, then pass its handle to `macOS.AppKitView`. One lays out the view using `style`. AppKit manages its contents and interaction.
+
+Generated members keep Swift's base names. When several Swift declarations share a base name, the generated name appends the argument labels, so `init(frame:configuration:)` becomes `WKWebView.initFrameConfiguration(frame, configuration)`. Search the generated declarations in `.one/types/packages/one/native/apple/sdk/<platform>-types/<Framework>.d.ts`, whose comments show the Swift declarations, for the Swift name you know. Check `one/ui`, `one/macos` and `one/ios` for a ready-made component before building a view from SDK calls.
 
 ```tsx GlassView.macos.tsx
 import { macOS } from 'one/macos'
@@ -188,7 +190,7 @@ export async function showExportReady() {
 
 ## Camera, photos, and files
 
-Use `One.ImagePicker` and `One.DocumentPicker`. Call `One.ImagePicker.launchLibrary()` for media and `One.DocumentPicker.getDocument()` for files. Canceled pickers resolve to `{ canceled: true, assets: null }`. Successful native picks return cached file URLs.
+Use `One.ImagePicker` and `One.DocumentPicker`. Call `One.ImagePicker.launchLibrary()` for media and `One.DocumentPicker.getDocument()` for files, or `One.DocumentPicker.getDirectory()` for a folder on macOS. Canceled pickers resolve to `{ canceled: true, assets: null }`. Successful native picks return cached file URLs.
 
 Set `native.app.imagePicker.camera` to the camera usage description before calling `requestCameraPermissions()` and `launchCamera()`.
 
@@ -285,9 +287,55 @@ export async function rankMatches(items: { id: string; text: string }[], query: 
 
 Parameters and return values must be serializable (`structuredClone`), and the body may reference only local variables, parameters, worker globals (`fetch`, `crypto`, `URL`, `TextEncoder`, etc.), and static imports from worker-safe modules. See [Background Computation](/native/background-computation) for the full compiler rules and concurrency patterns with `startTransition`.
 
+## Errors
+
+One's own APIs throw a `One.Error`, which has a typed `code` and, when the system gave an original error, a `cause`. Failures an app usually handles have a class of their own on the API that throws them, so check them with `instanceof`.
+
+```ts fileName=lib/restore.ts
+import { One } from 'one'
+
+export async function restore() {
+  try {
+    const { status } = await One.Purchases.sync()
+    return status
+  } catch (error) {
+    if (error instanceof One.Purchases.ConnectionError) return 'offline'
+    if (error instanceof One.Error) console.error(error.code, error.message)
+    throw error
+  }
+}
+```
+
+| API | Classes |
+| --- | --- |
+| `One.Audio` | `PermissionError`, `BusyError` |
+| `One.Browser` | `BlockedError` |
+| `One.Contacts`, `One.PhotoLibrary` | `PermissionError`, `NotFoundError` |
+| `One.FileSystem` | `NotFoundError`, `ExistsError`, `PermissionError` |
+| `One.ImagePicker`, `One.Motion`, `One.Notifications` | `PermissionError` |
+| `One.LocalAuthentication` | `LockoutError`, `NotEnrolledError`, `PasscodeNotSetError` |
+| `One.Location` | `PermissionError`, `UnavailableError` |
+| `One.ProtectedStore` | `CancelledError`, `AuthenticationError`, `NotFoundError`, `ExistsError` |
+| `One.Purchases` | `ConnectionError` |
+
+Closing a picker, a sign in or a purchase sheet is an answer, not a failure. Those calls resolve and say so in what they return, such as `status: 'cancelled'`.
+
+## Uncaught errors
+
+On iOS and Android, an error a handler, timer or promise leaves uncaught reaches `globalThis` as it does in a browser. Errors arrive as an `error` event, an `ErrorEvent` whose `error` holds what was thrown. Unhandled rejections arrive as an `unhandledrejection` event, a `PromiseRejectionEvent` with `promise` and `reason`. So `globalThis.addEventListener('error', …)` reports crashes from every platform, and crash reporters that listen for these events work unchanged. Calling `preventDefault()` keeps the error out of the device log.
+
+```ts
+globalThis.addEventListener('error', (event) => {
+  if (event instanceof ErrorEvent) report(event.error)
+})
+globalThis.addEventListener('unhandledrejection', (event) => {
+  report((event as PromiseRejectionEvent).reason)
+})
+```
+
 ## Over-the-air updates
 
-Publish signed updates for iOS release builds from your static host or CDN. One matches the runtime version and bundle ID, verifies the signed manifest and downloads the asset for the installed binary. Pass the binary’s module contract to keep unchanged modules compiled. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](/docs/guides-ota-updates) and the [Updates API reference](/native/updates).
+Publish signed updates for iOS and Android release builds from your static host or CDN. One matches the runtime version and application ID, verifies the signed manifest, and downloads the update for the installed binary. On iOS, pass the binary’s module contract to keep unchanged modules compiled. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](/docs/guides-ota-updates) and the [Updates API reference](/native/updates).
 
 ## Build targets
 
@@ -296,7 +344,8 @@ Publish signed updates for iOS release builds from your static host or CDN. One 
 | Web | `one dev`, `one build`, `one serve`, and `one export`. |
 | iOS device and simulator | On an Apple Silicon Mac with Xcode, run `one build --target ios` or `--target ios-simulator`. Device builds also require signing. |
 | macOS | On an Apple Silicon Mac, run `one build --target macos`. |
-| Android (preview) | On Linux x86_64, run `one build --target android` for an ARM64 APK, or `--target android-x86_64` for an x86_64 emulator APK. |
+| Android | On Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, `one dev --target android` runs the app on a phone or emulator, and `one build --target android` writes an ARM64 APK (`--target android-x86_64` for an x86_64 emulator). See [Android apps](/docs/guides-android-native). |
 | Linux x86_64 | Run `one build --target linux` to use the pinned compiler and GTK runtime. It writes the app bundle beside the prebuilt GTK host and a `run` launcher. The app runs in a Wayland session with the viewporter protocol and a Vulkan driver, and needs GTK 4 (4.12 or newer), libadwaita (1.4 or newer), WebKitGTK 6.0, VTE for GTK 4, libsecret, Fontconfig and GStreamer. Flatpak builds use the matching GNOME SDK. |
+| Windows x64 | Run `one dev --target windows` to open a WinUI window that reloads on edits. `one build --target windows` writes the app beside the prebuilt host in a self-contained folder. Use [one test](/docs/testing) to drive the executable. |
 
-An iOS build links a privacy framework only for a service the app uses. When it links one whose usage description the app did not set, the build adds a short description naming what the permission allows. Set the matching `native.app` field to write your own. App Store archives need `app.icon`. The archive step stops before signing when the app has no icon, lacks a usage description, or embeds a framework or extension whose `Info.plist` App Store Connect would reject.
+An iOS build links a privacy framework only for a service the app uses. When it links one whose usage description the app did not set, the build adds a short description naming what the permission allows. Set the matching `native.app` field to write your own. App Store archives, Mac App Store builds and signed Android releases need `app.icon`, since an app without one shows the One icon. The archive step stops before signing when the app has no icon, lacks a usage description, or embeds a framework or extension whose `Info.plist` App Store Connect would reject.

@@ -515,7 +515,10 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         offsets.insert(offsets.end(), {double(node->tag), scrollPosition.x, scrollPosition.y});
       }
     }
-    const int32_t laneFlags = integers[peach_scene::kFlags] & ~kRealmFlags;
+    // perf: the receiver derives hoisting from stacking and css paint parents.
+    // echoing those bits repaints an entire stacking host on first display.
+    const int32_t laneFlags = integers[peach_scene::kFlags] &
+        ~(kRealmFlags | peach_scene::kHoisted | peach_scene::kHoistHost);
     const double ownOpacity = source.ownOpacity ? source.ownOpacity(slot) : NAN;
     const double laneOpacity = std::isfinite(ownOpacity) ? ownOpacity : lanes[peach_scene::kOpacity];
     const double laneShadowOpacity = lanes[peach_scene::kShadowOpacity];

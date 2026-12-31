@@ -5721,7 +5721,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         auto& owners = _placementOwners[child.handle];
         if (!owners) owners = [NSHashTable weakObjectsHashTable];
         [owners addObject:container];
-        [_safeAreas[@(child.handle)] bindSize];
+        // a popover is sized by its content, so the content never takes the popover's size
+        if (![container isKindOfClass:PeachPopover.class]) [_safeAreas[@(child.handle)] bindSize];
       }
     }
   }

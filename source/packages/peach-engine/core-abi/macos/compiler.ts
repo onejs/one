@@ -77,6 +77,10 @@ export function macCoreCompiler(
   }
 }
 
+let sdkJobs:
+  | ReturnType<typeof import('../../../../src/helpers/mapLimit').createLimiter>
+  | undefined
+
 function macSdkCompiler(
   runtime: string,
   installedFacades?: ReadonlyMap<string, string>,
@@ -102,9 +106,16 @@ function macSdkCompiler(
           if (!file) throw new Error(`The installed One runtime is missing: ${framework}`)
           return { contents: await readFile(file, 'utf8'), loader: 'ts' }
         }
-        const { readSdkFacade } =
-          await import('../../../one-v3/native/apple/sdk-generator/app')
-        return { contents: await readSdkFacade(framework, 'macos'), loader: 'ts' }
+        const [{ readSdkFacade }, { createLimiter }, { nativeBuildJobs }] =
+          await Promise.all([
+            import('../../../one-v3/native/apple/sdk-generator/app'),
+            import('../../../../src/helpers/mapLimit'),
+            import('../closure/objectCompiler'),
+          ])
+        // perf: a cold workspace started twelve Swift compilers on a three-core grant.
+        sdkJobs ??= createLimiter(nativeBuildJobs())
+        const contents = await sdkJobs(() => readSdkFacade(framework, 'macos'))
+        return { contents, loader: 'ts' }
       },
     },
   }

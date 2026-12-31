@@ -5,6 +5,7 @@
 #import "PeachSimulatorTestSession.h"
 #include "../peach_core_dom_text.h"
 #include "../peach_core_focus.h"
+#include <cstring>
 #include <vector>
 
 static CGFloat peachMultilineBottomOffset(UITextView* view, UIEdgeInsets inset) {
@@ -1007,8 +1008,25 @@ static BOOL PeachSystemFillsIn(const peach_container::TextControl& spec) {
   const auto kind = !text.length ? PEACH_DOM_EDIT_BACKSPACE :
     (_view && [text isEqualToString:@"\n"]) ? PEACH_DOM_EDIT_NEWLINE : PEACH_DOM_EDIT_INSERT;
   const auto data = utf16(text);
-  if (!peach_dom_text_will_edit(_core, _node, range.location, NSMaxRange(range), kind, data.data(), data.size()))
+  NSString* before = [[self text] copy];
+  if (!peach_dom_text_will_edit(_core, _node, range.location, NSMaxRange(range), kind, data.data(), data.size())) {
+    NSString* after = [[self text] copy];
+    uint32_t header[4];
+    std::vector<uint8_t> field(peach_dom_text(_core, _node, PEACH_DOM_TEXT_READ, nullptr, 0, nullptr, 0));
+    if ([before isEqualToString:after] || field.size() < sizeof(header)) return NO;
+    peach_dom_text(_core, _node, PEACH_DOM_TEXT_READ, nullptr, 0, field.data(), field.size());
+    std::memcpy(header, field.data(), sizeof(header));
+    const uint32_t start = header[1], end = header[2];
+    // the core cut the text to maxLength and set it itself. a refused paste then puts the caret back where it
+    // began, so the core's caret goes in once the paste is over
+    __weak PeachTextarea* weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      PeachTextarea* owner = weak;
+      if (owner && [[owner text] isEqualToString:after])
+        [owner applySelectionStart:start end:end deferKeyboardSync:owner->_view != nil];
+    });
     return NO;
+  }
   _editKind = kind;
   _replacement = kind == PEACH_DOM_EDIT_INSERT ? text : nil;
   return YES;

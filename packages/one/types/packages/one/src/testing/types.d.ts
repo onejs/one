@@ -166,7 +166,13 @@ export type TestCase = {
 export type Expectation = {
     toBe(expected: unknown): void;
     toEqual(expected: unknown): void;
-    toExist(): Promise<void>;
-    toHaveCount(expected: number): Promise<void>;
-    toHaveText(expected: string): Promise<void>;
+    toExist(options?: {
+        timeoutMs?: number;
+    }): Promise<void>;
+    toHaveCount(expected: number, options?: {
+        timeoutMs?: number;
+    }): Promise<void>;
+    toHaveText(expected: string, options?: {
+        timeoutMs?: number;
+    }): Promise<void>;
 };

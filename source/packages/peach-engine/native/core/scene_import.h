@@ -34,6 +34,7 @@ struct ImportedRecord {
   uint8_t unchanged : 1 = 0;
   uint8_t positionOnly : 1 = 0;
   uint8_t layerMotionOnly : 1 = 0;
+  uint8_t awaitingPixels : 1 = 0;
   uint8_t samePaintProps : 2 = 0;  // 0 unknown, 1 different, 2 identical
 };
 
@@ -76,6 +77,7 @@ class SceneImports {
     std::vector<int> positionMoves;
   };
   using Observe = void (*)(void* user, Changes changes);
+  static constexpr int kAwaitingPixels = 3;
   using ClassifyLayerMotion = int (*)(void* user, int slot, uint16_t type,
                                       const uint8_t* bytes, uint32_t length);
   using ApplyFreshBatch = size_t (*)(void* user, const ImportedRecord* records, size_t count,
@@ -91,6 +93,7 @@ class SceneImports {
   static constexpr uint32_t kFastDirectValidate = 1u << 7;
   static constexpr uint32_t kFastStripRemote = 1u << 8;
   static constexpr uint32_t kFastIncrementalFull = 1u << 9;
+  static constexpr uint32_t kNonVisualNames = 1u << 10;
   Result apply(const void* bytes, size_t length, Validate validate, Txn::Apply apply, void* user,
                Observe observe = nullptr, const int32_t* exits = nullptr, size_t exitCount = 0,
                ClassifyLayerMotion classifyLayerMotion = nullptr, bool skipNonVisual = false,

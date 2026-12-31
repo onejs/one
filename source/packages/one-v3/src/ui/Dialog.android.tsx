@@ -2,7 +2,7 @@ import {
   presentationRecord,
   sheetRecord,
 } from '@one/runtime/android/presentation-records'
-import { NativeContainer } from '@one/runtime/ios/native-container'
+import { NativeContainerHost } from '@one/runtime/ios/native-container'
 import { NativeView } from '@one/runtime/native/view'
 import { ScrollFlag, type ScrollProps } from '@one/runtime/web/coreContract'
 import { ScrollView, type PeachInstance } from '@one/runtime/web/react-client'
@@ -123,12 +123,13 @@ function OpenAndroidViewport({
     )
   })
   return (
-    <NativeContainer
+    <NativeContainerHost
       key={sheet ? 'sheet' : dialog.presentation}
       kind={sheet ? 'androidSheet' : 'androidDOMPresentation'}
       controller={controller}
       pointerEvents="box-none"
-      style={{ position: 'absolute', width: 0, height: 0 }}
+      // its window is over the page, so no scroller around it counts or scrolls to it
+      style={{ position: 'fixed', width: 0, height: 0 }}
       onEvent={({ event, payload }) => {
         if (event === 'dismiss') {
           dialog.onIsPresentedChange(false, sheet ? 'swipe' : 'outside-press')
@@ -173,7 +174,7 @@ function OpenAndroidViewport({
           </Scope>
         </NativeView>
       )}
-    </NativeContainer>
+    </NativeContainerHost>
   )
 }
 

@@ -129,6 +129,7 @@ export function resumeHeavyCommand(
   args = process.argv.slice(1),
   cwd?: string,
   env = process.env,
+  admissionTimeout?: string,
 ) {
   const next = spawnSync(
     'tm',
@@ -140,6 +141,7 @@ export function resumeHeavyCommand(
       '--cores',
       String(cores),
       '--wait',
+      ...(admissionTimeout ? ['--wait-timeout', admissionTimeout] : []),
       '--param',
       `priority=${priority}`,
       ...(memoryMiB ? ['--param', `memory_mib=${memoryMiB}`] : []),

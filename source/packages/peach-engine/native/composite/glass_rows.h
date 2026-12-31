@@ -120,12 +120,9 @@ class GlassRows {
     }
 
     // the target pixels the material posed by `fields` can draw (left, top, right, bottom); false
-    // when it draws none. for uikit glass, also writes its pyramid downsample halo (device pixels)
-    // and required pyramid depth when requested.
+    // when it draws none. for uikit glass, also writes its sample halo and required pyramid depth.
     bool area(const GlassMaterial& material, const double* fields, const double* affine, const double* clip,
-              uint32_t width, uint32_t height, int* out, int* outHalo = nullptr, int* outDepth = nullptr) {
-        if (outHalo) *outHalo = 0;
-        if (outDepth) *outDepth = 0;
+              uint32_t width, uint32_t height, int* out, double& halo, int& depth) {
         if (!material.variable.empty()) {
             int crop[4];
             if (!poseVariable(material, fields, affine, width, height, crop)) return false;
@@ -148,25 +145,8 @@ class GlassRows {
             return out[2] > out[0] && out[3] > out[1];
         }
         GlassDraw draw;
-        if (!pose(material, fields, affine, clip, width, height, draw) ||
-            !GlassProgram<Procs>::drawnArea(draw, width, height, out))
-            return false;
-        if (outHalo || outDepth) {
-            double factor = 2.0;
-            int depth = 7;
-            if (glass_.backdropSpec(draw, factor, depth)) {
-                if (outDepth) *outDepth = depth;
-                if (outHalo) {
-                    // geometric support of kCapture + (depth - 1) kDownsample (4.43-texel radius)
-                    // plus linear sampling at the deepest level
-                    const double r = depth <= 1
-                            ? factor + 4.0
-                            : 5.5 * factor * static_cast<double>(1 << std::min(depth - 1, 10)) + 4.0;
-                    *outHalo = static_cast<int>(std::ceil(r));
-                }
-            }
-        }
-        return true;
+        return pose(material, fields, affine, clip, width, height, draw) &&
+               GlassProgram<Procs>::drawnArea(draw, width, height, out) && glass_.backdropSpec(draw, halo, depth);
     }
 
     // encodes material `ordinal` into `target`, or into `scratch` seeded from `target` in `area`
@@ -176,7 +156,7 @@ class GlassRows {
     // which `backdropSlot`'s shared pyramid captures again when `generation` moved; the encoder
     // reads it before anything later draws into it, so it needs no copy of its own; `affine` maps
     // layer pixels to target pixels (a, b, tx, c, d, ty) and `clip` bounds the draw
-    void encode(WGPUCommandEncoder encoder, size_t ordinal, size_t backdropSlot, int minDepth,
+    void encode(WGPUCommandEncoder encoder, size_t ordinal, size_t backdropSlot, const GlassExtent& extent,
                 uint64_t generation, const GlassMaterial& material,
                 const double* fields, const double* affine, const double* clip, WGPUTextureView under,
                 WGPUTexture underTexture, int underX, int underY, const GlassTarget& target,
@@ -224,7 +204,7 @@ class GlassRows {
         shift(draw.matrix, draw.clip, into);
         // the view is the caller's and lives for this encode only
         bd.under.view = under;
-        glass_.encode(encoder, into.texture, into.view, into.width, into.height, draw, bd.under, minDepth);
+        glass_.encode(encoder, into.texture, into.view, into.width, into.height, draw, bd.under, extent);
         bd.under.view = nullptr;
         if (scratch.texture && !layered) leave(encoder, scratch, target, area);
     }
@@ -398,8 +378,8 @@ class GlassRows {
             slot.under.width = w;
             slot.under.height = h;
             slot.under.generation = generation - 1;
-        }
-        if (slot.under.generation != generation) {
+            // perf: every copy replaces the interior and leaves the margin alone.
+            // clearing it only on allocation saves a pass per scroll frame.
             WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
             attachment.view = slot.captureView;
             attachment.loadOp = WGPULoadOp_Clear;
@@ -411,6 +391,8 @@ class GlassRows {
             WGPURenderPassEncoder cleared = procs_.commandEncoderBeginRenderPass(encoder, &pass);
             procs_.renderPassEncoderEnd(cleared);
             procs_.renderPassEncoderRelease(cleared);
+        }
+        if (slot.under.generation != generation) {
             WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             source.texture = under;
             source.origin = {static_cast<uint32_t>(crop[0] - underX), static_cast<uint32_t>(crop[1] - underY), 0};

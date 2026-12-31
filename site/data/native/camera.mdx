@@ -171,8 +171,11 @@ export function TintedCamera() {
 ## Record video
 
 Call `startRecording()` on your `CameraHandle` once the camera reports
-`ready`. Await `stopRecording()` to receive the file URI, duration in seconds,
-and upright width and height in pixels. On iOS and Android the file is in the
+`ready`. It resolves with the take once recording starts. Await `stopRecording()`
+or the take's `finished` to receive the file URI, duration in seconds, and
+upright width and height in pixels. `finished` also settles when the camera ends
+the take by itself, such as when the app leaves the foreground or iOS interrupts
+the camera, and a later `stopRecording()` returns the same result. On iOS and Android the file is in the
 app's cache directory; on the web it is a blob URL recorded with
 `MediaRecorder`. Recording uses the camera's own frames, so a `ShaderEffect`
 changes only the preview, not the file. On Android you can take still
@@ -181,9 +184,9 @@ pictures between recordings.
 ```ts fileName=recordClip.ts
 import type { CameraHandle } from 'one'
 
-async function recordClip(camera: CameraHandle, finished: Promise<void>) {
-  await camera.startRecording()
-  await finished
+async function recordClip(camera: CameraHandle, done: Promise<void>) {
+  const take = await camera.startRecording()
+  await Promise.race([done, take.finished])
   return camera.stopRecording()
 }
 ```
@@ -411,13 +414,25 @@ call for each result, not one for each preview frame.
     },
     {
       "name": "startRecording",
-      "type": "(options?: CameraRecordingOptions) => Promise<void>",
-      "description": "Start recording video. Audio defaults to false."
+      "type": "(options?: CameraRecordingOptions) => Promise<CameraTake>",
+      "description": "Start recording video and return the take. Audio defaults to false."
     },
     {
       "name": "stopRecording",
       "type": "() => Promise<CameraRecording>",
       "description": "Finish recording and return the video file URI, duration, and dimensions."
+    }
+  ]}
+/>
+
+<PropsTable
+  title="CameraTake"
+  source="camera/types.ts#CameraTake"
+  data={[
+    {
+      "name": "finished",
+      "type": "Promise<CameraRecording>",
+      "description": "Settles once with the video, or rejects with a capture error, when stopRecording() or the camera ends the take."
     }
   ]}
 />

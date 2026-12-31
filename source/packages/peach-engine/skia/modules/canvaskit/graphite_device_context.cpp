@@ -539,6 +539,14 @@ public:
         return textureImage;
     }
 
+    void releaseRaster(uint32_t id) {
+        // recordings still own any textures they sample until the GPU is done.
+        for (bool mipmapped : {false, true}) {
+            auto found = fImages.find({{0, id, 0}, mipmapped});
+            if (found != fImages.end()) this->evict(found->second);
+        }
+    }
+
     void setMaxBytes(size_t maxBytes) {
         fMaxBytes = maxBytes;
         this->trim();
@@ -1745,7 +1753,10 @@ extern "C" int peach_frame_graphite_submit() {
     return (submission.submitted ? 1 : 0) | (submission.approximateMaskDraws > 0 ? 2 : 0);
 }
 
-// the queue's outstanding submissions after processing finished ones; -1 lost
+extern "C" void peach_frame_graphite_release_raster(uint32_t id) {
+    if (gFrameDevice && gFrameDevice->imageProvider) gFrameDevice->imageProvider->releaseRaster(id);
+}
+
 // uploads a cpu image before the frame that first draws it. 1 when it was not on the gpu yet
 extern "C" int peach_frame_graphite_prepare_image(const SkImage* image, bool mipmapped) {
     if (!gFrameDevice || gFrameDevice->isDeviceLost() || !image || image->isTextureBacked()) return 0;
@@ -1754,6 +1765,7 @@ extern "C" int peach_frame_graphite_prepare_image(const SkImage* image, bool mip
     return gFrameDevice->counters.imageCacheUploads != uploads;
 }
 
+// the queue's outstanding submissions after processing finished ones; -1 lost
 extern "C" int peach_frame_graphite_outstanding() {
     if (!gFrameDevice) {
         return -1;
@@ -1915,7 +1927,13 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         const wgpu::Texture dst = wgpu::Texture::Acquire(rawDst);
         int stack[3];
         int stackCount = 0;
-        if (homeIdx >= 0) stack[stackCount++] = homeIdx;
+        // perf: on tab switches the new app backing can start the stack itself.
+        // skip the full-screen clear only when no layer can sample the home deck.
+        constexpr uint32_t kClearOnly = 64u, kFlatFrame = 128u;
+        const bool appStartsStack = homeIdx >= 0 && !wantsPageArr[homeIdx] &&
+                (treeFlagsArr[homeIdx] & kClearOnly) && app1Idx >= 0 && paintedArr[app1Idx] &&
+                (treeFlagsArr[app1Idx] & kFlatFrame);
+        if (homeIdx >= 0 && !appStartsStack) stack[stackCount++] = homeIdx;
         if (app1Idx >= 0) stack[stackCount++] = app1Idx;
         if (overlayCanUnify) stack[stackCount++] = overlayIdx;
         bool hasBase = false;

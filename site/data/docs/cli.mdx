@@ -32,8 +32,8 @@ one dev [options]
 
   --root <directory>             Project root (default: current directory)
   --port <port>                  Port to listen on
-  --target <target>              Open the app on an iPhone simulator, iPhone or Mac (default: web)
-  --device <device>              Simulator or paired iPhone UDID
+  --target <target>              Open the app on an iPhone simulator, iPhone, Mac, Android device or Windows PC (default: web)
+  --device <device>              Simulator or paired iPhone UDID, or Android ADB serial
   --provisioning-profile <file>  Development provisioning profile for --target ios
 ```
 
@@ -72,7 +72,7 @@ Run `*.one.test.ts` suites authored with `one/test`. See [Testing, verification,
 one test [files...] [options]
 
   --root <directory>        Project root (default: current directory)
-  --target <target>         headless (default), web, ios, macos, android or linux
+  --target <target>         headless (default), web, ios, macos, android, linux or windows
   --platform <ios>          With the headless target, test the iOS bundle
   --runtime <directory>     An unpacked Stage runtime for headless runs
   --trace                   Capture commit traces (headless target)
@@ -80,7 +80,7 @@ one test [files...] [options]
   --fps                     Record frame rate, p95 frame time and CPU
   --json                    Print results as JSON
   --url <url>               Test a web server that is already running (web target)
-  --app <path>              An iOS or macOS .app, or an Android APK
+  --app <path>              An iOS or macOS .app, Android APK, Linux launcher or Windows executable
   --device <device>         iOS simulator UDID or Android ADB serial
   --bundle-id <identifier>  Installed bundle or application ID
   --scheme <scheme>         App URL scheme, for deep links
@@ -98,6 +98,29 @@ one verify [files...] [options]
   --json              Print results as JSON
 ```
 
+## one capture
+
+Save a PNG of a route to `.one/captures/`. The web target builds and serves the app in headless Chrome, or opens `--url` when a server is already running. The `ios` target opens the route in a development or diagnostics build on an iOS simulator, as `one test --target ios` does, and `--duration` also records an MP4. Simulator recordings hold only the frames where the screen changed.
+
+```text
+one capture [path] [options]
+
+  --root <directory>        Project root (default: current directory)
+  --target <target>         web (default) or ios
+  --duration <seconds>      Also record an MP4 for this many seconds (ios target)
+  --url <url>               Capture a web server that is already running (web target)
+  --app <path>              A built iOS simulator .app to install
+  --device <device>         iOS simulator UDID
+  --bundle-id <identifier>  Installed bundle or application ID
+  --scheme <scheme>         App URL scheme, for deep links
+  --json                    Print the capture as JSON
+```
+
+```sh
+one capture /settings
+one capture /settings --target ios --app .one/native/ios-simulator/MyApp.app --device <UDID> --scheme myapp --duration 3
+```
+
 ## one build
 
 Compile a production server build to `dist/`, or a native app when `--target` names a platform. See [one build](/docs/one-build).
@@ -110,12 +133,13 @@ one build [options]
   --outdir <directory>           Output directory (default: dist, or .one/native/<target>)
   --base-path <path>             URL path prefix for web assets and routes
   --runtime <directory>          An unpacked native runtime instead of the pinned one
-  --signing-identity <name>      macOS code signing identity (default: ad hoc)
+  --signing-identity <name>      macOS code signing identity (default: ad hoc), or a Windows signing certificate
   --provisioning-profile <file>  macOS provisioning profile to embed
   --entitlements <plist>         macOS entitlements file
-  --version <version>            macOS release version, MAJOR.MINOR.PATCH
-  --build-number <number>        macOS release build number
-  --update-feed <url>            macOS release update feed, an HTTPS URL ending in appcast.xml
+  --version <version>            macOS, Android or Windows release version, MAJOR.MINOR.PATCH
+  --build-number <number>        macOS or Android release build number
+  --update-feed <url>            macOS or Windows update feed, an HTTPS URL ending in appcast.xml or .appinstaller
+  --signing-key <file>           Android release keystore; also writes a signed app.aab
   --package-only                 Stop a macOS release after the signed disk image
 ```
 
@@ -129,7 +153,10 @@ one export [options]
   --root <directory>    Project root (default: current directory)
   --outdir <directory>  Output directory (default: dist/static)
   --base-path <path>    URL path prefix for web assets and routes
+  --sourcemap           Emit separate browser JavaScript source maps
 ```
+
+Use `one export --sourcemap` to write `.js.map` files beside browser bundles, split chunks and workers. The JavaScript does not link to the maps. Maps can contain original source code. Upload them to your error tracker and exclude them from public deployment. Use a fresh custom output directory to avoid retaining maps from earlier exports.
 
 ## one serve
 
@@ -147,12 +174,13 @@ one serve [options]
 
 ## one updates
 
-Create a signed over-the-air update for an iOS release build. On Apple Silicon, the installed or standalone CLI fetches the pinned native compiler if the app needs it. Pass the installed binary’s contract to offer changed modules alongside the whole-app asset. See [Over-the-air updates](/docs/guides-ota-updates).
+Create a signed over-the-air update for an iOS or Android release build. On Apple Silicon, the installed or standalone CLI fetches the pinned native compiler if the app needs it. Pass the installed binary’s contract to offer changed modules alongside the whole-app asset. See [Over-the-air updates](/docs/guides-ota-updates).
 
 ```text
 one updates publish [options]
 
   --root <directory>      Project root (default: current directory)
+  --target <target>       Platform the update is for (default: ios)
   --out <directory>       Output directory for manifest.json and assets/ (required)
   --signing-key <file>    Ed25519 private key, PEM (required)
   --contract <file>       one-module-update-contract.json from the installed build, for a module update
@@ -181,7 +209,7 @@ one feedback resolve <id> --note "<text>"
 
 ## one mcp
 
-Start a zero-dependency stdio JSON-RPC 2.0 MCP server so coding agents can search bundled docs, run `one check`, run `one verify`, and inspect feedback reports.
+Start a zero-dependency stdio JSON-RPC 2.0 MCP server so coding agents can search bundled docs, run `one check`, run `one verify`, capture routes, and inspect feedback reports.
 
 ```text
 one mcp [options]
@@ -275,6 +303,7 @@ Read runtime diagnostics from a running iOS app or saved telemetry.
 ```text
 one diagnose [options]
 
+  --device <UDID>      Capture from the running One app on this iOS simulator or iPhone (UDID)
   --telemetry <jsonl>  Read saved telemetry instead of a running app
   --since <duration>   Limit saved telemetry or crash logs, for example 30m
   --capture <seconds>  Sample the running app for this long (default: 6)

@@ -471,6 +471,8 @@ struct List {
   RowMap rowOf;
   uint32_t first = 0, end = 0, sequence = 0;
   uint32_t visibleFirst = 0, visibleEnd = 0;
+  // the last range the app was told of; a plan-only event tells it nothing
+  uint32_t reportedFirst = 0, reportedEnd = 0;
   uint32_t prependAnchor = PEACH_LIST_UNBOUND;
   double requestedViewport = 0, requestedLead = 0;
   // following tracks where reader and programmatic scrolls leave the viewport
@@ -662,6 +664,8 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   const double from = offset + std::min(0.0, travel), to = offset + viewport + std::max(0.0, travel);
   uint32_t first = 0, end = 0, visibleFirst = 0, visibleEnd = 0, viewportRows = 0;
   bool trim = false;
+  // rows can come back into view while still mounted, which needs no plan but is a new range
+  bool reported = true;
 #ifndef PEACH_STANDALONE_WASM_LISTS
   bool planOnly = false;
   const bool needsPlan = list.planned && list.planned->needsPlan;
@@ -696,9 +700,10 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
     trim = covered && (list.sequence == 0 || contracted) &&
         ((wantedFirst > 0 && list.rowOf.get(wantedFirst - 1) >= 0) ||
          (wantedEnd < list.count && list.rowOf.get(wantedEnd) >= 0));
-    if (covered && !trim && !needsPlan) { list.firstFrame = false; return; }
+    reported = !list.requested || (at(from) >= list.reportedFirst && endAt(to) <= list.reportedEnd);
+    if (covered && !trim && !needsPlan && reported) { list.firstFrame = false; return; }
 #ifndef PEACH_STANDALONE_WASM_LISTS
-    planOnly = covered && !trim;
+    planOnly = covered && !trim && reported;
 #endif
     visibleFirst = first = at(from);
     visibleEnd = end = endAt(to);
@@ -741,7 +746,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   list.firstFrame = false;
   // a spent overscan budget can leave a narrower request with no new rows.
   // keep the prior window until it can trade those rows for new ones.
-  if (list.requested && !trim && !needsPlan && first >= list.first && end <= list.end) {
+  if (list.requested && !trim && !needsPlan && reported && first >= list.first && end <= list.end) {
     if (visibleFirst == list.visibleFirst && visibleEnd == list.visibleEnd) return;
     bool covered = true;
     for (uint32_t i = visibleFirst; covered && i < visibleEnd; ++i)
@@ -763,6 +768,10 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
     list.planned->trimAt = NAN;
   }
   if (planOnly) sequence |= kPlanOnly;
+  else
+#endif
+  { list.reportedFirst = first; list.reportedEnd = end; }
+#ifndef PEACH_STANDALONE_WASM_LISTS
   const peach_list_range_event range{first, end, sequence, visibleFirst, visibleEnd};
 #else
   const peach_list_range_event range{first, end, ++list.sequence, visibleFirst, visibleEnd};

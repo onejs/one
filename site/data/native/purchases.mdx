@@ -3,9 +3,9 @@ title: "Purchases"
 description: "Sell in-app products and subscriptions with StoreKit 2 on iOS."
 ---
 
-`One.Purchases` sells in-app products and subscriptions through StoreKit 2 on iOS. It loads products with localized prices, shows the system purchase sheet, reports verified transactions, hears renewals and refunds, and finishes transactions once you have delivered what was bought.
+`One.Purchases` sells in-app products and subscriptions through StoreKit 2 on iOS and Google Play Billing on Android. It loads products with localized prices, shows the system purchase sheet, reports verified transactions, hears renewals and refunds, and finishes transactions once you have delivered what was bought.
 
-On web, `getProducts` resolves an empty list, listeners never fire, and every other call rejects. On macOS every call rejects and `addTransactionListener` throws. Android and Linux have no implementation: `One.Purchases` is missing there.
+On web, `getProducts` resolves an empty list, listeners never fire, and every other call rejects. On macOS every call rejects and `addTransactionListener` throws. On Android, calls reject when the device has no Google Play services, as on most emulators. Linux has no implementation: `One.Purchases` is missing there.
 
 To show Apple's own product and subscription views, use [iOS Store Views](/native/ios-store). Both use the same StoreKit 2 transactions.
 
@@ -75,6 +75,14 @@ verify with Apple before it grants anything stored on the server.
 payment and delivery never loses a purchase. Finish only after you have
 delivered.
 
+**Consumables.** Google Play has no consumable type: it reports every
+one-time product as `nonConsumable` and lets each be bought once until the
+app consumes it. Finish a consumable with
+`finishTransaction(id, { consume: true })`, which consumes it on Android so
+it can be bought again and drops it from entitlements. A purchase an earlier
+finish only acknowledged can still be consumed this way. iOS ignores
+`consume`, because StoreKit already knows which products are consumables.
+
 **Updates.** `addTransactionListener` hears transactions that arrive outside
 a `purchase` call: approved Ask to Buy requests, subscription renewals,
 purchases made on another device, and refunds. All listeners share one
@@ -99,9 +107,9 @@ it only from a Restore Purchases button.
 | `purchase(id, accountToken?)` | The purchase result |
 | `getCurrentEntitlements()` | Owned and active transactions |
 | `getUnfinishedTransactions()` | Transactions not yet finished |
-| `finishTransaction(id)` | When StoreKit has finished it |
+| `finishTransaction(id, { consume? })` | When the store has finished it |
 | `addTransactionListener(onUpdate)` | A function that removes it, at once |
-| `sync()` | When the App Store sync ends |
+| `sync()` | `{ status }`, `synced` or `cancelled` |
 | `showManageSubscriptions()` | When the system subscription sheet closes |
 
 `accountToken` is an optional UUID that StoreKit stores with the purchase
@@ -208,7 +216,12 @@ JavaScript numbers cannot always hold exactly.
 | E_PURCHASE_FAILED | The purchase failed |
 | E_PURCHASE_UNVERIFIED | A transaction failed verification |
 | E_PURCHASE_NOT_UNFINISHED | No unfinished transaction has that ID |
-| E_PURCHASE_SYNC | The restore failed or was cancelled |
+| E_PURCHASE_CONNECTION | The store could not be reached |
+| E_PURCHASE_SYNC | The restore failed |
+
+A store that could not be reached throws `One.Purchases.ConnectionError`, so
+you can offer a retry. Every other failure is a `One.Error` with one of these
+codes. See [errors](/docs/native#errors).
 
 ## Platform differences
 
@@ -231,7 +244,8 @@ JavaScript numbers cannot always hold exactly.
   approved purchase arrives later through the listener, possibly after a
   relaunch.
 - **Consumables need your own records.** Entitlements leave them out, so
-  keep the balance yourself and finish each consumable once it is credited.
+  keep the balance yourself and finish each consumable with
+  `{ consume: true }` once it is credited.
 - **One bad entitlement fails the read.** If any current entitlement fails
   verification, `getCurrentEntitlements` rejects with
   `E_PURCHASE_UNVERIFIED` instead of returning the rest.
@@ -288,18 +302,21 @@ import { One } from 'one'
 async function restore(
   unlock: (productIds: string[]) => void,
   onEmpty: () => void,
+  onOffline: () => void,
 ) {
   try {
-    await One.Purchases.sync()
-  } catch {
-    return
+    const { status } = await One.Purchases.sync()
+    if (status === 'cancelled') return
+    const owned = await One.Purchases.getCurrentEntitlements()
+    unlock(owned.map((transaction) => transaction.productId))
+    if (owned.length === 0) onEmpty()
+  } catch (error) {
+    if (!(error instanceof One.Purchases.ConnectionError)) throw error
+    onOffline()
   }
-  const owned = await One.Purchases.getCurrentEntitlements()
-  unlock(owned.map((transaction) => transaction.productId))
-  if (owned.length === 0) onEmpty()
 }
 ```
 
-`sync` rejects when people cancel the sign in, so the function stops
-quietly. Reading entitlements afterward picks up purchases made on other
+`sync` resolves `cancelled` when people close the sign in, so the function
+stops quietly. Without a connection it calls `onOffline`. Reading entitlements afterward picks up purchases made on other
 devices.

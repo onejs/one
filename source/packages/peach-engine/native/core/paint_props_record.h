@@ -1201,7 +1201,7 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
 inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot,
                              const uint8_t* bytes, size_t length, bool compareStyleEpoch = true,
                              bool ignoreScrollOffset = false, bool stripDefault = false,
-                             int32_t cacheHint = 0) {
+                             int32_t cacheHint = 0, bool nonVisualNames = false) {
   const auto& facts = nodeFacts(slot);
   static const CanvasNodeProps kEmptyCanvas{};
   const bool checkCanvas = hasAnyCanvasProps();
@@ -1221,8 +1221,12 @@ inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot
     return false;
 
   const uint32_t expectedFlags = computeWireFlags(node, slot, facts);
-  const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags);
   const uint32_t wireFlags = header[2];
+  // perf: naming a plain view after its first frame need not repaint the
+  // entire screen. only the damage comparison ignores names, never adoption.
+  const bool ignoreName = nonVisualNames && stripDefault && facts.kind == paintField("view") &&
+      ((wireFlags | expectedFlags) & kNodeNamed);
+  const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags) | (ignoreName ? kNodeNamed : 0u);
   if ((expectedFlags & ~held) != (wireFlags & ~held)) return false;
 
   const uint8_t* const d = bytes + sizeof header;
@@ -1253,7 +1257,7 @@ inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot
   const bool emptyProps = props.kind == kUndefined || props.kind == kPaintFunction ||
       (props.kind == kPaintLive && props.elements.empty());
   if (canvasMask == 0) {
-    if (emptyProps) {
+    if (emptyProps && !ignoreName) {
       if (wireTailLen == sizeof(uint32_t)) {
         uint32_t propKind;
         std::memcpy(&propKind, wireTail, sizeof propKind);
@@ -1316,6 +1320,12 @@ inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot
       appendCanvasTail(cA, canvas, canvasMask);
       appendCanvasTail(cB, decoded->canvas, canvasMask);
       if (cA != cB) return false;
+    }
+    if (ignoreName) {
+      const auto onlyName = [](const PaintValue& value) {
+        return value.kind == kObject && value.members.size() == 1 && value.get("testID").isString();
+      };
+      if ((emptyProps || onlyName(props)) && (!decoded->props || onlyName(*decoded->props))) return true;
     }
     if (!decoded->props) return emptyProps;
     if (emptyProps) return false;

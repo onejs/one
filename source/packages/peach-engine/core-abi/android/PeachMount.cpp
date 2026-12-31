@@ -38,6 +38,11 @@
 #include <unordered_set>
 #include <vector>
 
+extern "C" {
+int peach_scene_paint_extent(int slot, double x, double y, double w, double h, int skipPortalViews, int subtree);
+double* peach_scene_paint_extent_out();
+}
+
 namespace {
 constexpr jint kMountUnchanged = -1;
 // only nodes whose published record changed reached java
@@ -46,7 +51,7 @@ constexpr jint kMountPartial = -2;
 // frame is late for them
 constexpr uint32_t kViewsAhead = 32;
 using MountState = std::array<jlong, 9>;
-using MountRecord = std::array<uint64_t, 55>;
+using MountRecord = std::array<uint64_t, 57>;
 
 // what java last received for each node, so an unchanged node costs no jni call
 struct Published {
@@ -401,7 +406,14 @@ void visit(void* user, const peach_mount_node* node) {
   };
   put(parentKey); put(kind); put(horizontal); put(cssScroll); put(semantic.flags);
   put(interfaceStyle); put(effX); put(effY); put(frame.width); put(frame.height);
-  put(node->opacity); put(bgColor); put(color(node->color)); put(node->font_size);
+  put(node->opacity);
+  // what a faded box and its children paint, in its own space
+  std::array<jfloat, 4> ink{};
+  const bool inked = node->opacity > 0 && node->opacity < 1 &&
+      peach_scene_paint_extent(slot, 0, 0, frame.width, frame.height, 0, 3);
+  if (inked) std::copy_n(peach_scene_paint_extent_out(), 4, ink.begin());
+  for (auto pair : std::bit_cast<std::array<uint64_t, 2>>(ink)) put(pair);
+  put(bgColor); put(color(node->color)); put(node->font_size);
   put(weight);
   const bool clipChanged = entry.record[field] != node->clips;
   put(node->clips); put(image.image); put(image.pixelated); put(image.repeat);
@@ -452,11 +464,21 @@ void visit(void* user, const peach_mount_node* node) {
     std::copy_n(node->corner_radii, 4, values);
     env->SetFloatArrayRegion(radii, 0, 4, values);
   }
+  jfloatArray inkArray = nullptr;
+  if (inked) {
+    inkArray = env->NewFloatArray(4);
+    if (!inkArray) {
+      if (radii) env->DeleteLocalRef(radii);
+      return;
+    }
+    env->SetFloatArrayRegion(inkArray, 0, 4, ink.data());
+  }
   jfloatArray transform = nullptr;
   if (node->transform) {
     transform = env->NewFloatArray(9);
     if (!transform) {
       if (radii) env->DeleteLocalRef(radii);
+      if (inkArray) env->DeleteLocalRef(inkArray);
       return;
     }
     jfloat values[9];
@@ -467,7 +489,7 @@ void visit(void* user, const peach_mount_node* node) {
       static_cast<jboolean>(horizontal), cssScroll,
       static_cast<jint>(semantic.flags), static_cast<jboolean>(accessibilityChanged),
       static_cast<jint>(interfaceStyle),
-      effX, effY, frame.width, frame.height, node->opacity,
+      effX, effY, frame.width, frame.height, node->opacity, inkArray,
       bgColor, color(node->color), node->font_size, weight,
       static_cast<jboolean>(node->clips != 0), static_cast<jint>(image.image),
       static_cast<jboolean>(image.pixelated), static_cast<jboolean>(image.repeat),
@@ -478,6 +500,7 @@ void visit(void* user, const peach_mount_node* node) {
       static_cast<jboolean>(drawn), static_cast<jboolean>(hidden), contentWidth, contentHeight, index,
       static_cast<jboolean>(mount.partial));
   if (transform) env->DeleteLocalRef(transform);
+  if (inkArray) env->DeleteLocalRef(inkArray);
   if (radii) env->DeleteLocalRef(radii);
 }
 }
@@ -575,7 +598,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   static jmethodID leave = nullptr;
   if (!node) {
     const auto type = env->GetObjectClass(view);
-    node = env->GetMethodID(type, "node", "(JJIZIIZIDDDDFIIFIZIZZ[F[FJDDDDJ[FFFIIZZDDIZ)V");
+    node = env->GetMethodID(type, "node", "(JJIZIIZIDDDDF[FIIFIZIZZ[F[FJDDDDJ[FFFIIZZDDIZ)V");
     removed = env->GetMethodID(type, "removed", "([J)V");
     leave = env->GetMethodID(type, "leave", "(J)V");
     env->DeleteLocalRef(type);

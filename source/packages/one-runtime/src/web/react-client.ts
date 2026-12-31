@@ -700,6 +700,8 @@ type DOMPresentation = DOMToggleState & {
   outsidePress?: PeachInstance
   removeBack?: () => void
   host?: PeachInstance
+  // the width a popover's content fits in: the page's, less the 10pt uikit keeps on each side
+  room?: number
   triggerFrame?: PeachRect
   source?: PeachNode
   authoredOpen: boolean
@@ -3293,6 +3295,7 @@ function setPresentationOpen(
     if (open) {
       state.source = source?.node
       const root = container.core.nodeBoundingClientRect(container.root.node)
+      state.room = root.width - 20
       const trigger = source && container.core.nodeBoundingClientRect(source.node)
       state.triggerFrame = trigger
         ? { ...trigger, x: trigger.x - root.x, y: trigger.y - root.y }
@@ -3360,7 +3363,15 @@ function preparePresentation(instance: PeachInstance) {
   instance.syncCSS(txn)
   syncHostState(txn, instance)
   const pointerEvents = style.ordinal('pointerEvents', state.open ? 'box-none' : 'none')
-  if (state.contentBox) txn.setStyle(state.contentBox.node, styleRecord([pointerEvents]))
+  if (state.contentBox)
+    txn.setStyle(
+      state.contentBox.node,
+      styleRecord([
+        pointerEvents,
+        // the anchor is only as wide as the trigger
+        style.point('width', state.room ?? 0),
+      ]),
+    )
   const entries = [pointerEvents]
   if (registerBack || (state.kind === 'dialog' && state.open))
     entries.push(style.percent('width', 100), style.percent('height', 100))
@@ -4892,10 +4903,8 @@ function materialize(
     materialize(container, txn, anchor)
     // keep the native slot's layout separate from the popup's css and input scope.
     const contentBox =
-      kind === 'popover' &&
-      container.core.configurePresentation &&
-      container.core.presentationContentSlot !== false
-        ? new PeachInstance(NodeKind.box, { style: PRESENTATION_CONTENT }, container)
+      kind === 'popover'
+        ? new PeachInstance(NodeKind.box, { style: POPOVER_CONTENT }, container)
         : undefined
     if (contentBox) materialize(container, txn, contentBox)
     const outsidePress =
@@ -5043,14 +5052,10 @@ function materialize(
   }
   if (instance.presentation) {
     const { anchor, contentBox, outsidePress } = instance.presentation
-    if (contentBox) txn.insert(anchor.node, contentBox.node, NODE_NONE, NODE_NONE)
     if (outsidePress) txn.insert(anchor.node, outsidePress.node, NODE_NONE, NODE_NONE)
-    txn.insert(
-      (contentBox ?? anchor).node,
-      instance.node,
-      NODE_NONE,
-      outsidePress?.node ?? NODE_NONE,
-    )
+    if (contentBox)
+      txn.insert(anchor.node, contentBox.node, NODE_NONE, outsidePress?.node ?? NODE_NONE)
+    txn.insert((contentBox ?? anchor).node, instance.node, NODE_NONE, NODE_NONE)
   }
   return !!packed
 }
@@ -5942,6 +5947,10 @@ const PRESENTATION_CONTENT = [
   style.ordinal('position', 'absolute'),
   style.point('left', 0),
   style.point('top', 0),
+]
+const POPOVER_CONTENT = [
+  ...PRESENTATION_CONTENT,
+  style.ordinal('alignItems', 'flex-start'),
 ]
 // placed as a browser places a dialog, except in the sheet uikit presents
 const DIALOG_CONTENT =

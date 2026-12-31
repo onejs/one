@@ -15,6 +15,7 @@ import {
 } from '@one/route-manifest/loaders'
 import { bunExecutable, bunEnvironment } from './bunProcess'
 import { generateSitemap, type SitemapOptions, type SitemapRoute } from './sitemap'
+import { hasOnePath, hasStaticShell } from './spaDocument'
 import { resolveStaticPagePath } from './staticPagePath'
 import { routeBuildKey } from './webServerContract'
 import type { LoaderProps, WebServerBuild, WebServerRenderer } from './webServerContract'
@@ -37,6 +38,8 @@ type StaticBuild = {
   compressHtml: boolean
   // the app has native clients, which read each loader as JSON
   native: boolean
+  // no server renders the layouts around an spa page
+  shells: boolean
   createRenderer: () => WebServerRenderer | Promise<WebServerRenderer>
   runWithAsyncLocalContext: <T>(run: () => Promise<T>) => Promise<T>
 }
@@ -69,10 +72,12 @@ async function renderStaticPages(options: StaticBuild, jobs: Iterable<StaticPage
   for (const job of jobs) {
     const { route, path, params, htmlPath, loaderPath } = job
     const buildInfo = info.routeToBuildInfo[routeBuildKey(route)]
+    const files = route.layouts.map(({ file }) => file)
+    if (route.mode === 'ssg') files.push(route.file)
     const rendering = runWithAsyncLocalContext(async () => {
       const loaderProps: LoaderProps = { path, params }
       const matches = await Promise.all(
-        [...route.layouts.map(({ file }) => file), route.file].map(async (routeId) => {
+        files.map(async (routeId) => {
           const module = await pages[routeId]?.()
           return {
             routeId,
@@ -82,9 +87,9 @@ async function renderStaticPages(options: StaticBuild, jobs: Iterable<StaticPage
           }
         }),
       )
-      const loaderData = matches.at(-1)?.loaderData
+      const loaderData = route.mode === 'ssg' ? matches.at(-1)?.loaderData : undefined
       const html = await render({
-        mode: 'ssg',
+        mode: route.mode === 'ssg' ? 'ssg' : 'spa-shell',
         path,
         loaderProps,
         loaderData,
@@ -102,7 +107,8 @@ async function renderStaticPages(options: StaticBuild, jobs: Iterable<StaticPage
     if (written.status === 'rejected') throw written.reason
     if (rendered.status === 'rejected') throw rendered.reason
     const { html, matches } = rendered.value
-    const result = loaderPath && routeLoaderData(matches.pop()?.loaderData, matches)
+    const pageData = route.mode === 'ssg' ? matches.pop()?.loaderData : undefined
+    const result = loaderPath && routeLoaderData(pageData, matches)
     writing = (async () => {
       await writeStaticFile(assets, htmlPath, html)
       if (compressHtml) {
@@ -154,10 +160,17 @@ export async function generateStaticPages(
     if (rendered.has(variant)) continue
     rendered.add(variant)
     const notFound = route.segments.at(-1)?.kind === 'notFound'
-    const prerender = route.mode === 'ssg'
+    const shell = options.shells && hasStaticShell(route) && hasOnePath(route)
+    if (options.shells && hasStaticShell(route) && !shell)
+      for (const { file } of route.layouts)
+        if (typeof (await pages[file]?.())?.loader === 'function')
+          throw new Error(
+            `Static export cannot run the loader of ${file} for each path of ${route.file}. Use +ssg with generateStaticParams, or run one build and one serve.`,
+          )
+    const prerender = route.mode === 'ssg' || shell
     const index = options.sitemap && !notFound && !cleanPath.includes('_sitemap')
     if (!route.file || (!prerender && !index)) continue
-    const page = await pages[route.file]()
+    const page: PageModule = shell && !index ? {} : await pages[route.file]()
     const dynamic = route.segments.some((segment) => 'optional' in segment) && !notFound
     if (prerender && dynamic && !page.generateStaticParams) {
       throw new Error(`dynamic SSG route ${route.file} requires generateStaticParams`)
@@ -165,7 +178,7 @@ export async function generateStaticPages(
     if (dynamic && !page.generateStaticParams) continue
     const hasLoader =
       prerender &&
-      (page.loader ||
+      ((!shell && page.loader) ||
         (await Promise.all(route.layouts.map(({ file }) => pages[file]?.()))).some(
           (layout) => typeof layout?.loader === 'function',
         ))

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { dirname, join, resolve } from '@one/bundler/host-paths'
+import { dirname, isAbsolute, join, resolve } from '@one/bundler/host-paths'
 import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
 import { lazySdkFacadeGlobals } from '@one/native-engine/sdk-facade-globals'
 import { installBackgroundWorkers } from 'peach-engine/core-abi/native/background-workers'
@@ -28,15 +28,19 @@ async function buildHeadlessIOS(root: string, outdir: string) {
 registerHeadlessIOS(() => import(${JSON.stringify(app.entry)}).then(({ start }) => start()), ${JSON.stringify(app.schemes[0])})
 `,
   )
-  // the builds that need no apple framework, by the path a relative import resolves to
-  const wasmModules = new Map(
+  // the builds that need no apple framework, by the path an import resolves to
+  const headlessModules = new Map(
     [
       ...['animation', 'kernel-client', 'kernel-validation', 'motion', 'transport'].map(
         (name) => 'packages/one-runtime/src/value/' + name,
       ),
       'packages/one-runtime/src/core/web/dom-svg',
       'packages/one-v3/src/platform/network/backend',
+      'packages/one-v3/src/platform/localization/index',
     ].map((module) => [frameworkFile(module), frameworkFile(module + '.ts')]),
+  ).set(
+    frameworkFile('packages/one-v3/src/platform/Sheet.plain.ios'),
+    frameworkFile('packages/one-v3/src/testing/headlessIOSSheet.tsx'),
   )
   const markdown = frameworkFile('packages/one-v3/src/markdown/index.browser.ts')
   const host: CompilerPlugin = {
@@ -46,10 +50,10 @@ registerHeadlessIOS(() => import(${JSON.stringify(app.entry)}).then(({ start }) 
       if (specifier === 'one/markdown') return { kind: 'file', path: markdown }
       const path = specifier.startsWith('peach-engine/')
         ? frameworkFile('packages/' + specifier)
-        : specifier.startsWith('.')
+        : specifier.startsWith('.') || isAbsolute(specifier)
           ? resolve(dirname(importer), specifier)
           : undefined
-      const wasm = path && wasmModules.get(path)
+      const wasm = path && headlessModules.get(path)
       if (wasm) return { kind: 'file', path: wasm }
     },
   }

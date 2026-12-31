@@ -3,7 +3,7 @@ title: "Quick start"
 description: "Install One, create an app, and run it on the web, in the iPhone simulator, and as a Mac app."
 ---
 
-One is a single binary with a compiler, dev server, type checker, test runner, and MCP server. Install it and create an app to run the same code on the web, in the iPhone simulator, and as a Mac app in a few minutes.
+Install One, create an app and open it in the browser. The same app then runs in the iPhone simulator and as a Mac app. One is a single binary with the compiler, dev server, type checker and test runner inside.
 
 ## Install One
 
@@ -32,6 +32,19 @@ one dev
 `one dev` prints a local address. Open it, then edit `components/Home.tsx` and save: the page updates in place.
 
 `one create` writes the home route in `routes/index.tsx`, its component in `components/Home.tsx`, a test in `tests/`, `one.config.ts`, `tsconfig.json`, and an `AGENTS.md` for coding agents. It also puts portable TypeScript declarations in `.one/types/` and the full docs in `.one/docs/`.
+
+## Build for the web only
+
+Set `native: false` to work on a website or web app without the native checks:
+
+```ts fileName=one.config.ts
+export default {
+  native: false,
+  web: { defaultRenderMode: 'ssg' },
+}
+```
+
+Pages are static with `ssg`, rendered on each request with `ssr`, or rendered in the browser with `spa`. A file suffix such as `routes/account+ssr.tsx` changes one page. Remove `native: false` when you want a native app too.
 
 ## Run it as a native app
 
