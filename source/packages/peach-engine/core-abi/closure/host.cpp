@@ -805,6 +805,159 @@ static void contract() {
     peach_core_destroy(cullCore);
   }
 
+  // frames in which one box moves ask few of a long list's rows and labels. they still come and go as the list turns,
+  // moves and scrolls, whether the scroller paints the labels, the box around the list, once it has a transform, or the
+  // root, past a scroller that contains no absolute box
+  struct Painted { std::string_view position, still; };
+  for (const auto [position, still] : {Painted{"relative", "none"}, Painted{"relative", "rotate(0deg)"}, Painted{"static", "none"}}) {
+    peach_core* rowsCore = nullptr;
+    check(peach_core_create(nullptr, &rowsCore) == PEACH_OK);
+    peach_surface rowsSurface;
+    peach_device rowsDevice{};
+    rowsDevice.personality = PEACH_PERSONALITY_ANDROID;
+    rowsDevice.width = 360; rowsDevice.height = 640; rowsDevice.scale = 2;
+    check(peach_surface_create(rowsCore, &rowsDevice, &rowsSurface) == PEACH_OK);
+    check(peach_txn_begin(rowsCore, rowsSurface, &txn) == PEACH_OK);
+    const auto root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE,
+        {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
+    check(peach_surface_set_root(rowsCore, rowsSurface, root) == PEACH_OK);
+    check(peach_scroll_host(rowsCore, rowsSurface, PEACH_SCROLL_HOST_PLATFORM) == PEACH_OK);
+    const Styles block = {{"display", "block"}};
+    const Styles row = {{"display", "block"}, {"height", "40px"}};
+    const Styles label = {{"display", "block"}, {"position", "absolute"}, {"width", "1px"}, {"height", "1px"}};
+    const auto main = cssNode(PEACH_NODE_BOX, root,
+        {{"display", "block"}, {"height", "400px"}, {"overflow-y", "auto"}, {"position", position}});
+    const auto holder = cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"transform", still}});
+    const auto list = cssNode(PEACH_NODE_BOX, holder, block);
+    std::vector<peach_node> rows, labels;
+    for (int at = 0; at < 100; ++at) {
+      rows.push_back(cssNode(PEACH_NODE_BOX, list, row));
+      if (at % 2 == 0) labels.push_back(cssNode(PEACH_NODE_BOX, rows.back(), label, "span"));
+    }
+    const auto moving = cssNode(PEACH_NODE_BOX, root, label);
+    // a card out of sight, whose label it paints past a scroller of its own
+    const auto card = cssNode(PEACH_NODE_BOX, root, {{"display", "block"}, {"transform", "translateY(5000px)"}});
+    const auto carried = cssNode(PEACH_NODE_BOX,
+        cssNode(PEACH_NODE_BOX, cssNode(PEACH_NODE_BOX, card,
+            {{"display", "block"}, {"height", "100px"}, {"overflow-y", "auto"}}), {{"display", "block"}, {"height", "200px"}}),
+        label, "span");
+    // a label that paints a box of its own
+    auto painting = label;
+    painting.push_back({"z-index", "0"});
+    const auto painted = cssNode(PEACH_NODE_BOX, cssNode(PEACH_NODE_BOX, rows[91], painting, "span"), label);
+    check(peach_txn_commit(txn) == PEACH_OK);
+    double time = 0;
+    const auto frame = [&] {
+      check(peach_core_frame(rowsCore, rowsSurface, time += 16) == PEACH_OK);
+      readViews(rowsCore, rowsSurface);
+    };
+    frame();
+    const auto placed = [&](peach_node node, Styles style, std::string_view transform, std::string_view tag = "div") {
+      style.push_back({"transform", transform});
+      check(peach_txn_begin(rowsCore, rowsSurface, &txn) == PEACH_OK);
+      cssStyle(node, style, tag);
+      check(peach_txn_commit(txn) == PEACH_OK);
+      frame();
+    };
+    // a row with a label and the plain one after it
+    const auto stand = [&](size_t at, bool seen) {
+      check(visited.contains(rows[at]) == seen && visited.contains(labels[at / 2]) == seen);
+      check(visited.contains(rows[at + 1]) == seen);
+    };
+    const auto shows = [&](size_t near, size_t far) {
+      stand(near, true);
+      stand(far, false);
+      for (const auto at : {"1px", "2px", "3px", "4px"}) placed(moving, label, "translateX(" + std::string(at) + ")");
+      stand(near, true);
+      stand(far, false);
+    };
+    shows(0, 98);
+    // half a turn brings the last rows to the top
+    placed(holder, block, "rotate(180deg)");
+    shows(98, 0);
+    placed(holder, block, still);
+    shows(0, 98);
+    placed(holder, block, "translateY(-3600px)");
+    shows(98, 0);
+    placed(list, block, "translateY(3600px)");
+    shows(0, 98);
+    placed(list, block, "none");
+    placed(holder, block, still);
+    shows(0, 98);
+    // a row, a label, a box in a label and a card come into sight in frames in which nothing else moves
+    placed(rows[98], row, "translateY(1px)");
+    placed(labels[45], label, "translateY(1px)", "span");
+    placed(painted, label, "translateY(1px)");
+    shows(0, 98);
+    check(!visited.contains(labels[45]) && !visited.contains(painted) && !visited.contains(carried));
+    placed(rows[98], row, "translateY(-3800px)");
+    check(visited.contains(rows[98]) && visited.contains(labels[49]));
+    placed(labels[45], label, "translateY(-3500px)", "span");
+    check(visited.contains(labels[45]));
+    placed(painted, label, "translateY(-3500px)");
+    check(visited.contains(painted));
+    placed(card, block, "translateY(-3000px)");
+    check(!visited.contains(carried));
+    placed(card, block, "translateY(0px)");
+    check(visited.contains(carried));
+    // labels the root paints stay where they are as the rows scroll
+    if (position == "relative") {
+      check(peach_scroll_report(rowsCore, rowsSurface, main, PEACH_SCROLL_MOVED, 0, 3600, 0, 0, time, PEACH_SCROLL_USER) == PEACH_OK);
+      frame();
+      shows(96, 0);
+    }
+    peach_core_destroy(rowsCore);
+  }
+
+  // on an iphone a list that scrolled by less than half its height is asked again once something else changes, though it
+  // stands among so many boxes that those which rest are passed over
+  {
+    peach_core* amongCore = nullptr;
+    check(peach_core_create(nullptr, &amongCore) == PEACH_OK);
+    peach_surface amongSurface;
+    peach_device amongDevice{};
+    amongDevice.personality = PEACH_PERSONALITY_IOS;
+    amongDevice.width = 360; amongDevice.height = 640; amongDevice.scale = 2;
+    check(peach_surface_create(amongCore, &amongDevice, &amongSurface) == PEACH_OK);
+    check(peach_txn_begin(amongCore, amongSurface, &txn) == PEACH_OK);
+    const auto page = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
+    check(peach_surface_set_root(amongCore, amongSurface, page) == PEACH_OK);
+    check(peach_scroll_host(amongCore, amongSurface, PEACH_SCROLL_HOST_PLATFORM) == PEACH_OK);
+    const auto list = cssNode(PEACH_NODE_BOX, page, {{"display", "block"}, {"height", "400px"}, {"overflow-y", "auto"}});
+    std::vector<peach_node> rows;
+    for (int at = 0; at < 60; ++at)
+      rows.push_back(cssNode(PEACH_NODE_BOX, list, {{"display", "block"}, {"height", "45px"}}));
+    peach_node growing = PEACH_NODE_NONE;
+    for (int at = 0; at < 30; ++at) growing = cssNode(PEACH_NODE_BOX, page, {{"display", "block"}, {"height", "5px"}});
+    check(peach_txn_commit(txn) == PEACH_OK);
+    double time = 0;
+    std::unordered_set<uint32_t> layers;
+    const auto frame = [&] {
+      check(peach_core_frame(amongCore, amongSurface, time += 16) == PEACH_OK);
+      check(peach_layers_read(amongCore, amongSurface, [](void* user, const double* values, size_t count) {
+        using Tree = peach_composite::LayerTree;
+        auto& found = *static_cast<std::unordered_set<uint32_t>*>(user);
+        for (size_t at = 0; at < count; at += 1 + Tree::operands(values, at))
+          if (values[at] == peach_composite::kOpCreate) found.insert(uint32_t(values[at + 1]));
+      }, &layers) == PEACH_OK);
+    };
+    const auto grows = [&](std::string_view height) {
+      check(peach_txn_begin(amongCore, amongSurface, &txn) == PEACH_OK);
+      cssStyle(growing, {{"display", "block"}, {"height", height}});
+      check(peach_txn_commit(txn) == PEACH_OK);
+      frame();
+    };
+    const auto comes = [&](int at) { return layers.contains(peach_layers_id(rows[at])); };
+    frame();
+    grows("6px");
+    // the list holds one height of its own past either edge
+    check(comes(17) && !comes(18));
+    check(peach_scroll_report(amongCore, amongSurface, list, PEACH_SCROLL_MOVED, 0, 180, 0, 0, time, PEACH_SCROLL_USER) == PEACH_OK);
+    grows("7px");
+    check(comes(21) && !comes(22));
+    peach_core_destroy(amongCore);
+  }
+
   // a control's name follows the labels for its id and the elements it refers to as they change, move and leave
   {
     namespace wire = peach::accessibility::wire;
