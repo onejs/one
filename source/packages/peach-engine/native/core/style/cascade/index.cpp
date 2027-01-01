@@ -5,6 +5,14 @@
 #include <type_traits>
 
 namespace peach::css {
+
+// a compound of a selector, and the one whose element it begins on where its selector is nested
+struct Compound {
+  std::span<const Instruction> code;
+  size_t from = 0;
+  const Compound* around = nullptr;
+};
+
 namespace {
 
 bool isSelectorContextFree(const SheetChunk& chunk, const Selector& selector, bool stripPseudo);
@@ -71,6 +79,31 @@ Feature compoundFeature(std::span<const Instruction> code, size_t from) {
   return found;
 }
 
+// wherever a compound matches, its element holds one of these ids, classes, attributes or tags, also where the compound names
+// them in an `:is` or `:where`, as tailwind's groups do. none where it names nothing
+std::vector<Feature> namedFeatures(const SheetChunk& chunk, const Compound& compound) {
+  const auto& [code, from, around] = compound;
+  const Feature own = compoundFeature(code, from);
+  if (own && own.op != SelectorOp::Tag) return {own};
+  for (size_t index = from; index < code.size() && !isCombinator(code[index].op); ++index) {
+    const auto& instruction = code[index];
+    if (instruction.op == SelectorOp::Attribute) return {{SelectorOp::Attribute, instruction.a}};
+    if (instruction.op != SelectorOp::Logical || instruction.c) continue;
+    std::vector<Feature> either;
+    for (const uint32_t id : Range{instruction.a, instruction.b}.in(chunk.selectorLists)) {
+      const auto named = namedFeatures(chunk, {chunk.selectors[id].code.in(chunk.code)});
+      if (named.empty()) {
+        either.clear();
+        break;
+      }
+      either.insert(either.end(), named.begin(), named.end());
+    }
+    if (!either.empty()) return either;
+  }
+  if (own) return {own};
+  return around ? namedFeatures(chunk, *around) : std::vector<Feature>{};
+}
+
 // the compound the subject's parent must match, past any sibling combinators
 Feature siblingsParentFeature(std::span<const Instruction> code) {
   size_t at = compoundEnd(code, 0);
@@ -122,22 +155,35 @@ void StyleDocument::populateElementIndex(ElementIndex& added) {
 }
 
 void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selector,
-                                  Feature subject, std::vector<Relation> route) {
+                                  Feature subject, std::vector<Relation> route,
+                                  const Compound* around) {
   const auto code = selector.code.in(chunk.code);
-  const auto add = [&](Feature changed, bool structural = false) {
+  Compound compound{code, 0, around};
+  const auto add = [&](Feature changed) {
     auto& rules = invalidations_[changed];
-    Invalidation rule{subject, route};
-    if (structural && route.empty()) {
-      rule.self = compoundFeature(code, 0);
-      rule.parent = siblingsParentFeature(code);
-    }
-    if (std::ranges::find(rules, rule) == rules.end()) rules.push_back(rule);
+    const Invalidation rule{subject, route};
+    if (std::ranges::none_of(rules, [&](const Invalidation& other) { return rule.sharesSearch(other); }))
+      rules.push_back(rule);
   };
+  // a state or a place of the element at hand, which has to hold what its compound names. a class, id or attribute that
+  // changes meanwhile has an entry of its own. rules that differ by what they name alone share their search
+  const auto addTest = [&](Feature changed, Feature parent = {}) {
+    auto& rules = invalidations_[changed];
+    Invalidation rule{subject, route, parent, namedFeatures(chunk, compound)};
+    const auto same = std::ranges::find_if(rules, [&](const Invalidation& other) { return rule.sharesSearch(other); });
+    if (same == rules.end()) rules.push_back(std::move(rule));
+    else if (rule.named.empty()) same->named.clear();
+    else if (!same->named.empty())
+      for (const Feature feature : rule.named)
+        if (std::ranges::find(same->named, feature) == same->named.end()) same->named.push_back(feature);
+  };
+  const auto parentAtSubject = [&] { return route.empty() ? siblingsParentFeature(code) : Feature{}; };
   // transitive steps repeat the same walk when duplicated
   const auto walk = [&](Relation relation) {
     if (route.empty() || route.back() != relation) route.push_back(relation);
   };
-  for (const auto& instruction : code) {
+  for (size_t at = 0; at < code.size(); ++at) {
+    const auto& instruction = code[at];
     const auto op = instruction.op;
     switch (op) {
       case SelectorOp::Class:
@@ -149,12 +195,12 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         break;
       case SelectorOp::State:
         for (uint32_t state = instruction.a; state; state &= state - 1)
-          add({op, state & (0u - state)});
+          addTest({op, state & (0u - state)});
         break;
       case SelectorOp::Root:
       case SelectorOp::Empty:
       case SelectorOp::Edges:
-        add({op});
+        addTest({op});
         break;
       case SelectorOp::Lang:
         add({SelectorOp::Attribute, langAttribute_});
@@ -163,7 +209,7 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         route.pop_back();
         break;
       case SelectorOp::Nth: {
-        add({op}, true);
+        addTest({op}, parentAtSubject());
         const auto alternatives = Range{instruction.c, instruction.d >> 2}.in(chunk.selectorLists);
         if (alternatives.empty()) break;
         route.push_back(Relation::Peer);
@@ -175,7 +221,8 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
       case SelectorOp::Logical:
       case SelectorOp::Has:
         for (const uint32_t id : Range{instruction.a, instruction.b}.in(chunk.selectorLists))
-          indexSelector(chunk, chunk.selectors[id], subject, route);
+          indexSelector(chunk, chunk.selectors[id], subject, route,
+                        op == SelectorOp::Logical ? &compound : nullptr);
         break;
       case SelectorOp::Parent:
         route.push_back(Relation::Parent);
@@ -185,7 +232,7 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         break;
       case SelectorOp::Previous:
       case SelectorOp::Preceding:
-        add({SelectorOp::Previous}, true);
+        addTest({SelectorOp::Previous}, parentAtSubject());
         if (op == SelectorOp::Previous) route.push_back(Relation::Previous);
         else walk(Relation::Preceding);
         break;
@@ -211,6 +258,7 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
       case SelectorOp::Scope:
         break;
     }
+    if (isCombinator(op)) compound = {code, at + 1};
   }
 }
 
@@ -222,6 +270,10 @@ bool StyleDocument::holds(Slot slot, Feature feature) const {
     case SelectorOp::Id: return element->id == feature.atom;
     case SelectorOp::Class: return std::ranges::binary_search(element->classes(), feature.atom);
     case SelectorOp::Tag: return element->tag == (element->html ? atoms_.folded(feature.atom) : feature.atom);
+    case SelectorOp::Attribute:
+      return std::ranges::any_of(element->attributes, [key = atoms_.folded(feature.atom)](const auto& attribute) {
+        return attribute.key == key;
+      });
     default: return true;
   }
 }
@@ -311,6 +363,8 @@ void StyleDocument::changeFeature(Slot slot, Feature feature) {
   const auto selected = invalidations_.find(feature);
   if (selected == invalidations_.end()) return;
   for (const auto& set : selected->second) {
+    if (!set.named.empty() &&
+        std::ranges::none_of(set.named, [&](Feature feature) { return holds(slot, feature); })) continue;
     const auto candidates = elementsByFeature_.find(set.subject);
     if (set.subject && !set.route.empty() &&
         (candidates == elementsByFeature_.end() || candidates->second.empty())) continue;
@@ -319,7 +373,7 @@ void StyleDocument::changeFeature(Slot slot, Feature feature) {
       if ((feature.op == SelectorOp::Has || structural) && set.subject &&
           (candidates == elementsByFeature_.end() || !candidates->second.contains(slot)))
         continue;
-      if (structural && (!holds(slot, set.self) || !holds(elements_[slot].parent, set.parent))) continue;
+      if (structural && !holds(elements_[slot].parent, set.parent)) continue;
       mark(slot);
       continue;
     }
