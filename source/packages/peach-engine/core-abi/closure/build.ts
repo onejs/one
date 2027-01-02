@@ -1766,7 +1766,7 @@ if (!simulatorEngine) {
     for (const name of readdirSync(directory).sort())
       if (
         name.endsWith('.cpp') &&
-        !/(_wasm|parity|^(text_input_runtime|aux_pointer|touch_state|gesture_seam_host|page_input|shell_scroll|shell_scroll_registry|app_worker_input))\.cpp$/.test(
+        !/(_wasm|parity|^(text_input_runtime|aux_pointer|touch_state|gesture_seam_host|page_input|shell_scroll|shell_scroll_registry|app_worker_input|helper_memory))\.cpp$/.test(
           name,
         )
       )

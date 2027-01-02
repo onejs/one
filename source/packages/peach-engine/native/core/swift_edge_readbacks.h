@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -94,6 +95,8 @@ void restoreLayoutOrigin(peach_node node, int32_t slot, double* origin);
 void geometrySourceChanged(peach_node, bool topologyChanged = false);
 bool hasPendingGeometry();
 std::span<const peach_node> updateGeometryRoots();
+// lays out the node's root and delivers what its geometry readers read before returning
+peach_status settleLayout(peach_node node);
 void finishLayoutPass();
 uint64_t layoutPassCount();
 
@@ -107,10 +110,23 @@ struct LayoutPacket {
   uint32_t reserved = 0;
 };
 
+// a hosted tree outside any scene runs its own layout handlers. they may measure text or another
+// hosted view, so the text lock is free while one runs and held while a subview is measured.
+struct DetachedLayouts {
+  const void* handlers;
+  int32_t (*run)(const void* handlers, uint32_t node, uint32_t operation, void* packet);
+  std::unique_lock<std::mutex> textLock;
+};
+// negative when the handler refuses, 0 when the node has none
+int32_t detachedLayout(peach_swift::Tree& tree, int32_t node, DetachedLayouts& layouts,
+                       peach_swift::Proposal proposal, const peach_rect* bounds,
+                       peach_swift::Size& size, peach_swift::CustomPlacementSink output = {});
+bool answersDetached(const void* packet, size_t size);
+
 enum class Query : uint32_t {
   measure, place, raster, rasterPixels, rasterSymbol, measureParagraph, layerPresentation, rasterNode, windowFrames, windowOrigin,
   geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions, sheetFrames, layoutPass,
-  layerAnimationKeyLimit
+  layerAnimationKeyLimit, settleLayout
 };
 
 struct WindowFrame {

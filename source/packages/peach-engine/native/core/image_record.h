@@ -66,6 +66,8 @@ std::vector<uint8_t> containedUri(std::string_view uri, const double* tint = nul
 std::vector<uint8_t> liveUri(std::string_view uri, int mode, double alpha = 1.0);
 std::vector<uint8_t> coveredUri(std::string_view uri);
 View read(int slot);
+// slots whose surface is a picture's file
+std::vector<int>& fileSlots();
 
 }  // namespace peach_image_record
 

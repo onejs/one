@@ -1185,7 +1185,9 @@ export function shouldRetryUnsandboxed(
   if (!/No usable sandbox|Running as root without --no-sandbox/i.test(errMessage))
     return false
   // a container, a github-hosted runner vm or a claude cloud session's vm is thrown away after the job.
+  // nobody sits at a machine without a display, so it counts as one.
   return (
+    (!opts.env.DISPLAY && !opts.env.WAYLAND_DISPLAY) ||
     opts.exists('/.dockerenv') ||
     opts.exists('/run/.containerenv') ||
     Boolean(opts.env.container || opts.env.KUBERNETES_SERVICE_HOST) ||

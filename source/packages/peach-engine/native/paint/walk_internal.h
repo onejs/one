@@ -302,7 +302,7 @@ void peach_box_shadow_inset(SkCanvas* canvas, float r, float g, float b, float a
 void peach_box_layer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
                             double squircle, double sigma, double x, double y, double w,
                             double h, double tl, double tr, double br, double bl,
-                            double offsetX, double offsetY, int motion, double grid, bool hole);
+                            double offsetX, double offsetY, int motion, double grid);
 void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
@@ -1050,6 +1050,7 @@ constexpr int kShadowElevation = 4;
 constexpr int kShadowContent = 6;
 constexpr int kShadowContentLayer = 6;
 constexpr int kShadowContentBox = 7;
+constexpr double kMaskBlurMaxDeviceSigma = 128;
 
 struct ShadowOp {
     int kind;
@@ -1668,6 +1669,7 @@ inline bool isBlenderMode(int blendMode) {
 double shadowMotionDivisor(int slot, int tag, double w, double h, const double* radii,
                            double sigma, double motionMs);
 double recordingScale(const Walk& walk);
+void settleOnCanvasPixels(const Walk& walk, double& x, double& y, double& w, double& h);
 double recordingPendingScale(SkCanvas* canvas);
 void addInk(Walk& walk, const SkRect& local);
 void nodeMatrix(const Walk& walk, int slot, double x, double y, double out[9]);

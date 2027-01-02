@@ -92,6 +92,9 @@ export type PointerProps<Target> = Handlers<{
 
 export type PointerHost<Node extends DOMPathNode> = {
   hit(x: number, y: number, root?: PeachNode): Node | undefined
+  element(node: PeachNode | undefined): Node | undefined
+  // the popup `node` is in, when the host shows it above the page
+  popup(node: Node): PeachNode | undefined
   rect(node: Node): PeachRect | undefined
   contains(ancestor: Node, node: Node): boolean
   parent(node: Node): Node | undefined
@@ -108,6 +111,8 @@ export type PointerHost<Node extends DOMPathNode> = {
 type Stream<Node> = {
   pointer: number
   observer: PeachNode
+  // a mouse drag looks here, then in the page around it
+  popup: PeachNode | undefined
   pointerId: number
   primary: boolean
   target: Node
@@ -153,10 +158,6 @@ export class DOMPointers<Node extends DOMPathNode> {
     private readonly host: PointerHost<Node>,
     private readonly pointerType: 'mouse' | 'touch' = 'touch',
   ) {}
-
-  hitTarget(x: number, y: number) {
-    return this.host.hit(x, y)
-  }
 
   // a mouse or trackpad moving with no button down over `target`, or off the
   // surface: the pointer's boundary events, then the mouse's, then
@@ -241,11 +242,14 @@ export class DOMPointers<Node extends DOMPathNode> {
     const { pointer, surfaceX: x, surfaceY: y, timeMs } = event
     const mouse = this.pointerType === 'mouse'
     if (event.phase === TouchPhase.began) {
-      const target = this.host.hit(x, y, event.node)
+      const target = mouse
+        ? this.host.element(event.hit)
+        : this.host.hit(x, y, event.node)
       if (!target) return
       const stream: Stream<Node> = {
         pointer,
         observer: event.node,
+        popup: mouse ? this.host.popup(target) : undefined,
         pointerId: mouse ? 1 : this.nextPointerId++,
         primary: this.streams.size === 0,
         target,
@@ -330,7 +334,7 @@ export class DOMPointers<Node extends DOMPathNode> {
     this.boundary(
       stream,
       stream.target,
-      mouse && !cancelled ? this.host.hit(x, y) : undefined,
+      mouse && !cancelled ? this.under(stream) : undefined,
       0,
     )
     this.streams.delete(pointer)
@@ -445,6 +449,11 @@ export class DOMPointers<Node extends DOMPathNode> {
       if (stream.pointerId === pointerId) return stream
   }
 
+  private under({ x, y, popup }: Stream<Node>) {
+    const inside = popup ? this.host.hit(x, y, popup) : undefined
+    return inside ?? this.host.hit(x, y)
+  }
+
   private retarget(stream: Stream<Node>, root?: PeachNode) {
     const pending = stream.pendingCapture
     if (pending !== undefined) {
@@ -460,7 +469,11 @@ export class DOMPointers<Node extends DOMPathNode> {
       }
     }
     const next =
-      stream.capture ?? this.host.hit(stream.x, stream.y, root) ?? stream.target
+      stream.capture ??
+      (root === undefined
+        ? this.under(stream)
+        : this.host.hit(stream.x, stream.y, root)) ??
+      stream.target
     if (next === stream.target) return
     const previous = stream.target
     stream.target = next

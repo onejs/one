@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { readProcessTable, windowsProcessLines } from './process-table.ts'
+import { readProcessTable } from './process-table.ts'
 
 const GRACEFUL_TIMEOUT_MS = 3_000
 
@@ -138,6 +138,11 @@ export function listProcessChildren(parents: number[], timeoutMs = 10_000): numb
   if (parents.some((pid) => !Number.isInteger(pid) || pid <= 1))
     throw new Error('process inspection requires valid parent pids')
   if (parents.length === 0) return []
+  const exited = (error: unknown) =>
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'ENOENT'
   const deadline = Date.now() + timeoutMs
   let children: string
   if (process.platform === 'linux') {
@@ -152,33 +157,44 @@ export function listProcessChildren(parents: number[], timeoutMs = 10_000): numb
           try {
             lists.push(readFileSync(`${tasks}/${thread}/children`, 'utf8'))
           } catch (error) {
-            if (errorCode(error) !== 'ENOENT') throw error
+            if (!exited(error)) throw error
           }
         }
       } catch (error) {
         // an exiting parent or thread has no remaining children to inspect.
-        if (errorCode(error) !== 'ENOENT') throw error
+        if (!exited(error)) throw error
       }
     }
     children = lists.join(' ')
-  } else if (process.platform === 'win32') {
-    children = windowsProcessLines(
-      parents.map((pid) => `ParentProcessId=${pid}`).join(' OR '),
-      '$_.ProcessId',
-      Math.max(1, deadline - Date.now()),
-    ).join(' ')
   } else {
-    const result = spawnSync('pgrep', ['-P', parents.join(',')], {
+    const windows = process.platform === 'win32'
+    const filter = parents.map((pid) => `ParentProcessId=${pid}`).join(' OR ')
+    // runner-toolchain-platform: win32
+    const [command, args]: [string, string[]] = windows
+      ? [
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { $_.ProcessId }`,
+          ],
+        ]
+      : ['pgrep', ['-P', parents.join(',')]]
+    const result = spawnSync(command, args, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: Math.max(1, timeoutMs),
       killSignal: 'SIGKILL',
       windowsHide: true,
     })
-    if (result.error || (result.status !== 0 && result.status !== 1)) {
+    // pgrep exits 1 when it matches nothing
+    if (result.error || (result.status !== 0 && (windows || result.status !== 1))) {
       throw new Error(
         `could not inspect descendants of processes ${parents.join(',')}: ${
-          result.error?.message || result.stderr.trim() || `pgrep exited ${result.status}`
+          result.error?.message ||
+          result.stderr.trim() ||
+          `${command} exited ${result.status}`
         }`,
       )
     }

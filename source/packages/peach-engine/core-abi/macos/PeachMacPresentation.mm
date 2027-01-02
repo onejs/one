@@ -1,5 +1,7 @@
 #import "PeachMacPresentation.h"
+#include "../core/core.h"
 #include "../peach_core_gesture.h"
+#include "../peach_core_mount.h"
 #include <cmath>
 
 
@@ -40,8 +42,9 @@
   const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   const NSPoint origin = self.selectionOrigin;
   if (!std::isfinite(origin.x)) return;
-  peach_input_pointer(_core, _surface, phase, 1, origin.x + point.x,
-      origin.y + point.y, event.timestamp * 1000);
+  const peach_pointer_point at{1, 0, origin.x + point.x, origin.y + point.y};
+  peach_mount_input_pointers_in_root(_core, _surface, _inWindow ? PEACH_NODE_NONE : _content,
+      phase, &at, 1, event.timestamp * 1000);
   if (phase == PEACH_POINTER_DOWN) [self focusDrawingSelection];
   if (_wake) _wake();
 }
@@ -56,8 +59,9 @@
   peach_element_geometry geometry{};
   if (peach_node_read_geometry(_core, _content, &geometry) != PEACH_OK) return;
   const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-  peach_input_hover(_core, _surface, phase, 1, geometry.client_rect.x + point.x,
-    geometry.client_rect.y + point.y, event.timestamp * 1000);
+  const double x = geometry.client_rect.x + point.x, y = geometry.client_rect.y + point.y;
+  peach_core_impl::hoverInput(_core, _surface, phase, 1, x, y, event.timestamp * 1000,
+    peach_mount_hit_test_in_root(_core, _surface, _content, x, y));
   PeachMacPointerOverText(peach_input_hover_text(_core, _surface));
   if (_wake) _wake();
 }

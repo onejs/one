@@ -15,6 +15,7 @@
 @class PeachTabs;
 @interface PeachTabs ()
 - (void)screen:(NSString*)key event:(NSString*)event;
+- (void)reportBarHeight;
 @end
 
 @interface PeachTabScreenController : UIViewController <PeachScrollScreen> {
@@ -40,6 +41,8 @@ static BOOL sameTabValue(id a, id b) {
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self.owner screen:self.screenKey event:@"didAppear"]; }
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self.owner screen:self.screenKey event:@"willDisappear"]; }
 - (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; [self.owner screen:self.screenKey event:@"didDisappear"]; }
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; [self.owner reportBarHeight]; }
+- (void)viewSafeAreaInsetsDidChange { [super viewSafeAreaInsetsDidChange]; [self.owner reportBarHeight]; }
 // a hidden tab keeps its text rasters for the next switch, as uikit keeps a label's contents,
 // and drops them when memory runs low.
 - (void)didReceiveMemoryWarning {
@@ -182,6 +185,7 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
   peach_node _accessoryNode;
   __weak UIView* _barContent;
   PeachTabBarSlot* _barSlot;
+  CGFloat _reportedBarHeight;
 }
 
 - (instancetype)init {
@@ -470,6 +474,23 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
 
 - (BOOL)barHidden { return _barSlot ? _barSlot.hidden : _controller.tabBarHidden; }
 
+// how much of a page the visible bar covers, home indicator included. javascript knows which
+// pages hide the bar, so a hidden one reports nothing and keeps its height for its return.
+- (void)reportBarHeight {
+  PeachTabScreenController* selected = [self selectedController];
+  UIWindow* window = selected.viewIfLoaded.window;
+  if (!window || !_emit || [self barHidden]) return;
+  CGFloat height = _barSlot ? _barSlot.bounds.size.height : selected.view.safeAreaInsets.bottom;
+  if (!_barSlot && height <= window.safeAreaInsets.bottom) {
+    // an iphone's bar is always at the bottom, so its inset has yet to arrive
+    if (_controller.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone) return;
+    height = 0;
+  }
+  if (height == _reportedBarHeight) return;
+  _reportedBarHeight = height;
+  _emit(@"tabBarHeight", @{@"height": @(height)});
+}
+
 // a layout's own bar sits where the system bar would; it stays in front of the tab content
 - (void)mountBar:(id<PeachViewLookup>)views bounds:(CGRect)bounds {
   const peach_node node = _spec->bar ? static_cast<peach_node>(*_spec->bar) : 0;
@@ -497,6 +518,7 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
     _barSlot.frame = frame;
     _barSlot.transform = transform;
     content.frame = _barSlot.bounds;
+    [self reportBarHeight];
     [self insetScreensForBar:nil controllers:nil];
   }
 }
@@ -564,6 +586,7 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   if (_barSlot) {
     if (!_controller.tabBarHidden) [_controller setTabBarHidden:YES animated:NO];
     _barSlot.hidden = hidden;
+    [self reportBarHeight];
     [self insetScreensForBar:incoming controllers:controllers];
   } else if (requested || previouslyApplied || !_spec->nativeDefaults) {
     if (_controller.tabBarHidden != hidden)

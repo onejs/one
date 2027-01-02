@@ -257,28 +257,6 @@ bool onlyCollapsibleWhitespace(std::string_view text) {
   return text.find_first_not_of(" \t\r\n\f") == std::string_view::npos;
 }
 
-std::string_view containedDirection(CssHost& host, const StyleDocument& document, int root) {
-  using namespace peach_scene;
-  int slot = host.firstChild(root);
-  while (slot >= 0) {
-    const auto* element = document.elementAt(slot);
-    if (host.kind(slot) == PEACH_NODE_TEXT &&
-        !host.generated(slot)) {
-      if (const auto direction = strongDirection(host.text(slot)); !direction.empty()) return direction;
-    }
-    if (const int first = host.firstChild(slot);
-        first >= 0 && (!element || !directionBoundary(document, *element))) {
-      slot = first;
-      continue;
-    }
-    while (slot != root && host.nextSibling(slot) < 0)
-      slot = host.parent(slot);
-    if (slot == root) break;
-    slot = host.nextSibling(slot);
-  }
-  return "ltr";
-}
-
 }  // namespace
 
 namespace {
@@ -341,6 +319,9 @@ struct peach_core_impl::CssStyle {
   std::unordered_map<int, std::optional<Color>> movingColors;
   CssViewport viewport;
   PendingSlots changedParents, changedStyleParents;
+  struct Owner { int slot, after; };
+  std::unordered_map<int, Owner> owners;
+  std::unordered_map<int, std::vector<int>> owned;
   PendingSlots textParents;
   int restyledViewport = -1;
   std::unordered_set<int> automaticDirectionNodes;
@@ -386,6 +367,7 @@ struct peach_core_impl::CssStyle {
   std::vector<QueryElement> sizeReaders;
   uint64_t animationRevision = 0;
   uint64_t counterTopology = 0;
+  bool countersMoved = false;
   bool sheetsChanged = false;
   int virtualBody = -1;
 };
@@ -424,7 +406,7 @@ CssStyle& ensureDocument(CssHost& host) {
   if (!host.style) {
     host.style = new CssStyle;
     auto& style = *host.style;
-    style.sheetsChanged = style.document.addSheet(UINT32_MAX - 1, 0, kControlSelectionCSS, CascadeOrigin::UserAgent);
+    style.sheetsChanged = style.document.addSheet(UINT32_MAX - 1, 0, kUserAgentCSS, CascadeOrigin::UserAgent);
     if (host.device().personality == PEACH_PERSONALITY_NONE)
       style.sheetsChanged |= style.document.addSheet(UINT32_MAX, 0, kDesktopUserAgentCSS, CascadeOrigin::UserAgent);
     const int root = host.container();
@@ -434,10 +416,68 @@ CssStyle& ensureDocument(CssHost& host) {
   return *host.style;
 }
 
+int documentParent(CssHost& host, const CssStyle& style, int slot) {
+  const auto owner = style.owners.empty() ? style.owners.end() : style.owners.find(slot);
+  return owner == style.owners.end() ? host.parent(slot) : owner->second.slot;
+}
+
+// the child of `parent` after `slot`, or its first after -1. an owned popup follows the sibling
+// it names, and one that names no child of `parent` comes last
+int documentNext(CssHost& host, const CssStyle& style, int parent, int slot) {
+  if (style.owners.empty()) return slot < 0 ? host.firstChild(parent) : host.nextSibling(slot);
+  const auto found = style.owned.find(parent);
+  const auto popups = found == style.owned.end() ? std::span<const int>{} : std::span(found->second);
+  const auto last = [&](int popup) {
+    const int after = style.owners.at(popup).after;
+    return after >= 0 && (!host.live(after) || documentParent(host, style, after) != parent);
+  };
+  for (const int popup : popups)
+    if (style.owners.at(popup).after == slot) return popup;
+  auto from = std::ranges::find(popups, slot);
+  while (from != popups.end() && !last(slot)) {
+    slot = style.owners.at(slot).after;
+    from = std::ranges::find(popups, slot);
+  }
+  if (from == popups.end()) {
+    int next = slot < 0 ? host.firstChild(parent) : host.nextSibling(slot);
+    while (next >= 0 && style.owners.contains(next)) next = host.nextSibling(next);
+    if (next >= 0) return next;
+    from = popups.begin();
+  } else ++from;
+  from = std::find_if(from, popups.end(), last);
+  return from == popups.end() ? -1 : *from;
+}
+
+std::string_view containedDirection(CssHost& host, const CssStyle& style, int root) {
+  using namespace peach_scene;
+  const auto& document = style.document;
+  int slot = documentNext(host, style, root, -1);
+  while (slot >= 0) {
+    const auto* element = document.elementAt(slot);
+    if (host.kind(slot) == PEACH_NODE_TEXT &&
+        !host.generated(slot)) {
+      if (const auto direction = strongDirection(host.text(slot)); !direction.empty()) return direction;
+    }
+    if (const int first = documentNext(host, style, slot, -1);
+        first >= 0 && (!element || !directionBoundary(document, *element))) {
+      slot = first;
+      continue;
+    }
+    int next = -1;
+    while (slot != root && next < 0) {
+      const int parent = documentParent(host, style, slot);
+      next = documentNext(host, style, parent, slot);
+      slot = next < 0 ? parent : next;
+    }
+    if (slot == root) break;
+  }
+  return "ltr";
+}
+
 void collectStyleChildren(CssHost& host, CssStyle& style, int slot, int parent,
                           int& lastText, bool& hasText) {
-  for (int child = host.firstChild(slot); child >= 0;
-       child = host.nextSibling(child)) {
+  for (int child = documentNext(host, style, slot, -1); child >= 0;
+       child = documentNext(host, style, slot, child)) {
     const auto handle = styleNode(host, child);
     if (const auto* element = style.document.element(handle)) {
       if (element->generated == GeneratedPseudo::None && !style.vectors.isShape(child) &&
@@ -495,7 +535,7 @@ void adoptChangedChildren(CssHost& host, CssStyle& style) {
   for (int slot : style.changedParents) {
     if (!host.live(slot)) continue;
     if (!style.automaticDirectionNodes.empty()) {
-      for (int at = slot; at >= 0; at = host.parent(at)) {
+      for (int at = slot; at >= 0; at = documentParent(host, style, at)) {
         const auto* element = style.document.elementAt(at);
         if (!element) continue;
         if (style.automaticDirectionNodes.contains(at)) style.document.invalidate(element->node, false);
@@ -749,7 +789,7 @@ bool syncCounters(CssHost& host, CssStyle& style) {
   std::unordered_set<int> paths;
   for (const auto* slots : {&style.counterReaders, &style.counterSources})
     for (const int slot : *slots)
-      for (int at = slot; at >= 0 && paths.insert(at).second; at = host.parent(at)) {}
+      for (int at = slot; at >= 0 && paths.insert(at).second; at = documentParent(host, style, at)) {}
   bool changed = false;
   while (!scopes.empty()) {
     auto& scope = scopes.back();
@@ -759,7 +799,7 @@ bool syncCounters(CssHost& host, CssStyle& style) {
       continue;
     }
     const int slot = scope.next;
-    scope.next = host.nextSibling(slot);
+    scope.next = scope.parent < 0 ? -1 : documentNext(host, style, scope.parent, slot);
     if (!paths.contains(slot)) continue;
     const auto* element = style.document.elementAt(slot);
     const auto* computed = element ? element->computed.get() : nullptr;
@@ -815,10 +855,11 @@ bool syncCounters(CssHost& host, CssStyle& style) {
       }
       changed |= setGeneratedText(host, style, slot, text);
     }
-    if (const int first = host.firstChild(slot); first >= 0)
+    if (const int first = documentNext(host, style, slot, -1); first >= 0)
       scopes.push_back({slot, first, values.size()});
   }
   style.counterTopology = host.topologyRevision();
+  style.countersMoved = false;
   return changed;
 }
 
@@ -926,6 +967,15 @@ void peach_core_impl::cssStyleDestroy(CssHost& host) {
   host.style = nullptr;
 }
 
+static void disown(CssStyle& style, int slot) {
+  const auto found = style.owners.find(slot);
+  if (found == style.owners.end()) return;
+  const auto siblings = style.owned.find(found->second.slot);
+  std::erase(siblings->second, slot);
+  if (siblings->second.empty()) style.owned.erase(siblings);
+  style.owners.erase(found);
+}
+
 void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
   peach_layout::retireCssElement(slot);
   if (!host.state.snapStyles.empty()) host.state.snapStyles.erase(slot);
@@ -955,6 +1005,13 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     style->animations.retire(slot, style->values);
     style->transitions.retire(slot);
     if (!style->movingColors.empty()) style->movingColors.erase(slot);
+    if (!style->owners.empty()) {
+      disown(*style, slot);
+      if (const auto owned = style->owned.find(slot); owned != style->owned.end()) {
+        for (const int child : owned->second) style->owners.erase(child);
+        style->owned.erase(owned);
+      }
+    }
     style->motionEvents.retire(slot);
     style->vectors.retire(slot);
     if (auto* element = style->document.element(node)) {
@@ -993,6 +1050,23 @@ void peach_core_impl::cssStyleResetSubtree(CssHost& host, int root) {
 
 void peach_core_impl::cssStyleChildren(CssHost& host, int slot) {
   if (host.style && slot >= 0) host.style->changedParents.insert(slot);
+}
+
+void peach_core_impl::cssStyleOwner(CssHost& host, int slot, int owner, int after) {
+  if (owner < 0 && (!host.style || !host.style->owners.contains(slot))) return;
+  auto& style = ensureDocument(host);
+  if (const auto found = style.owners.find(slot); found != style.owners.end()) {
+    if (found->second.slot == owner && found->second.after == after) return;
+    cssStyleChildren(host, found->second.slot);
+    disown(style, slot);
+  }
+  style.countersMoved = true;
+  if (owner >= 0) {
+    style.owners[slot] = {owner, after};
+    style.owned[owner].push_back(slot);
+    cssStyleChildren(host, owner);
+  }
+  cssStyleChildren(host, host.parent(slot));
 }
 
 bool peach_core_impl::cssTextRequiresRestyle(CssHost& host, int slot, std::string_view next) {
@@ -1239,7 +1313,7 @@ static CssSelectionPaint declaredSelection(CssHost& host, int slot) {
   auto* style = host.style;
   if (!style || !style->document.hasPseudoRules(GeneratedPseudo::Selection)) return paint;
   std::vector<Node> ancestors;
-  for (int at = slot; at >= 0; at = host.parent(at)) {
+  for (int at = slot; at >= 0; at = documentParent(host, *style, at)) {
     if (const auto* element = style->document.elementAt(at); element && element->computed)
       ancestors.push_back(element->node);
   }
@@ -1326,7 +1400,7 @@ bool peach_core_impl::cssStyleHasWork(CssHost& host) {
       style->document.hasPendingRestyle() || style->queries.hasPendingChanges() ||
       style->vectors.hasPendingChanges() || style->animations.hasProgramChanges() ||
       style->animationRevision != style->queries.animationRevision() ||
-      (!style->counterReaders.empty() && style->counterTopology != host.topologyRevision());
+      (!style->counterReaders.empty() && (style->countersMoved || style->counterTopology != host.topologyRevision()));
 }
 
 bool peach_core_impl::cssStyleRestyle(CssHost& host) {
@@ -1440,7 +1514,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       hints.uikitSwitch = (host.state.domCapabilities & PEACH_DOM_UIKIT_SWITCH) && cssEqual(authored, "checkbox");
     }
     hints.direction = style.automaticDirectionNodes.contains(element.node.slot)
-        ? containedDirection(host, document, element.node.slot) : htmlDirection(document, element);
+        ? containedDirection(host, style, element.node.slot) : htmlDirection(document, element);
     std::string_view span;
     const auto& atoms = document.atoms();
     for (const auto& attr : element.attributes) {
@@ -1612,6 +1686,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       host.setFieldsetPart(node.slot, tag == "legend");
     if (element->html && (tag == "button" || tag == "input"))
       context.layout |= host.setCentersContent(node.slot, tag == "button" || style->document.isInputButton(*element));
+    if (element->html && tag == "select") context.layout |= host.setUnseenContent(node.slot, true);
     const auto& text = after.text();
     if (text.nativeDark || (before && before->text().nativeDark))
       host.setNativeColorScheme(node.slot, text.nativeDark, text.followsColorSchemePreference());
@@ -1729,7 +1804,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     applied.layout = true;
     style->queries.restyle(style->values, context);
   }
-  if (!style->counterReaders.empty() && (applied.countersChanged || style->counterTopology != host.topologyRevision()))
+  if (!style->counterReaders.empty() && (applied.countersChanged || style->countersMoved || style->counterTopology != host.topologyRevision()))
     applied.layout |= syncCounters(host, *style);
   const auto revision = style->queries.animationRevision();
   style->animations.collectChanged(style->animationRevision == revision ? std::nullopt : std::optional{revision},

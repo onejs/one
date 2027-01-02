@@ -125,8 +125,12 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     auto* motion = gtk_event_controller_motion_new();
     const auto move = +[](GtkEventControllerMotion* controller,
         double x, double y, Presentation* self) {
-      if (const auto origin = self->contentOrigin())
-        self->desktop.hover(controller, origin->x + x, origin->y + y, self->content);
+      const auto origin = self->contentOrigin();
+      if (!origin) return;
+      if (!self->press) return self->desktop.hover(controller, origin->x + x, origin->y + y, self->content);
+      self->press.emplace(origin->x + x, origin->y + y);
+      self->desktop.pointer(PEACH_POINTER_MOVE, origin->x + x, origin->y + y, 1,
+          gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller)), self->content);
     };
     g_signal_connect(motion, "enter", G_CALLBACK(move), this);
     g_signal_connect(motion, "motion", G_CALLBACK(move), this);
@@ -273,7 +277,7 @@ void Desktop::bindPresentations() {
   }
 }
 
-peach_node Desktop::paintPresentations(double time) {
+const Desktop::Presentation* Desktop::topDialog() const {
   const Presentation* dialog = nullptr;
   for (const auto& [_, presentation] : presentations_) {
     if (!presentation->popover && presentation->bound && presentation->open &&
@@ -281,6 +285,19 @@ peach_node Desktop::paintPresentations(double time) {
         (!dialog || presentation->order > dialog->order))
       dialog = presentation.get();
   }
+  return dialog;
+}
+
+// an open dialog is drawn over the page as a layer of its own, so input asks it first too.
+// in the page's own order a positioned element is lifted above the root that holds dialogs
+peach_node Desktop::dialogAt(double x, double y) const {
+  const auto* dialog = topDialog();
+  return dialog && peach_mount_hit_test_in_root(core_, surface_, dialog->content, x, y)
+      ? dialog->content : PEACH_NODE_NONE;
+}
+
+peach_node Desktop::paintPresentations(double time) {
+  const auto* dialog = topDialog();
   for (const auto& [_, presentation] : presentations_) {
     if (presentation->popover) presentation->paintPopover(time);
     else presentation->placeDialog(presentation.get() == dialog);

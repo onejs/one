@@ -3128,10 +3128,11 @@ public final class PeachMount {
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSize);
+        label.setLayoutDirection(rightToLeft(core, handle) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         if (!applyDOMField(label, handle)) label.setTypeface(fieldTypeface(paragraph, fontWeight));
       } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
     } else if (view instanceof PeachDOMRangeInput) {
-      view.setLayoutDirection(rangeRTL(core, handle) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+      view.setLayoutDirection(rightToLeft(core, handle) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
     } else if (view instanceof PeachVector) {
       ((PeachVector) view).update(core, handle, pixelWidth, pixelHeight, metrics.density);
     } else if (view instanceof PictureView) {
@@ -3214,7 +3215,7 @@ public final class PeachMount {
     node.drawn.position(scrollX(node), node.view.getScrollY());
   }
 
-  private static native boolean rangeRTL(long core, long node);
+  private static native boolean rightToLeft(long core, long node);
   private final int[] domField = new int[6];
   private final float[] domFont = new float[3];
   private static native String[] readDOMField(long core, long node, float density, int[] field, float[] font);

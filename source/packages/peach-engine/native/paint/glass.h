@@ -1435,38 +1435,44 @@ half4 main(float2 fragCoord) {
   half3 bgColor;
 )glassprogram"
   // an inward fold reflects color from outside the panel across the refracted image.
+  // perf: each part tests its own uniforms, so rasterRefraction drops the ones a panel leaves
+  // off, and edge light stays at the edge. a cloud phone's picture of a system alert went from
+  // 1.94 to 1.45 seconds.
 R"glassprogram(
   const half3 LUMA709 = half3(0.2126, 0.7152, 0.0722);
   half bendLight = 0.0;
-  bool inward = iRimFold.x < 0.0 && iRimFold.y > 0.0;
-  if (inward && distFromEdge < 36.0) {
-    float axis = abs(surfaceNormal.y);
-    float2 relative = (halfSize - localCoord) / max(halfSize, float2(1.0));
-    float2 tangent = float2(-surfaceNormal.y, surfaceNormal.x);
-    float along = dot(relative, tangent);
-    float edge = 1.0 - smoothstep(0.0, 14.0, distFromEdge);
-    float slide = along * abs(along) * (5.0 + 11.0 * lightScheme) * edge;
-    float2 shifted = pixelCoord + slide * (tangent.x * iLocalToPixelX + tangent.y * iLocalToPixelY);
-    bgColor = sampleBackdrop(shifted);
-    float band = iRimFold.y * (1.0 + 0.35 * lightScheme);
-    float2 offset = surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY;
-    if (distFromEdge < band) {
-      float t = distFromEdge / band;
-      float pull = iRimFold.x * (1.0 - sqrt(t * (2.0 - t)));
-      float side = (1.0 - axis) * (1.0 - (1.0 - lightScheme) * smoothstep(0.15, 0.7, dot(bgColor, LUMA709)));
-      float strength = 1.0 - 0.5 * side;
-      half3 folded = sampleBackdrop(shifted + pull * strength * offset);
-      half contrast = abs(dot(folded - bgColor, LUMA709));
-      bendLight = contrast * half(0.13 * axis * lightScheme * (1.0 - smoothstep(0.0, 0.65, t)));
-      bgColor = mix(bgColor, folded, half((iRimFold.z + t * (0.2 - 0.36 * lightScheme)) * strength));
+  if (iRimFold.x < 0.0 && iRimFold.y > 0.0) {
+    if (distFromEdge < 36.0) {
+      float axis = abs(surfaceNormal.y);
+      float2 relative = (halfSize - localCoord) / max(halfSize, float2(1.0));
+      float2 tangent = float2(-surfaceNormal.y, surfaceNormal.x);
+      float along = dot(relative, tangent);
+      float edge = 1.0 - smoothstep(0.0, 14.0, distFromEdge);
+      float slide = along * abs(along) * (5.0 + 11.0 * lightScheme) * edge;
+      float2 shifted = pixelCoord + slide * (tangent.x * iLocalToPixelX + tangent.y * iLocalToPixelY);
+      bgColor = sampleBackdrop(shifted);
+      float band = iRimFold.y * (1.0 + 0.35 * lightScheme);
+      float2 offset = surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY;
+      if (distFromEdge < band) {
+        float t = distFromEdge / band;
+        float pull = iRimFold.x * (1.0 - sqrt(t * (2.0 - t)));
+        float side = (1.0 - axis) * (1.0 - (1.0 - lightScheme) * smoothstep(0.15, 0.7, dot(bgColor, LUMA709)));
+        float strength = 1.0 - 0.5 * side;
+        half3 folded = sampleBackdrop(shifted + pull * strength * offset);
+        half contrast = abs(dot(folded - bgColor, LUMA709));
+        bendLight = contrast * half(0.13 * axis * lightScheme * (1.0 - smoothstep(0.0, 0.65, t)));
+        bgColor = mix(bgColor, folded, half((iRimFold.z + t * (0.2 - 0.36 * lightScheme)) * strength));
+      }
+      half3 reflection = bg.eval(shifted + (36.0 + 36.0 * axis) * offset).rgb - bgColor;
+      half amount = lightScheme > 0.5 ? half(0.14) : half(0.2) * (1.0 - dot(bgColor, LUMA709));
+      bgColor += (reflection - dot(reflection, LUMA709)) * amount *
+          half(mix(0.5 * (1.0 - lightScheme), 1.0, axis) * (1.0 - smoothstep(0.0, 36.0, distFromEdge)));
+    } else {
+      bgColor = sampleBackdrop(pixelCoord);
     }
-    half3 reflection = bg.eval(shifted + (36.0 + 36.0 * axis) * offset).rgb - bgColor;
-    half amount = lightScheme > 0.5 ? half(0.14) : half(0.2) * (1.0 - dot(bgColor, LUMA709));
-    bgColor += (reflection - dot(reflection, LUMA709)) * amount *
-        half(mix(0.5 * (1.0 - lightScheme), 1.0, axis) * (1.0 - smoothstep(0.0, 36.0, distFromEdge)));
-  } else if (inward || (iLensStrength == 0.0 && iChromaticAberration == 0.0 &&
+  } else if (iLensStrength == 0.0 && iChromaticAberration == 0.0 &&
       iRimFold.y == 0.0 && iReflectionPersistence == 0.0 &&
-      iRefractionSampleOffset == float2(0.0))) {
+      iRefractionSampleOffset == float2(0.0)) {
     bgColor = sampleBackdrop(pixelCoord);
   } else {
     float strength = iInteractionIntensity * refractionVisible * iLensStrength;
@@ -1575,39 +1581,13 @@ R"glassprogram(
     bgColor = mix(refractColor, reflectColor, half(reflectMix));
   }
   half3 sharpColor = sharpBg.eval(pixelCoord).rgb;
-  bgColor = mix(
-    bgColor,
-    sharpColor,
-    half(edgeSq * iRefractionSharpShare / max(iRefractionExponent, 1.0))
-  );
-  float rimBrightness = liquidGlassRimBrightness(
-    surfaceNormal,
-    localCoord,
-    iSize,
-    iLightDir,
-    iLightIntensity,
-    iEdgeAmbient
-  );
-
-  float fresnel = pow(length((localCoord - halfSize) / halfSize), 2.0) * 0.25;
-
-  float borderMask = liquidGlassBorderMask(distFromEdge, pixelWidth);
-  float regularRimMask =
-      1.0 - smoothstep(0.0, 3.4 * pixelWidth, distFromEdge - 0.6 * pixelWidth);
-  float configuredRimMask = 1.0 - smoothstep(
-    0.0, max(iRimWidth, pixelWidth), distFromEdge - 0.6 * pixelWidth
-  );
-  float clearRimMask = mix(borderMask, configuredRimMask, step(0.001, iRimWidth));
-  float rimMask = mix(clearRimMask, regularRimMask, iAdaptiveContrast);
-  float bevelBrightness = mix(rimBrightness, iEdgeAmbient, iAdaptiveContrast);
-  float directionalBrightness = liquidGlassRimBrightness(
-    surfaceNormal, localCoord, iSize, iLightDir,
-    iRimLighting.y, iRimLighting.z, iRimLighting.x
-  );
-  half3 rimColor = half3(1.0) * half(mix(
-    bevelBrightness, directionalBrightness, iRimLighting.w
-  ));
-
+  if (iRefractionSharpShare != 0.0) {
+    bgColor = mix(
+      bgColor,
+      sharpColor,
+      half(edgeSq * iRefractionSharpShare / max(iRefractionExponent, 1.0))
+    );
+  }
   float schemeMix = lightScheme;
   half3 tintRgb = mix(half3(iGlassColorDark.rgb), half3(iGlassColor.rgb), half(schemeMix));
   float tintA = mix(iGlassColorDark.a, iGlassColor.a, schemeMix);
@@ -1629,50 +1609,17 @@ R"glassprogram(
     half3(1.0)
   );
   finalColor = mix(finalColor, curveBody, half(iBodyCurveChroma.y * iBodyOpacity));
-  half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
-  half darkShare = max(half(1.0) - curveLuma, half(0.0));
-  finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
-    abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
+  if (iDetailLift != 0.0) {
+    half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
+    half darkShare = max(half(1.0) - curveLuma, half(0.0));
+    finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
+      abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
+  }
 )glassprogram"
   // the rim reflects the blurred backdrop 6pt outside the edge, so content
   // under the glass near the edge reaches it through the blur as well as the
   // page beyond it.
 R"glassprogram(
-  float2 rimProbePixel = pixelCoord +
-    (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
-  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
-  if (inward) {
-    half glint = max(rimLuma - curveLuma, half(0.0)) *
-        half(abs(surfaceNormal.x) * (1.0 - smoothstep(0.0, 1.5, distFromEdge)));
-    half shade = abs(curveLuma - rimLuma) *
-        half(0.045 * abs(surfaceNormal.y) * (1.0 - lightScheme) * (1.0 - smoothstep(0.0, 45.0, distFromEdge)));
-    finalColor += half3(bendLight + (0.14 + 0.16 * lightScheme) * glint - shade);
-  }
-  half rimLevel = half(iBodyCurve.x) +
-    rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
-  half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +
-    curveLevel * half(iBodyCurveRimShape.y);
-  float horizontalEdge = step(
-    min(localCoord.y, iSize.y - localCoord.y),
-    min(localCoord.x, iSize.x - localCoord.x)
-  );
-  float2 edgeAlong = abs(localCoord - iSize * 0.5) / max(iSize * 0.5, float2(0.001));
-  float centreAlong = mix(edgeAlong.y, edgeAlong.x, horizontalEdge);
-  curveRim += half(iBodyCurveRimShape.z *
-    exp(-centreAlong * centreAlong / max(2.0 * iBodyCurveRimShape.w * iBodyCurveRimShape.w, 0.0001)));
-  float2 rimEdgePoint = localCoord + surfaceNormal * distFromEdge;
-  float2 rimEdgeGap = min(rimEdgePoint, iSize - rimEdgePoint);
-  float rimWrap = mix(
-    iBodyCurveRimWrap.x * exp(-rimEdgeGap.y / max(iBodyCurveRimWrap.y, 0.001)) *
-      (1.0 - smoothstep(iBodyCurveRimWrap.z, iBodyCurveRimWrap.w, rimEdgeGap.y)),
-    1.0,
-    smoothstep(1.528 * iRadius - 2.0, 1.528 * iRadius, rimEdgeGap.x)
-  );
-  curveRim *= half(mix(
-    1.0,
-    iBodyCurveRimWrap.x > 0.0 ? rimWrap : horizontalEdge,
-    iBodyCurveRimShape.x
-  ));
   float curveRimDepth = max(distFromEdge - mix(1.5, 0.5, iBodyCurveRimRamp.x) * pixelWidth, 0.0);
   float curveRimFall = mix(
     iBodyCurveRimRamp.x > 0.5
@@ -1681,13 +1628,55 @@ R"glassprogram(
     exp(-curveRimDepth / max(iBodyCurveRimRamp.z, 0.001)),
     iBodyCurveRimRamp.y
   );
-  half3 curveRimLift = half3(max(curveRim, half(0.0)) * half(curveRimFall) * half(iBodyCurveChroma.y));
-  half3 curveRimRoom = max(half3(1.0) - finalColor, half3(0.001));
-  finalColor = mix(
-    finalColor + curveRimLift,
-    half3(1.0) - curveRimRoom * exp(-curveRimLift / curveRimRoom),
-    half(iBodyCurveRimRamp.w)
-  );
+  bool edgeLit = curveRimFall * iBodyCurveChroma.y > 0.0;
+  if (iRimFold.x < 0.0 && iRimFold.y > 0.0) {
+    edgeLit = edgeLit || distFromEdge < (iLightAppearance < 1.0 ? 45.0 : 1.5);
+    if (!edgeLit) finalColor += half3(bendLight);
+  }
+  if (edgeLit) {
+    float2 rimProbePixel = pixelCoord +
+      (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
+    half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
+    if (iRimFold.x < 0.0 && iRimFold.y > 0.0) {
+      half glint = max(rimLuma - curveLuma, half(0.0)) *
+          half(abs(surfaceNormal.x) * (1.0 - smoothstep(0.0, 1.5, distFromEdge)));
+      half shade = abs(curveLuma - rimLuma) *
+          half(0.045 * abs(surfaceNormal.y) * (1.0 - lightScheme) * (1.0 - smoothstep(0.0, 45.0, distFromEdge)));
+      finalColor += half3(bendLight + (0.14 + 0.16 * lightScheme) * glint - shade);
+    }
+    half rimLevel = half(iBodyCurve.x) +
+      rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
+    half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +
+      curveLevel * half(iBodyCurveRimShape.y);
+    float horizontalEdge = step(
+      min(localCoord.y, iSize.y - localCoord.y),
+      min(localCoord.x, iSize.x - localCoord.x)
+    );
+    float2 edgeAlong = abs(localCoord - iSize * 0.5) / max(iSize * 0.5, float2(0.001));
+    float centreAlong = mix(edgeAlong.y, edgeAlong.x, horizontalEdge);
+    curveRim += half(iBodyCurveRimShape.z *
+      exp(-centreAlong * centreAlong / max(2.0 * iBodyCurveRimShape.w * iBodyCurveRimShape.w, 0.0001)));
+    float2 rimEdgePoint = localCoord + surfaceNormal * distFromEdge;
+    float2 rimEdgeGap = min(rimEdgePoint, iSize - rimEdgePoint);
+    float rimWrap = mix(
+      iBodyCurveRimWrap.x * exp(-rimEdgeGap.y / max(iBodyCurveRimWrap.y, 0.001)) *
+        (1.0 - smoothstep(iBodyCurveRimWrap.z, iBodyCurveRimWrap.w, rimEdgeGap.y)),
+      1.0,
+      smoothstep(1.528 * iRadius - 2.0, 1.528 * iRadius, rimEdgeGap.x)
+    );
+    curveRim *= half(mix(
+      1.0,
+      iBodyCurveRimWrap.x > 0.0 ? rimWrap : horizontalEdge,
+      iBodyCurveRimShape.x
+    ));
+    half3 curveRimLift = half3(max(curveRim, half(0.0)) * half(curveRimFall) * half(iBodyCurveChroma.y));
+    half3 curveRimRoom = max(half3(1.0) - finalColor, half3(0.001));
+    finalColor = mix(
+      finalColor + curveRimLift,
+      half3(1.0) - curveRimRoom * exp(-curveRimLift / curveRimRoom),
+      half(iBodyCurveRimRamp.w)
+    );
+  }
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
@@ -1775,32 +1764,38 @@ R"glassprogram(
     half3(1.0)
   );
   half clearLuma = dot(bgColor, half3(0.2126, 0.7152, 0.0722));
-  half3 clearBody = clamp(
-    half3(clearLuma * half(0.954) + half(0.1255)) + (bgColor - half3(clearLuma)) * half(1.06),
-    half3(0.0),
-    half3(1.0)
-  );
-  finalColor = mix(finalColor, clearBody, half(iMeasuredTransfer * (1.0 - iAdaptiveContrast)));
-  half3 accessCurve = half3(mix(iAccessDark, iAccessLight, lightScheme));
-  half accessLevel = accessCurve.x + clearLuma * (accessCurve.y + clearLuma * accessCurve.z);
-  finalColor = mix(
-    finalColor,
-    clamp(
-      half3(accessLevel) + (bgColor - half3(clearLuma)) * max(accessCurve.y, half(0.0)),
+  if (iMeasuredTransfer * (1.0 - iAdaptiveContrast) != 0.0) {
+    half3 clearBody = clamp(
+      half3(clearLuma * half(0.954) + half(0.1255)) + (bgColor - half3(clearLuma)) * half(1.06),
       half3(0.0),
       half3(1.0)
-    ),
-    half(iAccessBody)
-  );
+    );
+    finalColor = mix(finalColor, clearBody, half(iMeasuredTransfer * (1.0 - iAdaptiveContrast)));
+  }
+  if (iAccessBody != 0.0) {
+    half3 accessCurve = half3(mix(iAccessDark, iAccessLight, lightScheme));
+    half accessLevel = accessCurve.x + clearLuma * (accessCurve.y + clearLuma * accessCurve.z);
+    finalColor = mix(
+      finalColor,
+      clamp(
+        half3(accessLevel) + (bgColor - half3(clearLuma)) * max(accessCurve.y, half(0.0)),
+        half3(0.0),
+        half3(1.0)
+      ),
+      half(iAccessBody)
+    );
+  }
   half tintedFrom = dot(finalColor, half3(0.2126, 0.7152, 0.0722));
-  half3 tintedColor = clamp(
-    half3(iSurfaceTint.rgb) +
-      (tintedFrom - half(mix(0.145, 1.0, lightScheme))) *
-      half(mix(0.2111, 0.2473, lightScheme)),
-    half3(0.0),
-    half3(1.0)
-  );
-  finalColor = mix(finalColor, tintedColor, half(iSurfaceTint.a * (1.0 - iBodyTint.a)));
+  if (iSurfaceTint.a * (1.0 - iBodyTint.a) != 0.0) {
+    half3 tintedColor = clamp(
+      half3(iSurfaceTint.rgb) +
+        (tintedFrom - half(mix(0.145, 1.0, lightScheme))) *
+        half(mix(0.2111, 0.2473, lightScheme)),
+      half3(0.0),
+      half3(1.0)
+    );
+    finalColor = mix(finalColor, tintedColor, half(iSurfaceTint.a * (1.0 - iBodyTint.a)));
+  }
 )glassprogram"
   // an opaque swiftui tint shows at its own colour, moved by the refracted
   // backdrop's luma and shaded over a dark one (glass-tint, ios 27: systemRed
@@ -1853,28 +1848,60 @@ R"glassprogram(
   }
   half3 clearSurfaceColor = finalColor;
   if (iBodyCurveChroma.y == 0.0) {
+    float rimBrightness = liquidGlassRimBrightness(
+      surfaceNormal,
+      localCoord,
+      iSize,
+      iLightDir,
+      iLightIntensity,
+      iEdgeAmbient
+    );
+
+    float borderMask = liquidGlassBorderMask(distFromEdge, pixelWidth);
+    float regularRimMask =
+        1.0 - smoothstep(0.0, 3.4 * pixelWidth, distFromEdge - 0.6 * pixelWidth);
+    float configuredRimMask = 1.0 - smoothstep(
+      0.0, max(iRimWidth, pixelWidth), distFromEdge - 0.6 * pixelWidth
+    );
+    float clearRimMask = mix(borderMask, configuredRimMask, step(0.001, iRimWidth));
+    float rimMask = mix(clearRimMask, regularRimMask, iAdaptiveContrast);
+    float bevelBrightness = mix(rimBrightness, iEdgeAmbient, iAdaptiveContrast);
+    float directionalBrightness = liquidGlassRimBrightness(
+      surfaceNormal, localCoord, iSize, iLightDir,
+      iRimLighting.y, iRimLighting.z, iRimLighting.x
+    );
+    half3 rimColor = half3(1.0) * half(mix(
+      bevelBrightness, directionalBrightness, iRimLighting.w
+    ));
     finalColor = mix(finalColor, half3(0.0), half(brightBackdrop * borderMask * 0.12));
     finalColor += rimColor * half(rimMask) * half(mix(0.3, 0.85, lightSurface)) *
         half(1.0 - brightBackdrop * 0.72);
   }
-  float2 shadeNormal = edgeLen > 0.001
-      ? surfaceNormal
-      : (q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y)));
-  float sideShade = shadeNormal.x * shadeNormal.x *
-    (1.0 - smoothstep(iLobeEnd.x, iLobeEnd.y, distFromEdge));
-  finalColor -= half(iBevelShade.y * (
-    max(-shadeNormal.y, 0.0) *
-      smoothstep(iLobeTop.x, iLobeTop.y, distFromEdge) * (1.0 - smoothstep(iLobeTop.z, iLobeTop.w, distFromEdge)) +
-    iLobeBody.y * sideShade
-  )) * mix(half3(1.0), finalColor, half(iLobeBody.x));
-  finalColor += half3(1.0) * half(fresnel * 0.04 * (1.0 - iAdaptiveContrast));
-  finalColor = mix(
-    finalColor,
-    mix(clearSurfaceColor, half3(1.0), half(liquidGlassClearRimOpacity(
-      distFromEdge, pixelWidth, iLightAppearance
-    ))),
-    half(iMeasuredTransfer * (1.0 - iAdaptiveContrast))
-  );
+  if (iBevelShade.y != 0.0) {
+    float2 shadeNormal = edgeLen > 0.001
+        ? surfaceNormal
+        : (q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y)));
+    float sideShade = shadeNormal.x * shadeNormal.x *
+      (1.0 - smoothstep(iLobeEnd.x, iLobeEnd.y, distFromEdge));
+    finalColor -= half(iBevelShade.y * (
+      max(-shadeNormal.y, 0.0) *
+        smoothstep(iLobeTop.x, iLobeTop.y, distFromEdge) * (1.0 - smoothstep(iLobeTop.z, iLobeTop.w, distFromEdge)) +
+      iLobeBody.y * sideShade
+    )) * mix(half3(1.0), finalColor, half(iLobeBody.x));
+  }
+  if (iAdaptiveContrast != 1.0) {
+    float fresnel = pow(length((localCoord - halfSize) / halfSize), 2.0) * 0.25;
+    finalColor += half3(1.0) * half(fresnel * 0.04 * (1.0 - iAdaptiveContrast));
+  }
+  if (iMeasuredTransfer * (1.0 - iAdaptiveContrast) != 0.0) {
+    finalColor = mix(
+      finalColor,
+      mix(clearSurfaceColor, half3(1.0), half(liquidGlassClearRimOpacity(
+        distFromEdge, pixelWidth, iLightAppearance
+      ))),
+      half(iMeasuredTransfer * (1.0 - iAdaptiveContrast))
+    );
+  }
   finalColor = min(finalColor, half3(1.3));
 
   float alpha = mix(

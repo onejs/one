@@ -85,7 +85,7 @@ export function PasskeySignIn({
 ## Token storage across platforms
 
 - **Web**: use `HttpOnly`, `Secure`, `SameSite=Lax` cookies set by `+api.ts` auth endpoints or SSR loaders.
-- **iOS, macOS and Android** can keep session tokens in [`One.SecureStore`](native/secure-store.md). It uses the Apple Keychain or a key in the Android Keystore. Keep ordinary preferences in `One.Storage`.
+- **iOS, macOS, Android and Linux** can keep session tokens in [`One.SecureStore`](native/secure-store.md). It uses the Apple Keychain, a key in the Android Keystore or the Linux keyring. Keep ordinary preferences in `One.Storage`.
 - **Android** apps can use `requireAuthentication: true` with asynchronous SecureStore calls to require biometrics. Deleting an item does not prompt.
 - **iOS and macOS** apps can use [`One.ProtectedStore`](native/protected-store.md) to require biometrics or a device passcode for reads and changes.
 

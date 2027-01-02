@@ -1,13 +1,13 @@
 ---
 title: Secure Store
-description: Encrypted string storage in the Apple Keychain and under an Android Keystore key
+description: Encrypted string storage in the Apple Keychain, under an Android Keystore key and in the Linux keyring
 ---
 
 `One.SecureStore` keeps small secrets: session tokens, refresh tokens, API
 keys. On iOS and macOS each value is a Keychain item; on Android each value
 is encrypted with AES-256-GCM under a key that lives in the Android Keystore
-and never leaves the device. On web every call rejects. Linux and Windows
-have no `One.SecureStore`.
+and never leaves the device. On Linux each value is an item in the system
+keyring. On web every call rejects. Windows has no `One.SecureStore`.
 
 Use it for anything you would not want in a plain file. Set
 `requireAuthentication` for biometric protection. For explicit per-operation
@@ -48,6 +48,12 @@ front of the ciphertext in a private preferences file. Writes and deletes
 commit to disk before they resolve, so a relaunch right after a write still
 reads it. If the Keystore loses the key, as can happen after a restore, the
 next write creates a new key and writes again under it.
+
+**Linux.** Values go to the keyring that GNOME, KDE and password managers
+provide through the Secret Service. Items belong to your app id. The desktop
+asks the person to unlock a locked keyring. If they refuse, or the computer
+has no keyring, the call fails. The sync methods never ask: they fail while
+the keyring is locked, so use `getItem` to read a saved session. One never writes the value to a plain file.
 
 **Both forms, one store.** `getItem` and `getItemSync` read the same items;
 only the thread differs. Async calls run on a background thread; sync calls
@@ -119,8 +125,9 @@ biometrics change, after which reads return `null`. An
 authenticated item answers a plain `getItem` too (with a prompt), and writing
 one mode replaces the other. On Android the prompt needs a foreground screen,
 so sync reads and authenticated writes throw; use the async methods.
-Deletes never prompt. A cancelled or failed prompt rejects with the operation's
-error code. Set `native.app.ios.faceIdUsageDescription` before prebuilding an
+Deletes never prompt for biometrics. A cancelled or failed prompt rejects with the operation's
+error code. On Linux every call with `requireAuthentication` fails.
+Set `native.app.ios.faceIdUsageDescription` before prebuilding an
 app that uses Face ID; for an existing native project, provide
 `NSFaceIDUsageDescription` in its Info.plist.
 
@@ -130,12 +137,12 @@ to `setItem` and replace each numeric accessibility constant with its string:
 
 ## Platform differences
 
-| | iOS | Android | Web |
-| --- | --- | --- | --- |
-| Storage | Keychain | Encrypted preferences | None, rejects |
-| Key | The Keychain's own | Keystore AES key | |
-| Readable | While unlocked | After first unlock | |
-| After uninstall | Can remain | Removed | |
+| | iOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- |
+| Storage | Keychain | Encrypted preferences | System keyring | None, rejects |
+| Key | The Keychain's own | Keystore AES key | The keyring's own | |
+| Readable | While unlocked | After first unlock | While the keyring is unlocked | |
+| After uninstall | Can remain | Removed | Remains | |
 
 ## Limits and gotchas
 
@@ -153,6 +160,9 @@ to `setItem` and replace each numeric accessibility constant with its string:
   `allowBackup` to false. If you turn backup on, the preferences file
   restores without the Keystore key, and reads fail with
   `E_SECURE_STORE_GET` until the value is written again.
+- **Linux keyrings are shared by the person's apps.** The keyring encrypts
+  values on disk, but other programs the person runs can read it while it is
+  unlocked.
 - **Web never stores secrets.** Every method rejects, or throws for the sync
   forms, because anything kept in the browser would sit in plain text.
 

@@ -132,7 +132,12 @@ bool StyleDocument::isInputButton(const Element& element) const {
   return cssEqual(type, "button") || cssEqual(type, "submit") || cssEqual(type, "reset");
 }
 
+bool StyleDocument::isOption(const Element& element) const {
+  return element.html && element.generated == GeneratedPseudo::None && atoms_.text(element.tagKey) == "option";
+}
+
 std::string_view StyleDocument::buttonLabel(const Element& element) const {
+  if (isOption(element)) return element.attribute(labelAttribute_).value_or(std::string_view{});
   if (!isInputButton(element)) return {};
   if (const auto value = element.attribute(valueAttribute_)) return *value;
   const auto type = element.attribute(typeAttribute_).value_or(std::string_view{});
@@ -701,7 +706,7 @@ void StyleDocument::mark(Slot slot, bool rematch) {
   element.rematch |= rematch;
   const bool generatedContent = hasGeneratedRules(GeneratedPseudo::Before) ||
       hasGeneratedRules(GeneratedPseudo::After);
-  const bool labelled = rematch && isInputButton(element);
+  const bool labelled = rematch && (isInputButton(element) || isOption(element));
   if (rematch && element.generated == GeneratedPseudo::None &&
       (generatedContent || labelled || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
     const auto generated = generatedChildren(element.node);

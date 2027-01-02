@@ -78,6 +78,8 @@ static void countRouteOverrides(const peach_container::StackWindowTraits& traits
 @property(nonatomic) PeachZoomTransition* zoom;
 @property(nonatomic) PeachHeaderSearch* search;
 @property(nonatomic, weak) UIScrollView* headerScrollView;
+@property(nonatomic, weak) UIScrollView* expandedScrollView;
+@property(nonatomic) BOOL searchRested;
 @end
 
 static peach_node routeNode(double node) { return peach_node(node); }
@@ -255,7 +257,31 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
 }
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
+  [self expandLargeTitle];
   [self updateScrollEdgeEffects];
+}
+// a scroll view joins its header after uikit has measured the bar, which opens the large title
+// collapsed. open it as a uikit list does: title expanded, a search field that hides out of sight.
+- (void)expandLargeTitle {
+  UIScrollView* scroll = self.headerScrollView;
+  if (!scroll.window || !self->header.largeTitleEnabled.value_or(false)) return;
+  const BOOL expanded = scroll == self.expandedScrollView;
+  if (expanded && self.searchRested) return;
+  const CGFloat top = scroll.adjustedContentInset.top;
+  if (top == 0 || scroll.contentOffset.y != -top) return;
+  UIViewController* screen = self.contentController ?: self;
+  if (!expanded) {
+    self.expandedScrollView = scroll;
+    self.searchRested = NO;
+    [screen.navigationController.navigationBar sizeToFit];
+    return;
+  }
+  // the scroll view has the expanded bar's inset by this layout
+  self.searchRested = YES;
+  UINavigationItem* item = screen.navigationItem;
+  UISearchBar* search = item.searchController.searchBar;
+  if (item.hidesSearchBarWhenScrolling && search.window)
+    scroll.contentOffset = CGPointMake(scroll.contentOffset.x, CGRectGetHeight(search.frame) - top);
 }
 - (void)updateScrollEdgeEffects {
   if (@available(iOS 26.0, *)) {

@@ -591,6 +591,8 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (inputs.clipToHostBounds ? g::kHostClip : 0) |
             (inputs.swiftPlaceholder ? g::kSwiftPlaceholder : 0) |
             (style.uikitLabel ? g::kLabel : 0) |
+            (apple && !input && !style.swiftUIText && !style.coreTextLine && inputs.numberOfLines == 1
+                    ? g::kTextKitLine : 0) |
             (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip && !style.exactLineHeight ? g::kOverflowLines : 0);
     return {double(flags),width,height,layoutWidth,inputs.rasterScale,inputs.pad.left,inputs.pad.top,inputs.offsetY,
             inputs.letterSpacing,double(paragraphAlignment(style.textAlign, direction)),0,0,0,0,0};

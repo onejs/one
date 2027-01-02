@@ -208,6 +208,7 @@ public:
   // an input button's label, which html draws from its value; empty elsewhere
   std::string_view buttonLabel(const Element&) const;
   bool isButton(const Element&) const;
+  bool isOption(const Element& element) const;
   bool isInputButton(const Element&) const;
   void retire(Node node);
   void retireBatch(std::span<Node> nodes);
@@ -481,6 +482,7 @@ private:
   bool hasInheritedState_ = false;
   uint64_t disabledRevision_ = 0;
   const Atom typeAttribute_ = atoms_.intern("type");
+  const Atom labelAttribute_ = atoms_.intern("label");
   const Atom editableAttribute_ = atoms_.intern("contenteditable");
   // the elements below hold entries of all three, so these outlive them
   AttributeValues attributeValues_;

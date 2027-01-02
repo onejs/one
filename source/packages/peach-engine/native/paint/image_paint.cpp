@@ -276,43 +276,55 @@ struct ContentsCenterAxis {
 };
 
 ContentsCenterAxis contentsCenterAxis(double extent, double origin, double length,
-                                     double start, double end, double sourceScale) {
+                                     double start, double end, double sourceScale, double pixel,
+                                     bool ownScale) {
     const double scale = std::isfinite(sourceScale) && sourceScale > 0 ? sourceScale : 1.0;
     const double first = std::clamp(origin * extent, 0.0, extent);
     const double second = std::clamp((origin + length) * extent, 0.0, extent);
-    const auto edges = fixedEdges(first / scale, (extent - second) / scale, std::max(0.0, end - start));
-    return {{0, first, second, extent}, {start, start + edges.first, start + edges.second, end}};
+    // the mesh covers pixel centers, which a fixed edge thinner than `pixel` can miss
+    const auto fixed = [&](double edge) { return edge > 0 ? std::max(edge / scale, pixel) : 0; };
+    const double leading = fixed(first), trailing = fixed(extent - second);
+    const double span = std::max(0.0, end - start);
+    const auto edges = fixedEdges(leading, trailing, span);
+    ContentsCenterAxis axis{{0, first, second, extent},
+                            {start, start + edges.first, start + edges.second, end}};
+    if (ownScale && leading + trailing <= span) {
+        // a widened edge shows more of the bitmap, so its line is as strong as one in a wide edge
+        axis.source[1] = std::max(first, leading * scale);
+        axis.source[2] = std::min(second, extent - trailing * scale);
+    }
+    return axis;
 }
 
 int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
                        const double* center, double sourceScale, int filter,
-                       double pending, SkPaint paint) {
-    const auto x = contentsCenterAxis(image->width(), center[0], center[2],
-                                     dst[0], dst[2], sourceScale);
-    const auto y = contentsCenterAxis(image->height(), center[1], center[3],
-                                     dst[1], dst[3], sourceScale);
-    SkPoint positions[16], coordinates[16];
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            positions[row * 4 + column] = {float(x.destination[column]), float(y.destination[row])};
-            coordinates[row * 4 + column] = {float(x.source[column]), float(y.source[row])};
-        }
-    }
-    // shared vertices keep fractional tile edges coincident through the layer transform.
+                       double pending, bool shrunk, SkPaint paint) {
+    const auto& matrix = canvas->getTotalMatrix();
+    const double deviceX = std::hypot(double(matrix[0]), double(matrix[3])) * pending;
+    const double deviceY = std::hypot(double(matrix[1]), double(matrix[4])) * pending;
+    // a border drawn with fewer pixels than its bitmap has is minified along its straight runs too
+    const bool ownScale = shrunk && filter == kNearestMagnification && deviceX * 2 >= sourceScale &&
+        deviceY * 2 >= sourceScale;
+    const auto x = contentsCenterAxis(image->width(), center[0], center[2], dst[0], dst[2], sourceScale,
+                                      shrunk && deviceX > 0 ? 1 / deviceX : 0, ownScale);
+    const auto y = contentsCenterAxis(image->height(), center[1], center[3], dst[1], dst[3], sourceScale,
+                                      shrunk && deviceY > 0 ? 1 / deviceY : 0, ownScale);
+    SkPoint positions[36]{}, coordinates[36]{};
     uint16_t indices[2][54];
     int counts[2] = {};
-    double deviceX = 0, deviceY = 0;
     const bool mixed = filter >= kNearestMagnification;
-    if (mixed) {
-        const auto& matrix = canvas->getTotalMatrix();
-        deviceX = std::hypot(double(matrix[0]), double(matrix[3])) * pending;
-        deviceY = std::hypot(double(matrix[1]), double(matrix[4])) * pending;
-    }
+    // linear would spread the corner's last pixel over half of a stretched one
+    const auto sourceAt = [&](const ContentsCenterAxis& axis, int cell, int edge) {
+        const double at = axis.source[cell + edge];
+        if (!ownScale || cell != 1) return float(at);
+        const double half = std::min(0.5, (axis.source[2] - axis.source[1]) / 2);
+        return float(edge ? at - half : at + half);
+    };
     for (int row = 0; row < 3; ++row) {
         if (y.destination[row] >= y.destination[row + 1]) continue;
         for (int column = 0; column < 3; ++column) {
             if (x.destination[column] >= x.destination[column + 1]) continue;
-            const bool magnified = mixed &&
+            const bool magnified = mixed && !ownScale &&
                 (x.destination[column + 1] - x.destination[column]) * deviceX + 0.5 >=
                     x.source[column + 1] - x.source[column] &&
                 (y.destination[row + 1] - y.destination[row]) * deviceY + 0.5 >=
@@ -320,18 +332,26 @@ int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
 
             const int bucket = mixed && !magnified ? 1 : 0;
             auto& count = counts[bucket];
-            const int upperLeft = row * 4 + column;
+            // tiles that meet use the same position, so fractional edges stay coincident
+            // through the layer transform.
+            const int upperLeft = (row * 3 + column) * 4;
+            for (int corner = 0; corner < 4; ++corner) {
+                const int right = corner & 1, below = corner >> 1;
+                positions[upperLeft + corner] = {float(x.destination[column + right]),
+                                                 float(y.destination[row + below])};
+                coordinates[upperLeft + corner] = {sourceAt(x, column, right), sourceAt(y, row, below)};
+            }
             indices[bucket][count++] = upperLeft;
             indices[bucket][count++] = upperLeft + 1;
-            indices[bucket][count++] = upperLeft + 4;
+            indices[bucket][count++] = upperLeft + 2;
             indices[bucket][count++] = upperLeft + 1;
-            indices[bucket][count++] = upperLeft + 5;
-            indices[bucket][count++] = upperLeft + 4;
+            indices[bucket][count++] = upperLeft + 3;
+            indices[bucket][count++] = upperLeft + 2;
         }
     }
     for (int bucket = 0; bucket < 2; ++bucket) {
         if (!counts[bucket]) continue;
-        const auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 16, positions,
+        const auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 36, positions,
                 coordinates, nullptr, counts[bucket], indices[bucket]);
         paint.setShader(image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                 samplingOptions(layerFilter(filter, bucket == 1))));
@@ -630,7 +650,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         sampling = kSampleRepeat;
     } else if (contentsCenter && !blurred) {
         sampling = drawContentsCenter(canvas, image, dst, slices, sourceScale,
-                static_cast<int>(in[kSampling]), pending, paint);
+                static_cast<int>(in[kSampling]), pending, flags & kShrunkSurface, paint);
     } else if (mode == kStretch && rn && hasCaps) {
         const double left = jsRound(slices[0] * sourceScale), top = jsRound(slices[1] * sourceScale);
         const double right = jsRound(slices[2] * sourceScale), bottom = jsRound(slices[3] * sourceScale);

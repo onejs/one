@@ -14,6 +14,7 @@ import {
 import {
   HeaderHeightContext,
   HeaderShownContext,
+  TabBarHeightContext,
 } from '@one/runtime/ios/stack-header-contexts'
 import { UIKitRouteActivity } from '@one/runtime/ios/uikit-route-activity'
 import {
@@ -481,6 +482,12 @@ const UIKitTabItem = memo(function UIKitTabItem({
   >['dismissAdopted']
 }) {
   const { options } = screen
+  const tabBarHeight = useContext(TabBarHeightContext)
+  const tabBarHidden =
+    options.tabBarHidden ??
+    (options.tabBarStyle?.display === undefined
+      ? undefined
+      : options.tabBarStyle.display === 'none')
   if (options.tabBarRole !== undefined)
     assertSwiftUIValue(
       'Tabs.Screen.options.tabBarRole',
@@ -599,12 +606,7 @@ const UIKitTabItem = memo(function UIKitTabItem({
         placement={options.tabBarItemPlacement}
         allowsHiding={options.tabBarItemAllowsHiding}
         automaticallyActivatesSearch={options.tabBarSearchAutoFocus}
-        tabBarHidden={
-          options.tabBarHidden ??
-          (options.tabBarStyle?.display === undefined
-            ? undefined
-            : options.tabBarStyle.display === 'none')
-        }
+        tabBarHidden={tabBarHidden}
         tabBarHiddenAnimationEnabled={
           options.tabBarHiddenAnimationEnabled ?? options.tabBarVisibilityAnimationEnabled
         }
@@ -636,12 +638,14 @@ const UIKitTabItem = memo(function UIKitTabItem({
           isVisited ||
           options.tabBarRole === 'search' ? (
           <UIKitRouteActivity inactive={options.inactive ?? 'pause'} active={isActive}>
-            <TabStack
-              screen={screen}
-              adoptedScreens={adoptedScreens}
-              tabsLayoutFile={tabsLayoutFile}
-              dismissAdopted={dismissAdopted}
-            />
+            <TabBarHeightContext value={tabBarHidden ? 0 : tabBarHeight}>
+              <TabStack
+                screen={screen}
+                adoptedScreens={adoptedScreens}
+                tabsLayoutFile={tabsLayoutFile}
+                dismissAdopted={dismissAdopted}
+              />
+            </TabBarHeightContext>
           </UIKitRouteActivity>
         ) : null}
       </RNSTabsScreenIOS>
@@ -667,6 +671,7 @@ function UIKitTabsHost({
   const colors = useContext(ColorSchemeContext) === 'dark' ? dark : light
   const { processColor } = useContext(BarAppearanceContext)
   const { navigation } = useAppRuntime()
+  const [tabBarHeight, setTabBarHeight] = useState(0)
   const nativeSelection = useRef(focused.key)
   const pending = useRef<{ key: string; finish(accepted: boolean): void } | undefined>(
     undefined,
@@ -741,6 +746,9 @@ function UIKitTabsHost({
         if (environment === 'regular' || environment === 'inline')
           setAccessoryEnvironment(environment)
       }}
+      onTabBarHeight={({ nativeEvent: { height } }) => {
+        if (typeof height === 'number') setTabBarHeight(height)
+      }}
       transitioningDelegate={transitioningDelegate}
       customizationIdentifier={tabCustomizationIdentifier}
       prominentScreenKey={prominentScreenKey}
@@ -796,25 +804,29 @@ function UIKitTabsHost({
         request.finish(accepted)
       }}
     >
-      {tabScreens.map((screen) => (
-        <UIKitTabItem
-          key={screen.key}
-          screen={screen}
-          idleColor={idleTint ?? colors.text}
-          activeColor={tint ?? colors.primary}
-          idleTint={idleTint}
-          tint={tint}
-          labelStyle={labelStyle}
-          processColor={processColor}
-          isVisited={visited.has(screen.key)}
-          isActive={
-            screen === focused || screen.key === effectsTab || screen.key === requestedTab
-          }
-          adoptedScreens={adoptedScreensByTab?.get(screen.name) ?? emptyAdoptedScreens}
-          tabsLayoutFile={tabsLayoutFile}
-          dismissAdopted={dismissAdopted}
-        />
-      ))}
+      <TabBarHeightContext value={tabBarHeight}>
+        {tabScreens.map((screen) => (
+          <UIKitTabItem
+            key={screen.key}
+            screen={screen}
+            idleColor={idleTint ?? colors.text}
+            activeColor={tint ?? colors.primary}
+            idleTint={idleTint}
+            tint={tint}
+            labelStyle={labelStyle}
+            processColor={processColor}
+            isVisited={visited.has(screen.key)}
+            isActive={
+              screen === focused ||
+              screen.key === effectsTab ||
+              screen.key === requestedTab
+            }
+            adoptedScreens={adoptedScreensByTab?.get(screen.name) ?? emptyAdoptedScreens}
+            tabsLayoutFile={tabsLayoutFile}
+            dismissAdopted={dismissAdopted}
+          />
+        ))}
+      </TabBarHeightContext>
       {bottomAccessory && (
         <NativeSafeAreaProviderHost style={{ position: 'absolute', top: 0, left: 0 }}>
           {bottomAccessory(accessoryEnvironment)}

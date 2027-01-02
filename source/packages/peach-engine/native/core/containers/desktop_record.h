@@ -2,6 +2,8 @@
 
 #include "container_record.h"
 
+#include <vector>
+
 namespace peach_container {
 
 // packages/one-runtime/src/core/ios/dom-presentation.ts
@@ -31,6 +33,35 @@ inline std::optional<DesktopPresentation> readDesktopPresentation(Reader& reader
 }
 
 // packages/one-runtime/src/core/native/dom-input.ts
+struct DomSelect {
+  struct Option {
+    std::string_view key, label;
+    bool disabled;
+  };
+  bool mounted, disabled;
+  std::string_view selection, label;
+  double acknowledged;
+  std::vector<Option> options;
+};
+
+inline std::optional<DomSelect> readDomSelect(Reader& reader) {
+  if (reader.kind() != kDomSelect) return std::nullopt;
+  DomSelect field{};
+  field.mounted = reader.flag();
+  if (field.mounted) {
+    field.selection = reader.stringOr("");
+    field.label = reader.stringOr("");
+    field.disabled = reader.flag();
+    field.acknowledged = reader.number();
+    const auto count = reader.count();
+    for (uint32_t index = 0; index < count && reader.ok(); ++index) {
+      const auto key = reader.stringOr(""), label = reader.stringOr("");
+      field.options.push_back({key, label, reader.flag()});
+    }
+  }
+  return reader.ok() ? std::optional(std::move(field)) : std::nullopt;
+}
+
 struct DomCheckable {
   bool mounted, radio, checked, disabled;
   Color tint;

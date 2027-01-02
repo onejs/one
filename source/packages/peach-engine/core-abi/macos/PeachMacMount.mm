@@ -1916,37 +1916,33 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   NSNumber* key = @(node);
   switch (record.kind()) {
     case kDomSelect: {
-      if (!record.flag()) {
-        if (!record.ok()) return NO;
+      const auto field = readDomSelect(record);
+      if (!field) return NO;
+      if (!field->mounted) {
         [self nativeView:node view:nil];
         return YES;
       }
-      const auto selected = record.stringOr(""), label = record.stringOr("");
+      if (!macHandle(field->acknowledged)) return NO;
       MacControl spec;
       spec.kind = MacControl::Kind::picker;
-      spec.disabled = record.flag();
-      const double acknowledged = record.number();
-      if (!macHandle(acknowledged)) return NO;
-      spec.acknowledged = int64_t(acknowledged);
+      spec.disabled = field->disabled;
+      spec.acknowledged = int64_t(field->acknowledged);
       spec.value = -1;
       NSMutableArray<NSString*>* keys = [NSMutableArray array];
       NSMutableIndexSet* disabled = [NSMutableIndexSet indexSet];
-      const auto count = record.count();
-      for (uint32_t index = 0; index < count && record.ok(); ++index) {
-        const auto option = record.stringOr("");
-        if (option == selected) spec.value = index;
-        [keys addObject:MacRecordString(option)];
-        spec.labels.emplace_back(record.stringOr(""));
-        if (record.flag()) [disabled addIndex:index];
+      for (const auto& option : field->options) {
+        if (option.key == field->selection) spec.value = keys.count;
+        if (option.disabled) [disabled addIndex:keys.count];
+        [keys addObject:MacRecordString(option.key)];
+        spec.labels.emplace_back(option.label);
       }
-      if (!record.ok()) return NO;
       [self control:node spec:spec emit:^(NSString* event, NSDictionary* payload) {
         const NSUInteger index = [payload[@"value"] unsignedIntegerValue];
         if (index < keys.count)
           emit(event, @{@"key": keys[index], @"eventCount": payload[@"count"]});
       }];
       NSPopUpButton* picker = (NSPopUpButton*)_controls[key].subviews.firstObject;
-      picker.accessibilityLabel = MacRecordString(label);
+      picker.accessibilityLabel = MacRecordString(field->label);
       picker.menu.autoenablesItems = NO;
       for (NSInteger i = 0; i < picker.numberOfItems; ++i)
         [picker itemAtIndex:i].enabled = ![disabled containsIndex:i];

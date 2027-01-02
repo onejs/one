@@ -101,7 +101,8 @@ if (import.meta.main) {
     await import('../../../one-v3/src/style/controlSelection')
   const { compileStylesheetRecords } = await import('@one/runtime/core/web/pcss-compile')
   const sheets = [
-    ['kControlSelectionCSS', controlSelectionCss],
+    // html §15.3.3: the browser's own color for what the top layer shows
+    ['kUserAgentCSS', controlSelectionCss + 'dialog, [popover] { color: CanvasText }'],
     ['kDesktopUserAgentCSS', await readFile(css, 'utf8')],
   ] satisfies [string, string][]
   const arrays = sheets.map(([name, source]) => {

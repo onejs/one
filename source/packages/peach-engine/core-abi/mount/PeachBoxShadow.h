@@ -32,6 +32,71 @@ inline CALayer* PeachShadowMask(CALayer* existing, CGRect box, PeachLayerRoundin
   return mask;
 }
 
+// perf: a crowded canvas holds hundreds of equal tiles with four blurred shadows each. core
+// animation blurred and masked every one again in each frame, which held the phone's canvas back for
+// a second whenever it was shown, so equal tiles share one small picture of each shadow.
+template <class Path>
+CALayer* PeachPicturedShadow(const double* v, CGFloat scale, CGRect box, const std::array<CGSize, 4>& corners,
+    CGRect shadowRect, const std::array<CGSize, 4>& shadowCorners, Path path, CALayer* existing) {
+  static NSCache<NSString*, id>* pictures = [NSCache new];
+  const CGFloat sigma = v[2] / scale;
+  // three pixels to a standard deviation is smooth at any zoom
+  const CGFloat density = std::clamp(3 / std::max(sigma, CGFloat(0.01)), CGFloat(0.25), CGFloat(1));
+  const CGFloat reach = 3 * sigma + 1 / density;
+  const size_t width = size_t(std::ceil((shadowRect.size.width + 2 * reach) * density));
+  const size_t height = size_t(std::ceil((shadowRect.size.height + 2 * reach) * density));
+  const CGRect frame = CGRectMake(shadowRect.origin.x - reach, shadowRect.origin.y - reach,
+                                  width / density, height / density);
+  NSMutableString* key = [NSMutableString stringWithFormat:@"%g %g %g", scale, box.size.width, box.size.height];
+  for (int at = 0; at < 8; ++at) [key appendFormat:@" %g", v[at]];
+  for (const auto& radius : corners) [key appendFormat:@" %g %g", radius.width, radius.height];
+  id picture = [pictures objectForKey:key];
+  if (!picture) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(nullptr, width, height, 8, 0, space,
+        uint32_t(kCGImageAlphaPremultipliedFirst) | uint32_t(kCGBitmapByteOrder32Little));
+    CGColorSpaceRelease(space);
+    if (!context) return nil;
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, density, -density);
+    CGContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
+    CGColorRef color = CGColorCreateSRGB(v[4], v[5], v[6], v[7]);
+    CGPathRef caster = path(shadowRect, shadowCorners, false);
+    CGContextSaveGState(context);
+    if (sigma > 0) {
+      // the caster stands outside the picture, so only its shadow lands in it. core graphics' blur
+      // matches core animation's shadowRadius at 2.15 standard deviations.
+      const CGFloat aside = frame.size.width + shadowRect.size.width;
+      CGContextSetShadowWithColor(context, CGSizeMake(-aside * density, 0), sigma * 2.15 * density, color);
+      CGContextTranslateCTM(context, aside, 0);
+      CGContextSetRGBFillColor(context, 0, 0, 0, 1);
+    } else CGContextSetFillColorWithColor(context, color);
+    CGContextAddPath(context, caster);
+    CGContextFillPath(context);
+    CGContextRestoreGState(context);
+    CGPathRelease(caster);
+    CGColorRelease(color);
+    // a css shadow is not drawn under its box. the hole stays a pixel inside, under the tile.
+    const CGRect inside = CGRectInset(box, 1 / density, 1 / density);
+    if (!CGRectIsEmpty(inside)) {
+      CGPathRef hole = path(inside, corners, false);
+      CGContextSetBlendMode(context, kCGBlendModeClear);
+      CGContextAddPath(context, hole);
+      CGContextFillPath(context);
+      CGPathRelease(hole);
+    }
+    CGImageRef image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (!image) return nil;
+    picture = CFBridgingRelease(image);
+    [pictures setObject:picture forKey:key];
+  }
+  CALayer* shadow = existing && !existing.mask ? existing : [CALayer layer];
+  shadow.frame = frame;
+  shadow.contents = picture;
+  return shadow;
+}
+
 template <class Path>
 CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
     const std::array<CGSize, 4>& corners, Path path, const std::array<CGFloat, 4>& widths = {},
@@ -71,14 +136,6 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
     PeachSetLayerRounding(ring, *rounding);
     return ring;
   }
-  if (!shadow || !shadow.mask) shadow = [CALayer layer];
-  shadow.frame = bounds;
-  shadow.contentsScale = scale;
-  CGColorRef color = CGColorCreateSRGB(v[4], v[5], v[6], v[7]);
-  shadow.shadowColor = color;
-  shadow.shadowOpacity = 1;
-  shadow.shadowOffset = CGSizeZero;
-  shadow.shadowRadius = v[2] / scale;
   auto shadowCorners = footprintCorners;
   for (auto& radius : shadowCorners) {
     const double coverage = CGRectIsEmpty(footprint) ? 0 : 2 * std::min(radius.width / footprint.size.width,
@@ -88,6 +145,16 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
                  : CGSizeMake(peach_box::spreadRadius(radius.width, spread),
                               peach_box::spreadRadius(radius.height, spread));
   }
+  if (v[9] && !inset)
+    return PeachPicturedShadow(v, scale, footprint, footprintCorners, shadowRect, shadowCorners, path, shadow);
+  if (!shadow || !shadow.mask) shadow = [CALayer layer];
+  shadow.frame = bounds;
+  shadow.contentsScale = scale;
+  CGColorRef color = CGColorCreateSRGB(v[4], v[5], v[6], v[7]);
+  shadow.shadowColor = color;
+  shadow.shadowOpacity = 1;
+  shadow.shadowOffset = CGSizeZero;
+  shadow.shadowRadius = v[2] / scale;
   CGPathRef shadowPath = hasShadowPath ? path(shadowRect, shadowCorners, inset) : nullptr;
   if (inset) {
     CGMutablePathRef ring = CGPathCreateMutable();

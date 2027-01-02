@@ -51,7 +51,11 @@ import {
   type NativeBackgroundEntry,
 } from '@one/bundler/pipeline'
 import { SourceEdits } from '@one/bundler/source-edits'
-import { getTsconfig, resolveTsconfigExtends } from '@one/bundler/tsconfig-paths'
+import {
+  createPathsMatcher,
+  getTsconfig,
+  resolveTsconfigExtends,
+} from '@one/bundler/tsconfig-paths'
 import { userBunPlugins } from '@one/bundler/user-bun-plugins'
 import { createServerCss } from '@one/bundler/web-css'
 import { platformSuffixes } from '@one/route-manifest'
@@ -718,14 +722,28 @@ async function createNativeEngine(
             `native code cannot import a Node module: ${specifier} in ${importer}`,
           )
         if (optional) return
-        if (missingDirectories && (specifier.startsWith('.') || isAbsolute(specifier))) {
-          let directory = dirname(resolve(dirname(origin), specifier))
-          while (!watchStat(directory)?.isDirectory()) directory = dirname(directory)
-          missingDirectories.add(directory)
+        if (missingDirectories) {
+          const tsconfig = getTsconfig(dirname(origin))
+          const targets =
+            specifier.startsWith('.') || isAbsolute(specifier)
+              ? [resolve(dirname(origin), specifier)]
+              : ((tsconfig && createPathsMatcher(tsconfig)?.(specifier)) ?? [])
+          for (const target of targets) {
+            // bun rereads a directory after missing a path in it, but not after missing an alias
+            const added = resolvers[mode](origin, target)
+            if (added.path) {
+              result = added
+              break
+            }
+            let directory = dirname(target)
+            while (!watchStat(directory)?.isDirectory()) directory = dirname(directory)
+            missingDirectories.add(directory)
+          }
         }
-        throw new Error(
-          `cannot resolve ${specifier} in ${importer}: ${result.error ?? 'path ignored'}`,
-        )
+        if (!result.path)
+          throw new Error(
+            `cannot resolve ${specifier} in ${importer}: ${result.error ?? 'path ignored'}`,
+          )
       }
       if (options.platform !== 'web' && serverOnlyFile.test(result.path))
         return virtualPrefix + emptyModule

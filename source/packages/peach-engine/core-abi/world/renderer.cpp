@@ -1673,7 +1673,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
 
 // inlined into both on-demand modules that need it, as above
 [[gnu::always_inline]] inline const wgpu::BindGroup& Renderer::bindLights(
-    const ShadowMap& shadow, const wgpu::BindGroupLayout& layout) {
+    const ShadowMap& shadow, const auto& pipeline) {
   if (lightGroup_ && lightShadow_.Get() == shadow.view.Get() && lightAtlas_.Get() == atlas_.Get() &&
       lightBuffer_.Get() == resources_.localLights.Get() && lightTiles_.Get() == atlasTiles_.Get())
     return lightGroup_;
@@ -1683,7 +1683,9 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
       {.binding = 3, .sampler = resources_.shadowSampler}, {.binding = 4, .textureView = atlas_},
       {.binding = 5, .buffer = atlasTiles_},
   };
-  const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = std::size(entries), .entries = entries};
+  // perf: a layout lookup creates a GPU handle on every lit pass. skip it on a cache hit.
+  const wgpu::BindGroupDescriptor desc{.layout = pipeline.GetBindGroupLayout(2),
+      .entryCount = std::size(entries), .entries = entries};
   lightGroup_ = resources_.device.CreateBindGroup(&desc);
   lightShadow_ = shadow.view;
   lightAtlas_ = atlas_;
@@ -1760,7 +1762,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
     pass.SetPipeline(asset.pipeline);
     pass.SetBindGroup(0, slot.group);
     if (asset.bindings) pass.SetBindGroup(1, asset.bindings);
-    if (asset.lights) pass.SetBindGroup(2, bindLights(stage->shadow, asset.pipeline.GetBindGroupLayout(2)));
+    if (asset.lights) pass.SetBindGroup(2, bindLights(stage->shadow, asset.pipeline));
     const auto& group = asset.workgroup;
     pass.DispatchWorkgroups((count[0] + group[0] - 1) / group[0], (count[1] + group[1] - 1) / group[1],
         (count[2] + group[2] - 1) / group[2]);
@@ -2224,7 +2226,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   pass.SetPipeline(pipelines.relight);
   pass.SetBindGroup(0, p.input);
   pass.SetBindGroup(1, p.sky);
-  pass.SetBindGroup(2, bindLights(shadow, pipelines.relight.GetBindGroupLayout(2)));
+  pass.SetBindGroup(2, bindLights(shadow, pipelines.relight));
   pass.DispatchWorkgroups(count);
   pass.SetPipeline(pipelines.light);
   pass.SetBindGroup(0, p.lightInput);
@@ -3020,7 +3022,7 @@ const LayerTargets& Renderer::displayTargets(const RenderTargets& targets) {
     pass.SetBindGroup(0, scratch.opaque, 1, &offset);
     if (effect.asset->assets) pass.SetBindGroup(1, effect.asset->assets);
     if (effect.asset->lights)
-      pass.SetBindGroup(2, bindLights(shadow, effect.asset->pipeline.GetBindGroupLayout(2)));
+      pass.SetBindGroup(2, bindLights(shadow, effect.asset->pipeline));
     pass.Draw(3);
     pass.End();
     ++stats.draws;
@@ -3288,7 +3290,7 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     pass.SetPipeline(pipeline);
     pass.SetBindGroup(0, effectTargets.inputs[source], 1, &offset);
     if (assets) pass.SetBindGroup(1, assets);
-    if (lights) pass.SetBindGroup(2, bindLights(shadow, pipeline.GetBindGroupLayout(2)));
+    if (lights) pass.SetBindGroup(2, bindLights(shadow, pipeline));
     pass.Draw(3);
     pass.End();
     source = next;

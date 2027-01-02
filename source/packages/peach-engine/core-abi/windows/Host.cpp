@@ -956,6 +956,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       if (!reader) throw std::invalid_argument("invalid Windows container record");
       if (const auto field = peach_container::readDomCheckable(*reader)) {
         host->controls().checkable(node, *field);
+      } else if (const auto field = peach_container::readDomSelect(*reader)) {
+        host->controls().select(node, *field);
       } else if (const auto iframe = peach_container::readIFrame(*reader)) {
         JsonObject source, frame;
         source.SetNamedValue(L"html", JsonValue::CreateStringValue(to_hstring(std::string(iframe->html))));

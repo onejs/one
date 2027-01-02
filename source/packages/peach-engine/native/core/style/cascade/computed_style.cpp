@@ -432,7 +432,8 @@ std::string_view defaultDisplay(std::string_view tag, bool input) {
   static constexpr std::string_view block[] = {
     "address", "article", "aside", "blockquote", "body", "details", "dialog", "div", "dl", "dt", "dd",
     "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
-    "header", "hgroup", "hr", "html", "main", "menu", "nav", "ol", "p", "pre", "section", "summary", "ul",
+    "header", "hgroup", "hr", "html", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre",
+    "section", "summary", "ul",
   };
   static constexpr std::pair<std::string_view, std::string_view> table[] = {
     {"table", "table"}, {"tbody", "table-row-group"}, {"thead", "table-header-group"},
@@ -442,7 +443,7 @@ std::string_view defaultDisplay(std::string_view tag, bool input) {
   for (const auto& [name, display] : table)
     if (tag == name) return display;
   if (tag == "head" || tag == "style" || tag == "script" || tag == "template" ||
-      tag == "option" || tag == "optgroup" || tag == "title" || tag == "source" ||
+      tag == "datalist" || tag == "title" || tag == "source" ||
       tag == "link" || tag == "meta") return "none";
   if (input || tag == "button" || tag == "textarea" || tag == "select" || tag == "progress") return "inline-block";
   if (tag == "li") return "list-item";
@@ -945,6 +946,18 @@ const std::vector<AuthoredValue>& browserSheet(std::string_view tag) {
     {"#material-button #material-button-disabled", "font", "500 14px/20px system-ui"},
     {"#material-button", "color", "-android-button-text"},
     {"#material-button-disabled", "color", "-android-disabled-text"},
+    // applied after the page's own: unseen options that make a select as wide as the longest,
+    // with room for its arrow and insets
+    {"#option #optgroup", "visibility", "hidden"},
+    {"#option #optgroup", "position", "static"},
+    {"#option #optgroup", "height", "0"},
+    {"#option #optgroup", "min-height", "0"},
+    {"#option #optgroup", "margin", "0"},
+    {"#option #optgroup", "border-width", "0"},
+    {"#option #optgroup", "padding", "0"},
+    {"#option #optgroup", "overflow", "clip"},
+    {"#option", "padding", "0 44px 0 0"},
+    {"#option", "white-space", "nowrap"},
   };
   static const auto sheet = [] {
     std::unordered_map<std::string_view, std::vector<AuthoredValue>> byTag;
@@ -1107,6 +1120,9 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
     }
     break;
   }
+  if (hints_.tag == "option" || hints_.tag == "optgroup")
+    for (const auto& rule : browserSheet(hints_.tag == "option" ? "#option" : "#optgroup"))
+      declarations.push_back({&rule, std::nullopt});
   std::optional<AuthoredValue> svgColor;
   if ((hints_.svgPresentationMask & (uint64_t(1) << kSvgColorBit)) &&
       (inputs_.functions.attributeText || inputs_.functions.attribute)) {
@@ -3591,7 +3607,8 @@ void Compute::finish() {
     result.animatedMask = source(maskSource_, "mask");
   }
   if (hints_.uikitSwitch) keepSwitchSize();
-  if (hints_.hidden || hints_.collapseWhitespace || inputType_ == "hidden" ||
+  // a select shows a hidden option while it is the chosen one
+  if ((hints_.hidden && hints_.tag != "option") || hints_.collapseWhitespace || inputType_ == "hidden" ||
       (hints_.generated && !hints_.placeholder && !result.generatedContent))
     setKeyword("display", "none");
   result.containerType = containerType_;
@@ -3932,6 +3949,7 @@ class ValueResolver::Cache {
   }
 
   std::unordered_multimap<uint64_t, std::shared_ptr<const InlineStyleBase>> matched, inlineMatched;
+  unsigned svgInsertions = 0;
   struct ParsedEntry { const Property* property; SpecifiedValue value; };
   std::unordered_multimap<uint64_t, ParsedEntry> parsed;
   std::unordered_multimap<uint64_t, std::weak_ptr<const ComputedGroup>> groups;
@@ -4262,6 +4280,13 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeCached(
                                                   inlineDeclarations.size());
     if (inlineStyle) inlineStyle->base = entry;
     if (share) {
+      // perf: remounting an svg gets new presentation ids once its last copy
+      // goes away. trim cache-only styles in batches, keeping live rows shared.
+      if (hints.svgPresentation && ++cache_->svgInsertions % 256 == 0)
+        std::erase_if(matched, [](const auto& item) {
+          const auto& match = item.second->matching;
+          return match.hints.view.svgPresentation && match.computed.use_count() == 1;
+        });
       if (matched.size() >= (inlineStyle ? 2048 : 4096)) matched.clear();
       entry->inlineDeclarations.assign(inlineDeclarations.begin(), inlineDeclarations.end());
       matched.emplace(hash, std::move(entry));

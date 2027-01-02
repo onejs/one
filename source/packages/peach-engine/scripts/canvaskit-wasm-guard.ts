@@ -323,10 +323,8 @@ export function assertWasmCustomSections(
 // plus the walk's 128KB reserve. keep the linked stack large enough for it.
 const MIN_STACK_BYTES = 2 * 1024 * 1024
 
-// zeroed statics sit between initialized data and the stack, so the data
-// segment cannot establish the stack size. the patches make emscripten emit
-// the linker's exact bounds into glue without naming engine functions.
-export function assertWasmStackSize(label: string, wasm: Buffer, gluePath: string): void {
+// where the linked stack starts, which is also where its statics end and its heap begins
+export function wasmStackTop(label: string, wasm: Buffer): number {
   let pos = 8
   let stackTop: number | null = null
   const readConst = (at: number): [value: number, next: number] => {
@@ -350,6 +348,14 @@ export function assertWasmStackSize(label: string, wasm: Buffer, gluePath: strin
     pos = body + size
   }
   if (stackTop === null) throw new Error(`CanvasKit ${label} wasm has no stack pointer`)
+  return stackTop
+}
+
+// zeroed statics sit between initialized data and the stack, so the data
+// segment cannot establish the stack size. the patches make emscripten emit
+// the linker's exact bounds into glue without naming engine functions.
+export function assertWasmStackSize(label: string, wasm: Buffer, gluePath: string): void {
+  const stackTop = wasmStackTop(label, wasm)
   const glue = readFileSync(gluePath, 'utf8')
   const readBound = (name: 'high' | 'low'): number => {
     const matches = [

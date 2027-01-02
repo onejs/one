@@ -152,7 +152,12 @@ void control_clip_class_init(ControlClipClass* klass) {
     G_OBJECT_CLASS(control_clip_parent_class)->dispose(object);
   };
   GTK_WIDGET_CLASS(klass)->size_allocate = [](GtkWidget* widget, int, int, int) {
-    gtk_widget_size_allocate(gtk_widget_get_first_child(widget), &reinterpret_cast<ControlClip*>(widget)->viewport, -1);
+    auto* control = gtk_widget_get_first_child(widget);
+    const auto& box = reinterpret_cast<ControlClip*>(widget)->viewport;
+    if (!box.width || !box.height) return;
+    // an entry learns its font's ascent, and so where its text stands, only when measured
+    gtk_widget_measure(control, GTK_ORIENTATION_VERTICAL, box.width, nullptr, nullptr, nullptr, nullptr);
+    gtk_widget_size_allocate(control, &box, -1);
   };
   GTK_WIDGET_CLASS(klass)->snapshot = [](GtkWidget* widget, GtkSnapshot* snapshot) {
     const auto& covers = *reinterpret_cast<ControlClip*>(widget)->covers;
@@ -253,6 +258,66 @@ void terminal_widget_class_init(TerminalWidgetClass* klass) {
     auto* terminal = reinterpret_cast<TerminalWidget*>(widget);
     if (terminal->resized) terminal->resized(terminal);
   };
+}
+
+std::string cssColor(const peach::desktop::FieldColor& color) {
+  const GdkRGBA rgba{float(color.r), float(color.g), float(color.b), float(color.a)};
+  auto* text = gdk_rgba_to_string(&rgba);
+  std::string result(text);
+  g_free(text);
+  return result;
+}
+
+// GTK finds fonts by name through fontconfig, so a face the page brings goes there first
+const std::string& pageFamily(SkTypeface& face) {
+  static std::unordered_map<SkTypefaceID, std::string> families;
+  const auto [entry, added] = families.try_emplace(face.uniqueID());
+  if (!added) return entry->second;
+  SkString name;
+  face.getFamilyName(&name);
+  entry->second = name.c_str();
+  int index = 0;
+  const auto stream = face.openStream(&index);
+  const auto data = stream ? SkData::MakeFromStream(stream.get(), stream->getLength()) : nullptr;
+  // fontconfig takes a path and opens it for as long as the app runs, so this stays open
+  const int file = data ? memfd_create("one-font", MFD_CLOEXEC) : -1;
+  if (file < 0 || write(file, data->data(), data->size()) != ssize_t(data->size())) return entry->second;
+  const auto path = "/proc/self/fd/" + std::to_string(file);
+  if (FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str())))
+    pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
+  return entry->second;
+}
+
+// the page's text style as gtk css
+std::string textCss(peach_core* core, GtkWidget* canvas, const peach::desktop::FieldStyle& style) {
+  std::string css;
+  const auto families = peach::css::fontFamilyNames(style.family);
+  if (!families.empty()) {
+    const auto* font = pango_context_get_font_description(gtk_widget_get_pango_context(canvas));
+    const auto fonts = peach::desktop::linuxFonts(pango_font_description_get_family(font));
+    const auto pageFonts = peach_core_impl::painterAppFonts(core);
+    for (const auto& family : families) {
+      css += css.empty() ? "font-family:\"" : ",\"";
+      const auto page = pageFonts ? pageFonts->matchFamilyStyle(family.name.c_str(), SkFontStyle(
+          style.weight > 0 ? style.weight : 400, SkFontStyle::kNormal_Width,
+          style.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant)) : nullptr;
+      for (auto c : page ? std::string_view(pageFamily(*page)) : fonts.resolve(family)) {
+        if (c == '"' || c == '\\') css += '\\';
+        css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
+      }
+      css += '"';
+    }
+    css += ';';
+  }
+  if (style.size && std::isfinite(*style.size) && *style.size >= 0)
+    css += "font-size:" + std::to_string(*style.size) + "px;";
+  if (style.weight > 0 && style.weight <= 1000)
+    css += "font-weight:" + std::to_string(style.weight) + ";";
+  if (style.italic) css += "font-style:italic;";
+  if (style.letterSpacing != 0) css += "letter-spacing:" + std::to_string(style.letterSpacing) + "px;";
+  if (style.color) css += "color:" + cssColor(*style.color) + ";";
+  if (style.caret) css += "caret-color:" + cssColor(*style.caret) + ";";
+  return css;
 }
 
 }  // namespace
@@ -366,77 +431,40 @@ struct Controls::Field : Slot {
       owner.pendingFocus_ = PEACH_NODE_NONE;
   }
 
-  static std::string cssColor(const peach::desktop::FieldColor& color) {
-    const GdkRGBA rgba{float(color.r), float(color.g), float(color.b), float(color.a)};
-    auto* text = gdk_rgba_to_string(&rgba);
-    std::string result(text);
-    g_free(text);
-    return result;
-  }
-
-  // GTK finds fonts by name through fontconfig, so a face the page brings goes there first
-  static const std::string& pageFamily(SkTypeface& face) {
-    static std::unordered_map<SkTypefaceID, std::string> families;
-    const auto [entry, added] = families.try_emplace(face.uniqueID());
-    if (!added) return entry->second;
-    SkString name;
-    face.getFamilyName(&name);
-    entry->second = name.c_str();
-    int index = 0;
-    const auto stream = face.openStream(&index);
-    const auto data = stream ? SkData::MakeFromStream(stream.get(), stream->getLength()) : nullptr;
-    // fontconfig takes a path and opens it for as long as the app runs, so this stays open
-    const int file = data ? memfd_create("one-font", MFD_CLOEXEC) : -1;
-    if (file < 0 || write(file, data->data(), data->size()) != ssize_t(data->size())) return entry->second;
-    const auto path = "/proc/self/fd/" + std::to_string(file);
-    if (FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str())))
-      pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
-    return entry->second;
-  }
-
-  void updateStyle(peach_core* core, uint64_t generation) {
-    if (styleGeneration == generation) return;
+  void updateStyle(peach_core* core, uint64_t generation, const std::array<double, 4>& nextInsets) {
+    if (styleGeneration == generation && insets == nextInsets) return;
     styleGeneration = generation;
+    insets = nextInsets;
     const auto style = peach::desktop::resolveFieldStyle(core, node, authoredStyle);
-    std::string css;
-    const auto families = peach::css::fontFamilyNames(style.family);
-    if (!families.empty()) {
-      const auto* font = pango_context_get_font_description(gtk_widget_get_pango_context(owner.canvas_));
-      const auto fonts = peach::desktop::linuxFonts(pango_font_description_get_family(font));
-      const auto pageFonts = peach_core_impl::painterAppFonts(core);
-      for (const auto& family : families) {
-        css += css.empty() ? "font-family:\"" : ",\"";
-        const auto page = pageFonts ? pageFonts->matchFamilyStyle(family.name.c_str(), SkFontStyle(
-            style.weight > 0 ? style.weight : 400, SkFontStyle::kNormal_Width,
-            style.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant)) : nullptr;
-        for (auto c : page ? std::string_view(pageFamily(*page)) : fonts.resolve(family)) {
-          if (c == '"' || c == '\\') css += '\\';
-          css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
-        }
-        css += '"';
-      }
-      css += ';';
-    }
-    if (style.size && std::isfinite(*style.size) && *style.size >= 0)
-      css += "font-size:" + std::to_string(*style.size) + "px;";
-    if (style.weight > 0 && style.weight <= 1000)
-      css += "font-weight:" + std::to_string(style.weight) + ";";
-    if (style.italic) css += "font-style:italic;";
-    if (style.letterSpacing != 0) css += "letter-spacing:" + std::to_string(style.letterSpacing) + "px;";
-    if (style.color) css += "color:" + cssColor(*style.color) + ";";
-    if (style.caret) css += "caret-color:" + cssColor(*style.caret) + ";";
-    std::string sheet = "* {" + css + "}";
+    std::string sheet = "* {" + textCss(core, owner.canvas_, style) + "}";
     if (style.placeholder) {
       sheet += buffer
           ? " label { color:" + cssColor(*style.placeholder) + "; opacity:1; }"
           : " placeholder { color:" + cssColor(*style.placeholder) + "; }";
+    }
+    const bool rtl = gtk_widget_get_direction(control) == GTK_TEXT_DIR_RTL;
+    const int top = std::lround(insets[0]), right = std::lround(insets[1]),
+        bottom = std::lround(insets[2]), left = std::lround(insets[3]);
+    if (buffer) {
+      auto* view = GTK_TEXT_VIEW(control);
+      gtk_text_view_set_top_margin(view, top);
+      gtk_text_view_set_right_margin(view, right);
+      gtk_text_view_set_bottom_margin(view, bottom);
+      gtk_text_view_set_left_margin(view, left);
+      gtk_widget_set_margin_top(placeholder, top);
+      gtk_widget_set_margin_end(placeholder, rtl ? left : right);
+      gtk_widget_set_margin_bottom(placeholder, bottom);
+      gtk_widget_set_margin_start(placeholder, rtl ? right : left);
+    } else {
+      // on the text itself, so a press on the padding still places the caret
+      sheet += " text { padding:" + std::to_string(top) + "px " + std::to_string(right) + "px " +
+          std::to_string(bottom) + "px " + std::to_string(left) + "px; }";
     }
     if (appliedStyle != sheet) {
       appliedStyle = std::move(sheet);
       gtk_css_provider_load_from_string(textStyle, appliedStyle.c_str());
     }
     const bool center = style.align == "center";
-    const bool rtl = gtk_widget_get_direction(control) == GTK_TEXT_DIR_RTL;
     const bool trailing = style.align == "end" || style.align == (rtl ? "left" : "right");
     const float x = center ? 0.5f : trailing ? 1 : 0;
     if (buffer) {
@@ -563,6 +591,7 @@ struct Controls::Field : Slot {
   GtkCssProvider* textStyle = nullptr;
   TextStyle authoredStyle;
   std::optional<uint64_t> styleGeneration;
+  std::array<double, 4> insets{};
   std::string appliedStyle;
   int eventCount = 0, domRevision = 0, maxLength = -1;
   bool updating = false, composing = false;
@@ -684,42 +713,240 @@ struct Controls::Terminal : Slot {
 
 struct Controls::Menu : Slot {
   Menu(Controls& owner, peach_node node) : owner(owner), node(node), widget(gtk_menu_button_new()) {
-    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(widget), "list-add-symbolic");
-    gtk_menu_button_set_has_frame(GTK_MENU_BUTTON(widget), FALSE);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(gtk_widget_get_first_child(widget)),
+        GTK_STYLE_PROVIDER(textStyle), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     mount(owner.layer_, widget);
-    auto* actions = g_simple_action_group_new();
-    auto* action = g_simple_action_new("select", G_VARIANT_TYPE_INT32);
-    g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* value, Menu* self) {
-      if (self->owner.menuSelected)
-        self->owner.menuSelected(self->node, g_variant_get_int32(value));
-    }), this);
-    g_action_map_add_action(G_ACTION_MAP(actions), G_ACTION(action));
-    gtk_widget_insert_action_group(widget, "menu", G_ACTION_GROUP(actions));
-    g_object_unref(action);
-    g_object_unref(actions);
+  }
+  ~Menu() { g_object_unref(textStyle); }
+
+  void updateStyle(peach_core* core, uint64_t generation) {
+    if (std::exchange(styleGeneration, generation) == generation) return;
+    const auto sheet = "* {min-height:0;" + textCss(core, owner.canvas_,
+        peach::desktop::resolveFieldStyle(core, node, {})) + "}";
+    gtk_css_provider_load_from_string(textStyle, sheet.c_str());
+  }
+
+  // gtk reads one underscore as a mnemonic
+  static std::string literal(const std::string& label) {
+    std::string text;
+    for (char c : label) text.append(c == '_' ? 2 : 1, c);
+    return text;
+  }
+
+  // leaves are numbered in order, the number the app gets back
+  GMenu* model(const std::vector<MenuEntry>& entries, GActionMap* actions, int& next) {
+    auto* menu = g_menu_new();
+    // gtk folds loose items into the section above them, so each run of them is its own
+    GMenu* run = nullptr;
+    for (const auto& entry : entries) {
+      if (entry.children && entry.inlined) {
+        auto* children = model(*entry.children, actions, next);
+        g_menu_append_section(menu, entry.label.empty() ? nullptr : entry.label.c_str(), G_MENU_MODEL(children));
+        g_object_unref(children);
+        run = nullptr;
+        continue;
+      }
+      if (!run) {
+        run = g_menu_new();
+        g_menu_append_section(menu, nullptr, G_MENU_MODEL(run));
+        g_object_unref(run);
+      }
+      if (entry.children) {
+        auto* children = model(*entry.children, actions, next);
+        g_menu_append_submenu(run, literal(entry.label).c_str(), G_MENU_MODEL(children));
+        g_object_unref(children);
+        continue;
+      }
+      const auto name = "i" + std::to_string(next++);
+      auto* action = entry.checked
+          ? g_simple_action_new_stateful(name.c_str(), nullptr, g_variant_new_boolean(*entry.checked))
+          : g_simple_action_new(name.c_str(), nullptr);
+      g_simple_action_set_enabled(action, !entry.disabled);
+      g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, Menu* self) {
+        if (self->owner.menuSelected)
+          self->owner.menuSelected(self->node, std::atoi(g_action_get_name(G_ACTION(action)) + 1));
+      }), this);
+      g_action_map_add_action(actions, G_ACTION(action));
+      g_object_unref(action);
+      g_menu_append(run, literal(entry.label).c_str(), ("menu." + name).c_str());
+    }
+    return menu;
   }
 
   Controls& owner;
   peach_node node;
   GtkWidget* widget;
+  GtkCssProvider* textStyle = gtk_css_provider_new();
+  uint64_t styleGeneration = 0;
 };
 
-void Controls::menu(peach_node node, const std::string& label, bool enabled,
-    const std::vector<std::string>& items) {
+void Controls::menu(peach_node node, const std::string& label, const std::string& description, bool enabled,
+    const std::vector<MenuEntry>& entries) {
   auto& entry = menus_[node];
   if (!entry) entry = std::make_unique<Menu>(*this, node);
-  auto* model = g_menu_new();
-  for (size_t index = 0; index < items.size(); ++index) {
-    auto* item = g_menu_item_new(items[index].c_str(), nullptr);
-    g_menu_item_set_action_and_target(item, "menu.select", "i", int(index));
-    g_menu_append_item(model, item);
-    g_object_unref(item);
-  }
-  gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(entry->widget), G_MENU_MODEL(model));
+  auto* actions = g_simple_action_group_new();
+  int next = 0;
+  auto* model = entry->model(entries, G_ACTION_MAP(actions), next);
+  gtk_widget_insert_action_group(entry->widget, "menu", G_ACTION_GROUP(actions));
+  auto* button = GTK_MENU_BUTTON(entry->widget);
+  // gtk's sliding pages are named by label, so two submenus with one label would share a page
+  gtk_menu_button_set_popover(button,
+      gtk_popover_menu_new_from_model_full(G_MENU_MODEL(model), GTK_POPOVER_MENU_NESTED));
+  if (label.empty()) gtk_menu_button_set_icon_name(button, "view-more-symbolic");
+  else gtk_menu_button_set_label(button, label.c_str());
+  gtk_menu_button_set_can_shrink(button, true);
   gtk_widget_set_sensitive(entry->widget, enabled);
-  gtk_accessible_update_property(GTK_ACCESSIBLE(entry->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
-      label.c_str(), -1);
+  if (!description.empty())
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
+        description.c_str(), -1);
   g_object_unref(model);
+  g_object_unref(actions);
+}
+
+struct Controls::Select : Slot {
+  struct Option {
+    std::string key, label;
+    bool disabled;
+    bool operator==(const Option&) const = default;
+  };
+
+  Select(Controls& owner, peach_node node)
+      : owner(owner), node(node), widget(gtk_drop_down_new(nullptr, nullptr)) {
+    auto* rows = gtk_signal_list_item_factory_new();
+    g_signal_connect(rows, "setup", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* row, gpointer) {
+      auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+      auto* label = gtk_label_new(nullptr);
+      gtk_label_set_xalign(GTK_LABEL(label), 0);
+      gtk_widget_set_hexpand(label, TRUE);
+      gtk_box_append(GTK_BOX(box), label);
+      gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name("object-select-symbolic"));
+      gtk_list_item_set_child(row, box);
+    }), nullptr);
+    g_signal_connect(rows, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* row, Select* self) {
+      const auto index = gtk_list_item_get_position(row);
+      auto* box = gtk_list_item_get_child(row);
+      const auto& option = self->options[index];
+      gtk_label_set_text(GTK_LABEL(gtk_widget_get_first_child(box)), option.label.c_str());
+      auto* check = self->checks[index] = gtk_widget_get_last_child(box);
+      gtk_widget_set_opacity(check, index == gtk_drop_down_get_selected(GTK_DROP_DOWN(self->widget)));
+      gtk_widget_set_visible(gtk_widget_get_parent(box), !option.key.empty());
+      setDirection(box, gtk_widget_get_direction(self->widget));
+      gtk_widget_set_sensitive(box, !option.disabled);
+      gtk_list_item_set_activatable(row, !option.disabled);
+      gtk_list_item_set_selectable(row, !option.disabled);
+    }), this);
+    g_signal_connect(rows, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* row, Select* self) {
+      self->checks.erase(gtk_list_item_get_position(row));
+    }), this);
+    gtk_drop_down_set_list_factory(GTK_DROP_DOWN(widget), rows);
+    g_object_unref(rows);
+    // gtk's own label never shrinks, which pushes the arrow out of a narrow field
+    auto* field = gtk_signal_list_item_factory_new();
+    g_signal_connect(field, "setup", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
+      auto* label = gtk_label_new(nullptr);
+      gtk_label_set_xalign(GTK_LABEL(label), 0);
+      gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+      gtk_list_item_set_child(item, label);
+    }), nullptr);
+    g_signal_connect(field, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, Select* self) {
+      auto* label = gtk_list_item_get_child(item);
+      gtk_label_set_text(GTK_LABEL(label), gtk_string_object_get_string(GTK_STRING_OBJECT(gtk_list_item_get_item(item))));
+      gtk_widget_set_direction(label, gtk_widget_get_direction(self->widget));
+    }), this);
+    gtk_drop_down_set_factory(GTK_DROP_DOWN(widget), field);
+    g_object_unref(field);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(gtk_widget_get_first_child(widget)),
+        GTK_STYLE_PROVIDER(textStyle), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_signal_connect(widget, "notify::selected", G_CALLBACK(+[](GtkDropDown* menu, GParamSpec*, Select* self) {
+      self->showSelected();
+      const auto index = gtk_drop_down_get_selected(menu);
+      if (self->updating || index >= self->options.size()) return;
+      self->owner.containerEvent(self->node, "change", "{\"key\":" + json(self->options[index].key) +
+          ",\"eventCount\":" + std::to_string(++self->events) + "}");
+    }), this);
+    mount(owner.layer_, widget);
+  }
+
+  ~Select() {
+    g_signal_handlers_disconnect_by_data(widget, this);
+    g_signal_handlers_disconnect_by_data(gtk_drop_down_get_list_factory(GTK_DROP_DOWN(widget)), this);
+    g_signal_handlers_disconnect_by_data(gtk_drop_down_get_factory(GTK_DROP_DOWN(widget)), this);
+    g_object_unref(textStyle);
+  }
+
+  void updateStyle(peach_core* core, uint64_t generation) {
+    if (std::exchange(styleGeneration, generation) == generation) return;
+    const auto style = peach::desktop::resolveFieldStyle(core, node, {});
+    auto sheet = "* {" + textCss(core, owner.canvas_, style) + "}";
+    if (appliedStyle != sheet) {
+      appliedStyle = std::move(sheet);
+      gtk_css_provider_load_from_string(textStyle, appliedStyle.c_str());
+    }
+    setDirection(widget, peach::desktop::computedCssValue(core, node, "direction") == "rtl"
+        ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
+  }
+
+  // gtk gives each widget its own direction
+  static void setDirection(GtkWidget* widget, GtkTextDirection direction) {
+    gtk_widget_set_direction(widget, direction);
+    for (auto* child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+      setDirection(child, direction);
+  }
+
+  void showSelected() {
+    const auto selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(widget));
+    for (const auto& [index, check] : checks) gtk_widget_set_opacity(check, index == selected);
+  }
+
+  void configure(const peach_container::DomSelect& field) {
+    updating = true;
+    events = int64_t(field.acknowledged);
+    guint selected = GTK_INVALID_LIST_POSITION;
+    std::vector<Option> next;
+    for (const auto& option : field.options) {
+      if (option.key == field.selection) selected = next.size();
+      next.push_back({std::string(option.key), std::string(option.label), option.disabled});
+    }
+    // gtk always selects something, so nothing chosen is a row of its own that the list hides
+    if (selected == GTK_INVALID_LIST_POSITION && !next.empty()) {
+      next.insert(next.begin(), {"", "", true});
+      selected = 0;
+    }
+    auto* menu = GTK_DROP_DOWN(widget);
+    if (next != options) {
+      options = std::move(next);
+      auto* model = gtk_string_list_new(nullptr);
+      for (const auto& option : options) gtk_string_list_append(model, option.label.c_str());
+      gtk_drop_down_set_model(menu, G_LIST_MODEL(model));
+      g_object_unref(model);
+    }
+    gtk_drop_down_set_selected(menu, selected);
+    gtk_widget_set_sensitive(widget, !field.disabled);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
+        std::string(field.label).c_str(), -1);
+    updating = false;
+  }
+
+  Controls& owner;
+  peach_node node;
+  GtkWidget* widget;
+  std::vector<Option> options;
+  std::map<guint, GtkWidget*> checks;
+  GtkCssProvider* textStyle = gtk_css_provider_new();
+  std::string appliedStyle;
+  std::optional<uint64_t> styleGeneration;
+  int64_t events = 0;
+  bool updating = false;
+};
+
+void Controls::select(peach_node node, const peach_container::DomSelect& field) {
+  if (!field.mounted) {
+    selects_.erase(node);
+    return;
+  }
+  auto& control = selects_[node];
+  if (!control) control = std::make_unique<Select>(*this, node);
+  control->configure(field);
 }
 
 void Controls::setDropEnabled(peach_node node, bool enabled) {
@@ -768,7 +995,7 @@ struct Controls::IFrame : Slot {
     // the frame document cannot post lifecycle events to the host world
     g_signal_connect(manager, "script-message-received::oneFrameLoad", G_CALLBACK(+[](
         WebKitUserContentManager*, JSCValue*, IFrame* self) {
-      self->owner.iframeLoaded(self->node);
+      self->owner.containerEvent(self->node, "load", "{}");
     }), this);
     api.webkit_user_content_manager_register_script_message_handler(manager, "oneFrameLoad", "oneFrame");
     auto* script = api.webkit_user_script_new_for_world(
@@ -868,6 +1095,7 @@ GtkWidget* Controls::accessibilityPeer(peach_node node) const {
   if (const auto spinner = spinners_.find(node); spinner != spinners_.end()) return spinner->second->widget;
   if (const auto terminal = terminals_.find(node); terminal != terminals_.end()) return GTK_WIDGET(terminal->second->native);
   if (const auto menu = menus_.find(node); menu != menus_.end()) return menu->second->widget;
+  if (const auto select = selects_.find(node); select != selects_.end()) return select->second->widget;
   if (const auto frame = iframes_.find(node); frame != iframes_.end()) return GTK_WIDGET(frame->second->view);
   return nullptr;
 }
@@ -889,6 +1117,7 @@ void Controls::detach() {
   spinners_.clear();
   terminals_.clear();
   menus_.clear();
+  selects_.clear();
   iframes_.clear();
   pendingIFrames_.clear();
   layer_ = nullptr;
@@ -902,6 +1131,7 @@ void Controls::removeInput(peach_node node) {
 
 void Controls::systemFontChanged() {
   for (auto& [node, field] : fields_) field->styleGeneration.reset();
+  for (auto& [node, select] : selects_) select->styleGeneration.reset();
 }
 
 void Controls::configure(peach_node node, const Props& props) {
@@ -1101,9 +1331,10 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
     frame->api.webkit_web_view_load_html(frame->view, frame->document.c_str(), nullptr);
   }
   if (fields_.empty() && toggles_.empty() && spinners_.empty() && terminals_.empty() &&
-      menus_.empty() && iframes_.empty()) return;
+      menus_.empty() && selects_.empty() && iframes_.empty()) return;
   const auto generation = peach_css_generation(core);
-  for (auto& [node, field] : fields_) field->updateStyle(core, generation);
+  for (auto& [node, field] : fields_)
+    field->updateStyle(core, generation, controlInsets(core, surface, node));
   const auto place = [&](const auto& entry) {
     const auto position = measureControl(core, surface, entry.first, dialog);
     if (!position) return true;
@@ -1116,7 +1347,10 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
   std::erase_if(toggles_, place);
   std::erase_if(spinners_, place);
   std::erase_if(terminals_, place);
+  for (auto& [node, menu] : menus_) menu->updateStyle(core, generation);
   std::erase_if(menus_, place);
+  for (auto& [node, select] : selects_) select->updateStyle(core, generation);
+  std::erase_if(selects_, place);
   for (auto& entry : iframes_)
     if (place(entry)) entry.second->place({});
 }

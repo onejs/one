@@ -129,6 +129,7 @@ bool StyleQueries::synchronizeSheets(std::span<const SheetChunk* const> activeCh
   chunks_ = std::move(next);
   matchPlans_.clear();
   simplePlans_.clear();
+  retainedSimplePlans_ = 0;
   initialStyles_.clear();
   dropPlaceholderColors();
 
@@ -523,6 +524,7 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
   const uint64_t sheetRevision = document_.sheetRevision();
   if (simplePlansRevision_ != sheetRevision) {
     simplePlans_.clear();
+    retainedSimplePlans_ = 0;
     simplePlansRevision_ = sheetRevision;
   }
   const bool rnTag = document_.isRnTag(element.tag);
@@ -530,11 +532,10 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
       element.parent != noSlot;
   size_t simpleHash = 0;
   const auto attributeId = [](const Attribute& attr) { return std::pair{attr.name, attr.value->id}; };
-  const auto sameAttributes = [&](const SimplePlan& entry) {
-    return std::ranges::equal(entry.attributes, element.attributes, {}, {}, attributeId);
-  };
-  const auto sameClasses = [&](const SimplePlan& entry) {
-    return !entry.classList.owner_before(element.classList) && !element.classList.owner_before(entry.classList);
+  const auto sameKey = [&](const SimplePlan& entry, const Element& target) {
+    return entry.tag == target.tag && entry.state == target.state && entry.html == target.html &&
+        !entry.classList.owner_before(target.classList) && !target.classList.owner_before(entry.classList) &&
+        std::ranges::equal(entry.attributes, target.attributes, {}, {}, attributeId);
   };
   if (simpleEligible) {
     simpleHash = element.tag;
@@ -547,9 +548,8 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
     auto [first, last] = simplePlans_.equal_range(simpleHash);
     for (auto it = first; it != last;) {
       if (auto plan = it->second.plan.lock()) {
-        const auto& entry = it->second;
-        if (entry.tag == element.tag && entry.state == element.state && entry.html == element.html &&
-            sameClasses(entry) && sameAttributes(entry)) {
+        auto& entry = it->second;
+        if (sameKey(entry, element)) {
           bool ancestorsOk = entry.absentAncestors.empty();
           if (!ancestorsOk) {
             const auto& filter = document_.ancestorFilter(element.parent, ancestors);
@@ -566,6 +566,7 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
             });
           }
           if (ancestorsOk) {
+            entry.lastUser = element.node;
             element.rematch = false;
             return plan;
           }
@@ -623,22 +624,28 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
     bool exists = false;
     for (auto [it, end] = simplePlans_.equal_range(simpleHash); it != end; ++it) {
       const auto& entry = it->second;
-      if (!entry.plan.expired() && entry.tag == element.tag && entry.state == element.state &&
-          entry.html == element.html && sameClasses(entry) &&
-          sameAttributes(entry) && entry.absentAncestors == absentAncestors_ &&
+      if (!entry.plan.expired() && sameKey(entry, element) && entry.absentAncestors == absentAncestors_ &&
           entry.absentParents == absentParents_) {
         exists = true;
         break;
       }
     }
     if (!exists) {
-      if (simplePlans_.size() >= 4096 && (simplePlans_.size() & 4095) == 0)
-        std::erase_if(simplePlans_, [](const auto& entry) { return entry.second.plan.expired(); });
+      // perf: many attribute keys share one plan. retire stale keys on remount
+      // even when another element still uses that plan.
+      if (simplePlans_.size() >= std::max<size_t>(512, retainedSimplePlans_ * 2)) {
+        std::erase_if(simplePlans_, [&](const auto& item) {
+          const auto& entry = item.second;
+          const auto* user = document_.element(entry.lastUser);
+          return !user || entry.plan.expired() || !sameKey(entry, *user);
+        });
+        retainedSimplePlans_ = simplePlans_.size();
+      }
       std::vector<std::pair<Atom, uint64_t>> attributes(element.attributes.size());
       std::ranges::transform(element.attributes, attributes.begin(), attributeId);
       simplePlans_.emplace(simpleHash, SimplePlan{
         element.tag, element.state, element.html,
-        element.classList, std::move(attributes), absentAncestors_, absentParents_, plan,
+        element.classList, std::move(attributes), absentAncestors_, absentParents_, plan, element.node,
       });
     }
   }

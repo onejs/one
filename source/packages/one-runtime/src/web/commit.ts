@@ -345,8 +345,23 @@ export class Commit {
   }
   // peach_core_dom_route.h: the node's handlers and the element its events
   // propagate to when that is not its scene parent
-  setDomListen(node: PeachNode, parent: PeachNode, flags: number, listen: DomListen) {
-    this.append(CommitOp.domListen, node, parent, 0, 0, domListenRecord(listen), flags)
+  setDomListen(
+    node: PeachNode,
+    parent: PeachNode,
+    flags: number,
+    listen: DomListen,
+    owner = NODE_NONE,
+    after = NODE_NONE,
+  ) {
+    this.append(
+      CommitOp.domListen,
+      node,
+      parent,
+      owner,
+      after,
+      domListenRecord(listen),
+      flags,
+    )
   }
   setFocus(node: PeachNode, flags: number, tabIndex: number) {
     this.append(CommitOp.focus, node, 0, 0, 0, undefined, flags)

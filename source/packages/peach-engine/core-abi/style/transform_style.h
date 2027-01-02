@@ -29,6 +29,7 @@ void transformStyleScroll(peach_core* core, int slot);
 void transformStyleLayout(peach_core* core, int slot);
 void transformStyleAdopt(peach_core* core, int slot);
 void transformStyleRetire(peach_core* core, int slot);
+void transformStyleAnchor(peach_core* core, int slot);
 void transformStyleMotion(peach_core* core, int slot, peach_motion_property property,
                           std::optional<double> value);
 bool transformStyleChannel(peach_core* core, int slot, size_t index, std::optional<double> value);

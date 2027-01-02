@@ -453,6 +453,8 @@ typedef struct peach_touch_event {
   // client's verdict, or zero
   uint32_t focus_press;
   uint32_t modifiers;
+  // what a desktop press landed on, inside a popup's own window too
+  peach_node hit;
 } peach_touch_event;
 
 // wheel input (peach_input_wheel) at the hit DOM element. held names the
@@ -538,7 +540,10 @@ typedef struct peach_gesture_event {
   double x, y, surface_x, surface_y;
   double translation_x, translation_y, velocity_x, velocity_y;
   double duration_ms;
-  double scale, rotation, focal_x, focal_y;
+  double scale, rotation;
+  // a hover has no focal point and reports what it is over
+  union { double focal_x; peach_node hover_hit; };
+  double focal_y;
 } peach_gesture_event;
 
 // a control's report (peach_core_controls.h): its peach_control_kind, the

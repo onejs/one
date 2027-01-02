@@ -67,6 +67,8 @@ export default function Layout() {
   ]}
 />
 
+The bottom inset leaves out the iPhone tab bar. [`useTabBarHeight()`](../hooks-useTabBarHeight.md) returns what that covers.
+
 ## Platform differences
 
 | | iOS | Android | Web |

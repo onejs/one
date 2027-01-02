@@ -35,6 +35,9 @@ struct ControlCover {
 };
 
 // for hosts whose native controls sit above the page's canvas. `elsewhere` names subtrees another surface draws.
+// a control's border and padding: top, right, bottom, left
+std::array<double, 4> controlInsets(peach_core* core, peach_surface surface, peach_node node);
+
 std::vector<ControlCover> controlCovers(peach_core* core, peach_surface surface, peach_node node,
     peach_node dialog, const peach_rect& clip, std::span<const peach_node> elsewhere);
 

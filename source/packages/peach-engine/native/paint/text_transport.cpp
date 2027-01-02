@@ -27,6 +27,7 @@ extern "C" int peach_is_constrained_memory();
 #include "src/core/SkChecksum.h"
 #include "src/core/SkFontDescriptor.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <list>
@@ -276,7 +277,8 @@ sk_sp<SkPicture> rejectedPicture() {
 sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string* remoteScope,
                          int waitingSlot) {
     if (remoteScope && length > peach_core_scene::SceneStream::kMaxBytes) return rejectedPicture();
-    return peach_decoded_resource::get<SkPicture>(bytes, length, "peach scene picture", [&] {
+    static constexpr char kPictureCategory[] = "peach scene picture";
+    return peach_decoded_resource::get<SkPicture>(bytes, length, kPictureCategory, [&] {
         struct Images {
             const std::string* scope;
             int waitingSlot;
@@ -314,6 +316,11 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
         };
         procs.fTypefaceCtx = &images.missing;
         procs.fTypefaceStreamProc = typeface;
+        // perf: a map that changes every race left 110 unused pictures behind each time, 12.7 MiB
+        // after 16 races on an iPhone Air, and the shared cache keeps 64 MiB of them.
+        static std::atomic<uint32_t> decoded{0};
+        if (decoded.fetch_add(1, std::memory_order_relaxed) % 128 == 127)
+            peach_decoded_resource::dropIdle<SkPicture>(kPictureCategory);
         auto picture = SkPicture::MakeFromData(bytes, length, &procs);
         if (remoteScope && (images.rejected || !picture ||
                             (!images.missing && !RemotePicture::accepts(*picture))))

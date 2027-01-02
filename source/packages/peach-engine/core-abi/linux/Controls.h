@@ -20,6 +20,13 @@ namespace peach::linux_host {
 class Controls {
  public:
   using TextStyle = peach::desktop::FieldStyle;
+  // an entry with children is a submenu, or a section when inlined
+  struct MenuEntry {
+    std::string label;
+    bool disabled = false, inlined = false;
+    std::optional<bool> checked;
+    std::optional<std::vector<MenuEntry>> children;
+  };
   struct Props {
     std::optional<std::string> text;
     std::string placeholder, label, submitBehavior, keyboardType, autoCapitalize;
@@ -52,9 +59,11 @@ class Controls {
   void toggle(peach_node node, bool value, bool disabled, const std::string& label, const std::string& hint);
   void checkable(peach_node node, const peach_container::DomCheckable& field);
   void removeToggle(peach_node node);
+  void select(peach_node node, const peach_container::DomSelect& field);
   void spinner(peach_node node, bool animating, bool hidesWhenStopped, bool large,
       std::optional<uint32_t> color);
-  void menu(peach_node node, const std::string& label, bool enabled, const std::vector<std::string>& items);
+  void menu(peach_node node, const std::string& label, const std::string& description, bool enabled,
+      const std::vector<MenuEntry>& entries);
   void setDropEnabled(peach_node node, bool enabled);
   int intrinsicSize(peach_node node) const;
   void terminal(peach_node node, bool inputEnabled, const std::string& foreground,
@@ -74,7 +83,7 @@ class Controls {
   bool iframeOwnsFocus() const;
   GtkWidget* accessibilityPeer(peach_node node) const;
   bool composing(peach_node node) const;
-  bool contains(peach_node node) const { return fields_.contains(node) || toggles_.contains(node) || spinners_.contains(node) || terminals_.contains(node) || menus_.contains(node); }
+  bool contains(peach_node node) const { return fields_.contains(node) || toggles_.contains(node) || spinners_.contains(node) || terminals_.contains(node) || menus_.contains(node) || selects_.contains(node); }
 
   Emit emit;
   std::function<void(peach_node, int)> menuSelected;
@@ -82,7 +91,7 @@ class Controls {
   std::function<void(peach_node, bool)> toggleChanged;
   std::function<void(peach_node, std::string_view)> terminalInput;
   std::function<void(peach_node, int, int)> terminalViewport;
-  std::function<void(peach_node)> iframeLoaded;
+  std::function<void(peach_node, const char*, std::string)> containerEvent;
   // a WebView event and its json payload, as PeachWebView sends them on apple
   std::function<void(peach_node, const char*, std::string)> webViewEvent;
 
@@ -92,6 +101,7 @@ class Controls {
   struct Spinner;
   struct Terminal;
   struct Menu;
+  struct Select;
   struct IFrame;
   struct IFrameSpec {
     std::string html, title;
@@ -106,6 +116,7 @@ class Controls {
   std::map<peach_node, std::unique_ptr<Spinner>> spinners_;
   std::map<peach_node, std::unique_ptr<Terminal>> terminals_;
   std::map<peach_node, std::unique_ptr<Menu>> menus_;
+  std::map<peach_node, std::unique_ptr<Select>> selects_;
   std::map<peach_node, std::unique_ptr<IFrame>> iframes_;
   std::map<peach_node, IFrameSpec> pendingIFrames_;
 };

@@ -346,6 +346,8 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   NSMutableDictionary<NSNumber*, PeachDevSocket*>* _sockets;
   std::map<uint32_t, Measurement> _measurements;
   uint32_t _nextSocket;
+  NSMutableDictionary<NSNumber*, void (^)(NSData*)>* _blobReads;
+  uint32_t _nextBlobRead;
   std::shared_ptr<peach::MainDispatcher> _dispatcher;
   std::unique_ptr<facebook::jsi::Runtime> _nitro;
 #if PEACH_NATIVE_SQLITE
@@ -364,6 +366,20 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   _scale = device.scale;
   _images = [[PeachImage alloc] initWithScale:device.scale];
   [_images fillServices:&_platformServices];
+  _blobReads = [NSMutableDictionary dictionary];
+  __weak PeachJSC* weakSelf = self;
+  PeachSetImageBlobReader(^(NSString* url, void (^done)(NSData*)) {
+    // the core asks for images while javascript is committing
+    dispatch_async(dispatch_get_main_queue(), ^{
+      PeachJSC* owner = weakSelf;
+      if (!owner || !owner->_context) { done(nil); return; }
+      NSNumber* read = @(++owner->_nextBlobRead);
+      owner->_blobReads[read] = done;
+      JSValueRef arguments[] = {JSValueMakeNumber(owner->_context, read.unsignedIntValue), text(owner->_context, url.UTF8String)};
+      // it answers through resourceData, with no bytes when the blob is gone
+      [owner invoke:"peachLoadBlob" count:2 args:arguments];
+    });
+  });
   peach_host_services services{};
   services.user = (__bridge void*)self;
   services.now_ms = [](void*) { return CACurrentMediaTime() * 1000; };
@@ -415,7 +431,6 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   _images.core = _core;
   _text = [[PeachText alloc] initWithCore:_core];
   [self.mount bindCore:_core];
-  __weak PeachJSC* weakSelf = self;
   _images.onDecoded = ^(peach_node node, NSString* url, CGSize pixels) {
     PeachJSC* owner = weakSelf;
     if (!owner || !owner->_context) return;
@@ -1582,6 +1597,13 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   }
   else if (op == "socketClose") {
     [_sockets[@(number(1))] close:number(2) reason:[NSString stringWithUTF8String:string(context, args[3]).c_str()]];
+  }
+  else if (op == "resourceData") {
+    NSNumber* read = @(uint32_t(number(1)));
+    void (^done)(NSData*) = _blobReads[read];
+    [_blobReads removeObjectForKey:read];
+    NSData* data = recordBytes(context, args[2], exception);
+    if (done) done(data.length ? data : nil);
   }
   else if (op == "virtualView") {
     const peach_node target = node(1);

@@ -171,6 +171,32 @@ static void alignAbsoluteChild(
   }
 }
 
+// css position §4.4: auto margins take the room that two insets leave around the box
+static float autoInlineStartMargin(
+    const yoga::Node* const parent,
+    const yoga::Node* const child,
+    const Direction direction,
+    const FlexDirection axis,
+    const float containingBlockSize,
+    const float containingBlockWidth) {
+  const auto& style = child->style();
+  if (!style.inlineStartMarginIsAuto(axis, direction) ||
+      parent->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) ||
+      !style.isInlineEndPositionDefined(axis, direction) ||
+      style.isInlineEndPositionAuto(axis, direction)) {
+    return 0;
+  }
+  const float room = containingBlockSize -
+      style.computeInlineStartPosition(axis, direction, containingBlockSize) -
+      style.computeInlineEndPosition(axis, direction, containingBlockSize) -
+      style.computeMarginForAxis(axis, containingBlockWidth) -
+      child->getLayout().measuredDimension(dimension(axis));
+  if (!style.inlineEndMarginIsAuto(axis, direction)) {
+    return room;
+  }
+  return isRow(axis) ? std::max(0.0f, room / 2) : room / 2;
+}
+
 /*
  * Absolutely positioned nodes do not participate in flex layout and thus their
  * positions can be determined independently from the rest of their siblings.
@@ -199,6 +225,11 @@ static void positionAbsoluteChild(
   const bool isAxisRow = isRow(axis);
   const float containingBlockSize =
       isAxisRow ? containingBlockWidth : containingBlockHeight;
+  // css box §5.1: a percentage margin is of the containing block's width
+  const float marginBasis =
+      parent->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto)
+      ? containingBlockSize
+      : containingBlockWidth;
 
   // The inline-start position takes priority over the end position in the case
   // that they are both set and the node has a fixed width. Thus we only have 2
@@ -214,8 +245,14 @@ static void positionAbsoluteChild(
         child->style().computeInlineStartPosition(
             axis, direction, containingBlockSize) +
         containingNode->style().computeInlineStartBorder(axis, direction) +
-        child->style().computeInlineStartMargin(
-            axis, direction, containingBlockSize);
+        child->style().computeInlineStartMargin(axis, direction, marginBasis) +
+        autoInlineStartMargin(
+            parent,
+            child,
+            direction,
+            axis,
+            containingBlockSize,
+            containingBlockWidth);
     const float positionRelativeToFlexStart =
         inlineStartEdge(axis, direction) != flexStartEdge(axis)
         ? getPositionOfOppositeEdge(
@@ -230,8 +267,7 @@ static void positionAbsoluteChild(
         containingNode->getLayout().measuredDimension(dimension(axis)) -
         child->getLayout().measuredDimension(dimension(axis)) -
         containingNode->style().computeInlineEndBorder(axis, direction) -
-        child->style().computeInlineEndMargin(
-            axis, direction, containingBlockSize) -
+        child->style().computeInlineEndMargin(axis, direction, marginBasis) -
         child->style().computeInlineEndPosition(
             axis, direction, containingBlockSize);
     const float positionRelativeToFlexStart =
@@ -421,7 +457,7 @@ void layoutAbsoluteChild(
                           containingBlockWidth)
                       .unwrap() +
         marginColumn;
-  } else {
+  } else if (!css || !child->getProcessedDimension(Dimension::Height).isSizedByContent()) {
     // If the child doesn't have a specified height, compute the height based
     // on the top/bottom offsets if they're defined.
     if (child->style().isFlexStartPositionDefined(

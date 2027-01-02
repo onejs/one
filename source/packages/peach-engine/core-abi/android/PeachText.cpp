@@ -618,7 +618,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_dev_peach_core_PeachText_selection
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_rangeRTL(
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_rightToLeft(
     JNIEnv*, jclass, jlong handle, jlong node) {
   peach_css_text_style style;
   return peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style) && style.rtl;

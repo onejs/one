@@ -20,12 +20,12 @@ type Selection = {
 
 const selections = new WeakMap<PeachInstance, Selection>()
 
-function collectOptions(instance: PeachInstance, options: Option[]) {
+function collectOptions(instance: PeachInstance, options: Option[], hidden = false) {
   for (const child of instance.mounted) {
     const dom = child.dom
     if (!dom) continue
     if (dom.tag === 'optgroup') {
-      collectOptions(child, options)
+      collectOptions(child, options, hidden || !!dom.props.hidden)
     } else if (dom.tag === 'option') {
       const text = domLabel(child)
       options.push({
@@ -35,7 +35,7 @@ function collectOptions(instance: PeachInstance, options: Option[]) {
         value: String(dom.props.value ?? text),
         disabled: domDisabled(child),
         selected: !!dom.props.selected,
-        hidden: !!dom.props.hidden,
+        hidden: hidden || !!dom.props.hidden,
       })
     }
   }
@@ -131,7 +131,10 @@ export function commitDOMSelect(instance: PeachInstance, dispatchChange: () => v
   const options = optionsOf(instance)
   const state = resolve(instance, options)
   if (!core.configureSelect) return
-  const shown = options.filter((option) => !option.hidden)
+  // a hidden option stays in the list, disabled, while it is the one the field shows
+  const shown = options
+    .filter((option) => !option.hidden || option.element === state.option)
+    .map((option) => ({ ...option, disabled: option.disabled || option.hidden }))
   const spec: DOMSelectSpec = {
     options: shown.map(({ key, label, disabled }) => ({ key, label, disabled })),
     selection: state.option?.node.toString() ?? '',

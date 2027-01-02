@@ -137,6 +137,11 @@ host.onEvent((node, name, payload) => {
       globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
       return
     }
+    if (name === 'selectChange') {
+      const id = Number(node)
+      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'change', payload)
+      return
+    }
     if (name === 'switchChange') {
       const parsed: unknown = JSON.parse(payload)
       if (

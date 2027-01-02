@@ -59,7 +59,7 @@ During server-side rendering there is no device or browser host, so device servi
 | [SwiftUI views (`iOS.*`)](ios-stacks.md) | Yes | Missing | Missing | Missing | Missing | Throws |
 | [Compose views (`Android.*`)](android-compose.md) | Throws | Missing | Yes | Missing | Missing | Throws |
 | [Desktop windows (`one/desktop`)](../guides-desktop-native.md) | N/A | Multi-window AppKit | N/A | GTK host | WinUI app window | N/A |
-| [Toolbar](toolbar.md) | Yes | Header items as window toolbar items | No-op | No-op | No-op | Header pickers only |
+| [Toolbar](toolbar.md) | Yes | Header items as window toolbar items | Header buttons and menus | Header buttons, pickers and GTK menus | Header buttons and pickers | [Headless](../guides-headless-web.md#header-items) |
 | [Zoom transitions](zoom-transitions.md) | iOS 18+ | No-op | No-op | No-op | No-op | Drawn by One |
 | [Split view](split-view.md) | iPad / iOS | Native split view | Single column | Single column | Single column | Column layout |
 

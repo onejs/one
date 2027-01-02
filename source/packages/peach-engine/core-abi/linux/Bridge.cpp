@@ -509,6 +509,32 @@ napi_value linuxAudio(Host& host, const Call& call) {
   return nullptr;
 }
 
+bool truthy(napi_env env, napi_value object, const char* key) {
+  bool result = false;
+  if (auto value = property(env, object, key)) napi_get_value_bool(env, value, &result);
+  return result;
+}
+
+std::optional<std::vector<Controls::MenuEntry>> menuEntries(napi_env env, napi_value list) {
+  uint32_t length = 0;
+  if (!list || napi_get_array_length(env, list, &length) != napi_ok) return std::nullopt;
+  std::vector<Controls::MenuEntry> entries;
+  for (uint32_t index = 0; index < length; ++index) {
+    napi_value item;
+    napi_get_element(env, list, index, &item);
+    Controls::MenuEntry entry;
+    entry.label = optionalText(env, property(env, item, "label")).value_or("");
+    entry.disabled = truthy(env, item, "disabled");
+    entry.inlined = truthy(env, item, "inline");
+    bool checked;
+    if (auto value = property(env, item, "checked"); value && napi_get_value_bool(env, value, &checked) == napi_ok)
+      entry.checked = checked;
+    entry.children = menuEntries(env, property(env, item, "items"));
+    entries.push_back(std::move(entry));
+  }
+  return entries;
+}
+
 napi_value hostCall(napi_env env, napi_callback_info info) {
   const Call call(env, info);
   auto& host = *static_cast<Host*>(call.owner);
@@ -697,6 +723,13 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       host.desktop().requestFrame();
       return nullptr;
     }
+    if (reader->kind() == peach_container::kDomSelect) {
+      const auto field = peach_container::readDomSelect(*reader);
+      if (!field) return reject(env, "invalid Linux select");
+      host.desktop().controls.select(node, *field);
+      host.desktop().requestFrame();
+      return nullptr;
+    }
     if (reader->kind() == peach_container::kIFrame) {
       const auto iframe = peach_container::readIFrame(*reader);
       if (!iframe) return reject(env, "invalid Linux iframe");
@@ -757,22 +790,12 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
           optionalText(env, field("label")).value_or(""), optionalText(env, field("hint")).value_or(""));
     }
     host.desktop().requestFrame();
-  } else if (op == "linuxMenu" && call.size == 5) {
-    bool enabled = false;
-    uint32_t length = 0;
-    if (napi_get_value_bool(env, call.args[3], &enabled) != napi_ok ||
-        napi_get_array_length(env, call.args[4], &length) != napi_ok)
-      return reject(env, "invalid Linux menu items");
-    std::vector<std::string> labels;
-    labels.reserve(length);
-    for (uint32_t i = 0; i < length; ++i) {
-      napi_value value;
-      napi_get_element(env, call.args[4], i, &value);
-      const auto label = optionalText(env, value);
-      if (!label) return reject(env, "invalid Linux menu label");
-      labels.push_back(*label);
-    }
-    host.desktop().controls.menu(node, call.string(2), enabled, labels);
+  } else if (op == "linuxMenu" && call.size == 3) {
+    const auto field = [&](const char* key) { return optionalText(env, property(env, call.args[2], key)).value_or(""); };
+    const auto entries = menuEntries(env, property(env, call.args[2], "items"));
+    if (!entries) return reject(env, "invalid Linux menu items");
+    host.desktop().controls.menu(node, field("label"), field("description"),
+        !truthy(env, call.args[2], "disabled"), *entries);
     host.desktop().requestFrame();
   } else if (op == "linuxDropTarget" && call.size == 3) {
     bool enabled = false;
@@ -1035,18 +1058,18 @@ void bindWindow(Host::Window& window) {
     napi_set_named_property(env, viewport, "rows", number(env, rows));
     host.emit(host.onEvent, {handle(env, node), text(env, "terminalViewport"), viewport});
   };
-  window.desktop.controls.iframeLoaded = [&host](peach_node node) {
-    const auto env = host.env;
-    host.emit(host.onEvent, {handle(env, node), text(env, "iframeLoad")});
+  const auto nativeEvent = [&host](const char* name) {
+    return [&host, name](peach_node node, const char* event, std::string payload) {
+      const auto env = host.env;
+      napi_value detail;
+      napi_create_array_with_length(env, 2, &detail);
+      napi_set_element(env, detail, 0, text(env, event));
+      napi_set_element(env, detail, 1, text(env, payload));
+      host.emit(host.onEvent, {handle(env, node), text(env, name), detail});
+    };
   };
-  window.desktop.controls.webViewEvent = [&host](peach_node node, const char* event, std::string payload) {
-    const auto env = host.env;
-    napi_value detail;
-    napi_create_array_with_length(env, 2, &detail);
-    napi_set_element(env, detail, 0, text(env, event));
-    napi_set_element(env, detail, 1, text(env, payload));
-    host.emit(host.onEvent, {handle(env, node), text(env, "webView"), detail});
-  };
+  window.desktop.controls.containerEvent = nativeEvent("container");
+  window.desktop.controls.webViewEvent = nativeEvent("webView");
   window.desktop.windowChanged = [&host, &window](const desktop::Metrics& device, bool changed) {
     const auto state = readWindowState(window.desktop.window());
     if (!state.focused) window.pressedKeys.clear();
@@ -1606,6 +1629,123 @@ napi_value desktopPasswords(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+const SecretSchema secureStoreSchema {
+  "dev.one.SecureStore", SECRET_SCHEMA_NONE,
+  {{"application", SECRET_SCHEMA_ATTRIBUTE_STRING}, {"service", SECRET_SCHEMA_ATTRIBUTE_STRING},
+      {"key", SECRET_SCHEMA_ATTRIBUTE_STRING}, {nullptr}}
+};
+
+struct SecureStoreRequest {
+  std::string action, application, service, key, value;
+  // a prompt would freeze the app while a synchronous call waits for it
+  bool prompts;
+  std::optional<std::string> found;
+  std::string failure;
+
+  bool openKeyring(GError** error) const {
+    auto* secrets = secret_service_get_sync(SECRET_SERVICE_OPEN_SESSION, nullptr, nullptr);
+    // the search that follows reports a missing service
+    if (!secrets) return true;
+    auto* keyring = secret_collection_for_alias_sync(
+        secrets, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, error);
+    bool open = !*error;
+    if (keyring && secret_collection_get_locked(keyring)) {
+      auto* keyrings = g_list_append(nullptr, keyring);
+      open = prompts && secret_service_unlock_sync(secrets, keyrings, nullptr, nullptr, error) > 0;
+      g_list_free(keyrings);
+    }
+    g_clear_object(&keyring);
+    g_object_unref(secrets);
+    return open;
+  }
+
+  void perform(GError** error) {
+    const auto* app = application.c_str();
+    const auto* store = service.c_str();
+    const auto* name = key.c_str();
+    // a locked keyring answers a search as if the key were missing
+    if (!openKeyring(error)) {
+      failure = "The keyring is locked";
+      return;
+    }
+    const auto flags = SecretSearchFlags(SECRET_SEARCH_ALL | (prompts ? SECRET_SEARCH_UNLOCK : 0));
+    auto* items = secret_password_search_sync(&secureStoreSchema, flags, nullptr, error,
+        "application", app, "service", store, "key", name, nullptr);
+    if (*error) return;
+    for (auto* item = items; item; item = item->next)
+      if (SECRET_IS_ITEM(item->data) && secret_item_get_locked(SECRET_ITEM(item->data)))
+        failure = "The keyring is locked";
+    if (failure.empty() && action == "get" && items) {
+      if (auto* secret = secret_retrievable_retrieve_secret_sync(SECRET_RETRIEVABLE(items->data), nullptr, error)) {
+        gsize length = 0;
+        const auto* bytes = secret_value_get(secret, &length);
+        found.emplace(bytes, length);
+        secret_value_unref(secret);
+      } else failure = "The keyring did not return the value";
+    }
+    g_list_free_full(items, g_object_unref);
+    if (!failure.empty()) return;
+    if (action == "set") {
+      auto* secret = secret_value_new(value.data(), gssize(value.size()), "text/plain");
+      if (!secret_password_store_binary_sync(&secureStoreSchema, SECRET_COLLECTION_DEFAULT,
+              (application + " " + key).c_str(), secret, nullptr, error, "application", app,
+              "service", store, "key", name, nullptr))
+        failure = "The keyring did not save the value";
+      secret_value_unref(secret);
+    } else if (action == "delete") {
+      secret_password_clear_sync(&secureStoreSchema, nullptr, error,
+          "application", app, "service", store, "key", name, nullptr);
+    }
+  }
+
+  void run() {
+    GError* error = nullptr;
+    perform(&error);
+    if (error) {
+      failure = error->message;
+      g_error_free(error);
+    }
+  }
+
+  napi_value result(napi_env env) const {
+    napi_value value;
+    if (found) napi_create_string_utf8(env, found->data(), found->size(), &value);
+    else napi_get_null(env, &value);
+    return value;
+  }
+};
+
+napi_value secureStore(napi_env env, napi_callback_info info) {
+  const Call call(env, info);
+  auto* app = static_cast<Host*>(call.owner)->application.gtk();
+  if (!app) return reject(env, "The app is closing");
+  const bool sync = call.num(0) != 0;
+  SecureStoreRequest request {call.string(1), g_application_get_application_id(G_APPLICATION(app)),
+      call.string(2), call.string(3), call.string(4), !sync, {}, {}};
+  if (sync) {
+    request.run();
+    return request.failure.empty() ? request.result(env) : reject(env, request.failure.c_str());
+  }
+  struct Pending : DesktopPromise {
+    Pending(napi_env env, SecureStoreRequest request) : DesktopPromise(env), request(std::move(request)) {}
+    SecureStoreRequest request;
+  };
+  auto* pending = new Pending(env, std::move(request));
+  const auto promise = pending->value;
+  auto* task = g_task_new(nullptr, nullptr, [](GObject*, GAsyncResult*, void* user) {
+    const std::unique_ptr<Pending> pending(static_cast<Pending*>(user));
+    if (!pending->request.failure.empty()) pending->fail(pending->request.failure.c_str());
+    else if (runtimeAlive()) pending->resolve(pending->request.result(pending->env));
+  }, pending);
+  g_task_set_task_data(task, pending, nullptr);
+  g_task_run_in_thread(task, [](GTask* task, void*, void* data, GCancellable*) {
+    static_cast<Pending*>(data)->request.run();
+    g_task_return_boolean(task, true);
+  });
+  g_object_unref(task);
+  return promise;
+}
+
 napi_value pickDocuments(napi_env env, napi_callback_info info) {
   const Call call(env, info);
   auto& desktop = static_cast<Host*>(call.owner)->desktop();
@@ -1818,7 +1958,7 @@ napi_value install(napi_env env, napi_value exports) {
       {"headlessUnsettled", headlessUnsettled},
       {"sendNotification", sendNotification}, {"withdrawNotification", withdrawNotification},
       {"readClipboard", readClipboard}, {"writeClipboard", writeClipboard}, {"pickDocuments", pickDocuments},
-      {"desktopPasswords", desktopPasswords}, {"promptAttachmentPath", promptAttachmentPath},
+      {"desktopPasswords", desktopPasswords}, {"secureStore", secureStore}, {"promptAttachmentPath", promptAttachmentPath},
       {"setColorScheme", setColorScheme}, {"close", close}};
   for (const auto& [name, callback] : operations) {
     napi_value fn;

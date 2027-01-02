@@ -151,6 +151,7 @@ void resolve(peach_core* core, int slot, Record& style) {
       layersChanged(core, slot);
       peach_scene_presentation_changed(slot);
     }
+    transformStyleAnchor(core, slot);
     return;
   }
   const auto box = referenceBox(slot, d, style);
@@ -208,6 +209,19 @@ void refreshPerspectiveChildren(peach_core* core, int slot) {
 #endif
   }
 }
+}
+// walk.cpp only enters paintMatrix -> canvasNoteMatrix when kTransform is set, so a canvas
+// anchor without a transform of its own carries an identity matrix
+void peach_core_impl::transformStyleAnchor(peach_core* core, int slot) {
+  if (core->cold[slot].hasTransform) return;
+  auto& flags = core->table->integers(slot)[kFlags];
+  if (peach_paint::nodeFacts(slot).noteScale != peach_paint::CanvasNoteScale::anchor) {
+    flags &= ~kTransform;
+    return;
+  }
+  static constexpr double kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  std::copy_n(kIdentity, 9, core->table->doubles(slot) + kMatrix);
+  flags |= kTransform;
 }
 TransformStyles* peach_core_impl::transformStylesCreate() { return new TransformStyles; }
 void peach_core_impl::transformStylesDestroy(TransformStyles* styles) { delete styles; }

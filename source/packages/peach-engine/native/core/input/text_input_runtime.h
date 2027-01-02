@@ -49,6 +49,8 @@ enum FieldEditRef {
 bool usesGuestDrive(peach_node node);
 bool tapGuestField(peach_node node, double x, double y, double time);
 double dispatchFieldRef(peach_node node, int operation, double start, double end);
+// undo, redo and paste, each true while a field being edited can do it
+std::array<bool, 3> editActions(peach_node node);
 std::optional<int> guestTextPosition(peach_node node, double x, double y, bool handle);
 bool guestTextInRange(peach_node node, double x, double y, int start, int end);
 std::optional<peach_rect> editMenuAnchor(peach_node node);

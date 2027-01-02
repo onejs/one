@@ -4,12 +4,18 @@
 #include "include/core/SkData.h"
 #include "src/core/SkChecksum.h"
 #include "src/core/SkResourceCache.h"
+#include <atomic>
 #include <cstring>
 #include <string>
+#include <vector>
 
 extern "C" int peach_image_kit_version();
 
 namespace peach_decoded_resource {
+
+// advances each time idle entries of T are dropped
+template <typename T>
+inline std::atomic<uint32_t> turn{0};
 
 template <typename T>
 struct Entry final : SkResourceCache::Rec {
@@ -47,6 +53,7 @@ struct Entry final : SkResourceCache::Rec {
             std::memcmp(cached.encoded->data(), lookup.bytes, lookup.length) != 0)
             return false;
         lookup.resource = cached.resource;
+        cached.used = turn<T>.load(std::memory_order_relaxed);
         return true;
     }
 
@@ -55,7 +62,26 @@ struct Entry final : SkResourceCache::Rec {
     sk_sp<T> resource;
     size_t cost;
     const char* category;
+    mutable uint32_t used = turn<T>.load(std::memory_order_relaxed);
 };
+
+// drops entries only the cache holds that no lookup found in the last two turns
+template <typename T>
+void dropIdle(const char* category) {
+    struct Idle {
+        const char* category;
+        uint32_t turn;
+        std::vector<typename Entry<T>::Key> keys;
+    } idle{category, turn<T>.fetch_add(1, std::memory_order_relaxed) + 1, {}};
+    SkResourceCache::VisitAll([](const SkResourceCache::Rec& rec, void* context) {
+        auto& idle = *static_cast<Idle*>(context);
+        if (rec.getCategory() != idle.category) return;
+        const auto& entry = static_cast<const Entry<T>&>(rec);
+        if (entry.resource->unique() && idle.turn - entry.used > 1) idle.keys.push_back(entry.key);
+    }, &idle);
+    for (const auto& key : idle.keys)
+        SkResourceCache::Find(key, [](const SkResourceCache::Rec&, void*) { return false; }, nullptr);
+}
 
 template <typename T, typename Decode, typename DecodedSize>
 sk_sp<T> get(const void* bytes, size_t length, const char* category,

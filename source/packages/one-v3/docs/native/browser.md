@@ -7,6 +7,7 @@ description: Show web pages inside your app and run sign-in flows that redirect 
 pages that end by redirecting to a URL your app owns. On iOS pages open in
 `SFSafariViewController` and sign-in runs in `ASWebAuthenticationSession`.
 On Android both use the system browser through Custom Tabs and Auth Tab.
+On Linux both open the default browser.
 
 Use it for terms, help articles, and checkout pages, and for OAuth sign-in.
 The page runs in the real browser engine, with the person's saved logins and
@@ -83,6 +84,16 @@ Custom Tab instead, and the redirect reaches your app through the scheme you
 registered; One takes the first incoming link with the redirect's scheme.
 If people return to the app any other way, the session resolves `cancel`.
 
+**Linux.** `open` opens the page in the default browser and resolves
+`opened`. `openAuthSession` opens the sign-in page there and waits on the
+redirect you pass, which must be a local address with a port, such as
+`http://127.0.0.1:53170/callback`. When the page redirects to it, the browser
+says the tab can be closed and the session resolves `success` with the URL
+and its query. A `#` fragment never reaches the app, so use a flow that
+returns a code in the query. A request for another path gets a 404 and the
+session keeps waiting. Any other kind of redirect URL, and a port another program uses, rejects with
+`E_BROWSER_START`.
+
 **Web.** `open` calls `window.open` with a new tab, clears the new tab's
 `opener`, and resolves `opened`. A blocked popup rejects. There is no sign-in
 session on web; redirect the page itself instead.
@@ -151,7 +162,7 @@ session on web; redirect the page itself instead.
       "name": "preferEphemeralSession",
       "type": "boolean",
       "default": "false",
-      "description": "Use a private session that shares no cookies with the browser."
+      "description": "iOS. Use a private session that shares no cookies with the browser."
     }
   ]}
 />
@@ -162,20 +173,22 @@ and none reach the iOS session.
 
 `BrowserResultType` is `cancel`, `dismiss`, `opened`, or `locked`. A sign-in
 that redirects resolves `{ type: 'success', url }` instead. Failures reject
-with an error `code`. iOS and web report `E_BROWSER_URL` for a page URL
-outside HTTP or HTTPS. iOS reports `E_BROWSER_START` when it cannot start
-the session. Android reports `E_BROWSER_ACTIVITY` and `E_BROWSER_OPEN`,
+with an error `code`. iOS, Linux and web report `E_BROWSER_URL` for a page URL
+outside HTTP or HTTPS. iOS and Linux report `E_BROWSER_START` when it cannot start
+the session. Android reports `E_BROWSER_ACTIVITY`, Android and Linux
+report `E_BROWSER_OPEN` when the browser does not open,
 and web reports `E_BROWSER_BLOCKED` when the popup is blocked.
 
 ## Platform differences
 
-| | iOS | Android | Web |
-| --- | --- | --- | --- |
-| Pages | Safari view | Custom Tab | New tab |
-| Page result | When it closes | Opened at once | Opened at once |
-| Close from code | Yes | No | No |
-| Sign-in | Auth session | Auth Tab | Rejects |
-| Warmup | Resolves false | Yes | Resolves false |
+| | iOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- |
+| Pages | Safari view | Custom Tab | Default browser | New tab |
+| Page result | When it closes | Opened at once | Opened at once | Opened at once |
+| Close from code | Yes | No | No | No |
+| Sign-in | Auth session | Auth Tab | Default browser | Rejects |
+| Redirect | Your scheme or HTTPS | Your scheme | Local address | |
+| Warmup | Resolves false | Yes | Resolves false | Resolves false |
 
 ## Limits and gotchas
 
@@ -194,9 +207,14 @@ and web reports `E_BROWSER_BLOCKED` when the popup is blocked.
   Tab support can only return the redirect through a scheme in your app
   config. Without one, the redirect has nowhere to go, and the call resolves
   `cancel` only when people switch back to the app.
-- **Dismissing sign-in on Android settles only the promise.**
-  `dismissAuthSession` resolves the pending call with `dismiss` on both
-  platforms, but only iOS closes the page.
+- **Dismissing sign-in on Android and Linux settles only the promise.**
+  `dismissAuthSession` resolves the pending call with `dismiss`, but only iOS
+  closes the page.
+- **Linux cannot tell when people close the sign-in tab.** The session stays
+  pending, so show a Cancel button that calls `dismissAuthSession`.
+- **Check `state` in the Linux redirect.** Any page or program on the computer
+  can open the local address while sign-in is pending. Send a random `state`
+  with PKCE and reject a redirect that does not return it.
 - **Web popups need a tap.** Browsers block `window.open` outside a user
   gesture, so call `open` straight from a press handler, without awaiting
   anything first.

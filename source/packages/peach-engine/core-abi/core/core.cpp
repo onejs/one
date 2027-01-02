@@ -379,6 +379,7 @@ void applyCanvasStyle(peach_core* core, int slot, const peach_closure_style_entr
     facts.canvasOutline = props.outlineWidth > 0;
   }
   peach_paint::setPaintNode(slot, facts);
+  if (entry.field == PEACH_FIELD__canvasRole) transformStyleAnchor(core, slot);
   layersChanged(core, slot);
 }
 bool validStyle(const peach_closure_style_entry& entry, std::string_view text) {
@@ -1170,6 +1171,12 @@ void applyPayload(void* user, int slot, const Payload& payload, const uint8_t* b
   if (payload.type == kPayloadDomListen) {
     if (domListenApply(core->domListen, slot, payload.value, bytes, payload.length))
       domOwnListenChanged(core, slot);
+#ifndef PEACH_NO_CSS_CASCADE
+    const auto listen = core->domListen.find(slot);
+    const bool owned = listen != core->domListen.end() && listen->second.owner;
+    cssStyleOwner(core, slot, owned ? slotOf(core, listen->second.owner) : -1,
+        owned && listen->second.after ? slotOf(core, listen->second.after) : -1);
+#endif
     return;
   }
   if (payload.type != kPayloadStyle) {
@@ -2528,10 +2535,10 @@ extern "C" peach_status peach_txn_observe(peach_txn* txn, peach_node handle, uin
   return txn->txn.payload(kPayloadObserve, handle, observe, nullptr, 0);
 }
 extern "C" peach_status peach_txn_dom_listen(peach_txn* txn, peach_node handle, peach_node parent,
-    uint32_t flags, const peach_dom_listen* listen) {
+    peach_node owner, peach_node after, uint32_t flags, const peach_dom_listen* listen) {
   if (!txn || !listen || (flags & ~PEACH_DOM_LISTEN_FLAGS)) return PEACH_E_INVALID;
   if (slotOf(txn->core, handle) < 0) return PEACH_E_STALE_HANDLE;
-  const DomListen record{*listen, parent, flags};
+  const DomListen record{*listen, parent, owner, after, flags};
   return txn->txn.payload(kPayloadDomListen, handle, flags,
       reinterpret_cast<const uint8_t*>(&record), sizeof record);
 }
@@ -3098,6 +3105,14 @@ static peach_status inputPointers(peach_core* core, peach_surface surface, peach
   const int container = subtree ? slotOf(core, core->active->container) : root;
   const auto status = core->active->input->pointers(container, phase, points, count, time,
       hitSlots.empty() ? nullptr : hitSlots.data(), nativeViewTouches, delaysContentTouches);
+  for (size_t i = before; i < core->events.size() && phase == PEACH_POINTER_DOWN; ++i) {
+    if (core->events[i].type != PEACH_EVENT_TOUCH) continue;
+    auto& touch = core->events[i].data.touch;
+    const auto at = std::find_if(points, points + count, [&](const auto& point) { return point.pointer == touch.pointer; });
+    if (at == points + count) continue;
+    const int hit = hitSlots.empty() ? inputHit(core, root, at->x, at->y) : hitSlots[at - points];
+    touch.hit = hit < 0 ? PEACH_NODE_NONE : handleOf(core, hit);
+  }
 #ifndef __EMSCRIPTEN__
   if (status == PEACH_OK) worldPointers(core, root, phase, points, count, time, hitSlots);
 #endif
@@ -3234,8 +3249,12 @@ peach_status peach_core_impl::hoverInput(peach_core* core, peach_surface surface
   const int root = slotOf(core, core->active->container);
   const bool exit = phase == PEACH_HOVER_EXIT;
   const int hit = exit ? -1 : target ? surfaceSlot(core, *target) : inputHit(core, root, x, y);
+  const size_t before = core->events.size();
   core->active->input->hover(root, exit, pointer, x, y, time, hit);
   core->active->hoverTarget = hit >= 0 ? handleOf(core, hit) : 0;
+  for (size_t i = before; i < core->events.size(); ++i)
+    if (core->events[i].type == PEACH_EVENT_GESTURE)
+      core->events[i].data.gesture.hover_hit = core->active->hoverTarget;
 #ifndef PEACH_NO_CSS_CASCADE
   if (core->active->cssStyle) {
     cssStylePointer(core, hit, false);
@@ -4094,6 +4113,7 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
   void setSingleLinePlaceholder(int slot) override { peach_layout::setSingleLinePlaceholder(slot); }
   void setFieldsetPart(int slot, bool legend) override { peach_layout::setFieldsetPart(slot, legend); }
   bool setCentersContent(int slot, bool centers) override { return peach_layout::setCentersContent(slot, centers); }
+  bool setUnseenContent(int slot, bool unseen) override { return peach_layout::setUnseenContent(slot, unseen); }
   bool setOutsideMarker(int slot, bool outside) override { return peach_layout::setOutsideMarker(slot, outside); }
   void setControlIntrinsicSize(int slot, float width, float height) override {
     peach_layout::setIntrinsicSize(slot, width, height);
@@ -4532,6 +4552,11 @@ void cssStyleExcludeRetiringBranch(peach_core* core, int slot) {
 void cssStyleChildren(peach_core* core, int slot) {
   ClosureCssHost host(core);
   cssStyleChildren(host, slot);
+}
+
+void cssStyleOwner(peach_core* core, int slot, int owner, int after) {
+  ClosureCssHost host(core);
+  cssStyleOwner(host, slot, owner, after);
 }
 
 bool cssTextRequiresRestyle(peach_core* core, int slot, std::string_view next) {

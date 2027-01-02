@@ -3,6 +3,7 @@ import type { Href } from "./routeTypes.js";
 import type { ReactNode } from 'react';
 export declare function getURL(): string;
 export declare function useHeaderHeight(): number;
+export declare function useTabBarHeight(): number;
 export declare function Head({ children }: {
     children?: ReactNode;
 }): ReactNode;

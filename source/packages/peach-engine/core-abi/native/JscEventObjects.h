@@ -106,8 +106,6 @@ inline void gestureEventFields(JSContextRef context, JSObjectRef value, const pe
   put(eventName<"durationMs">(), gesture.duration_ms);
   put(eventName<"scale">(), gesture.scale);
   put(eventName<"rotation">(), gesture.rotation);
-  put(eventName<"focalX">(), gesture.focal_x);
-  put(eventName<"focalY">(), gesture.focal_y);
   setEventProperty(context, value, eventName<"pointerInside">(),
                    JSValueMakeBoolean(context, (gesture.pointer_inside & PEACH_GESTURE_POINTER_INSIDE) != 0));
   const uint32_t sourceCode = (gesture.pointer_inside >> PEACH_GESTURE_SOURCE_SHIFT) & 3u;
@@ -115,6 +113,10 @@ inline void gestureEventFields(JSContextRef context, JSObjectRef value, const pe
                               : sourceCode == PEACH_GESTURE_SOURCE_POINTER ? eventName<"pointer">()
                                                                            : eventName<"touch">();
   setEventProperty(context, value, eventName<"source">(), JSValueMakeString(context, sourceStr));
+  const bool hover = sourceCode == PEACH_GESTURE_SOURCE_POINTER;
+  if (hover && gesture.hover_hit) put(eventName<"hit">(), gesture.hover_hit);
+  put(eventName<"focalX">(), hover ? 0 : gesture.focal_x);
+  put(eventName<"focalY">(), gesture.focal_y);
 }
 
 inline JSObjectRef eventObject(JSContextRef context, const peach_event& event, double timeOriginMs) {
@@ -145,6 +147,7 @@ inline JSObjectRef eventObject(JSContextRef context, const peach_event& event, d
       break;
     case PEACH_EVENT_TOUCH:
       if (event.data.touch.focus_press) put(eventName<"focusPress">(), event.data.touch.focus_press);
+      if (event.data.touch.hit) put(eventName<"hit">(), event.data.touch.hit);
       put(eventName<"phase">(), event.data.touch.phase);
       put(eventName<"pointer">(), event.data.touch.pointer);
       put(eventName<"x">(), event.data.touch.x);

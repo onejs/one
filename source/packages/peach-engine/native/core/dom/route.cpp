@@ -8,7 +8,7 @@ namespace {
 void store(DomListens& records, int slot, const DomListen& record) {
   const auto& listen = record.listen;
   if (!listen.react_capture && !listen.react_bubble && !listen.capture && !listen.bubble &&
-      !record.parent && !record.flags)
+      !record.parent && !record.owner && !record.flags)
     records.erase(slot);
   else
     records[slot] = record;

@@ -40,7 +40,11 @@ export type {
   TapConfig,
 } from '../../../one-v3/src/platform/gesture/gestureContract'
 
-export type PeachGestureEvent = GestureEventRecord & { modifiers?: number }
+// hit: what a hover is over
+export type PeachGestureEvent = GestureEventRecord & {
+  modifiers?: number
+  hit?: PeachNode
+}
 
 export const NodeKind = {
   box: 0,
@@ -285,6 +289,8 @@ export type PeachTouchEvent = EventBase &
     pointer: number
     focusPress?: number
     modifiers?: number
+    // what a desktop press landed on
+    hit?: PeachNode
   }
 // wheel input at a DOM target; held names the scroll waiting on wheelResolve
 export type PeachWheelEvent = EventBase & {

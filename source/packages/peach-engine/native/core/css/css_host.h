@@ -150,6 +150,7 @@ class CssHost : public DomTree {
   virtual void setSingleLinePlaceholder(int slot) = 0;
   virtual void setFieldsetPart(int slot, bool legend) = 0;
   virtual bool setCentersContent(int slot, bool centers) = 0;
+  virtual bool setUnseenContent(int slot, bool unseen) = 0;
   virtual bool setOutsideMarker(int slot, bool outside) = 0;
   virtual void setControlIntrinsicSize(int slot, float width, float height) = 0;
   virtual bool setInlineStaticPosition(int slot, bool enabled) = 0;
@@ -215,6 +216,9 @@ void cssStyleRetire(CssHost&, int slot);
 void cssStyleResetSubtree(CssHost&, int slot);
 void cssStyleExcludeRetiringBranch(CssHost&, int slot);
 void cssStyleChildren(CssHost&, int slot);
+// a dialog or popover drawn in the top layer styles as a child of `owner`, after its sibling
+// `after`; with no owner it styles where the scene has it
+void cssStyleOwner(CssHost&, int slot, int owner, int after);
 void cssStyleInvalidate(CssHost&, int slot);
 bool cssTextRequiresRestyle(CssHost&, int slot, std::string_view next);
 void cssStyleElement(CssHost&, int slot, std::span<const uint8_t>, CssElementBatch*);

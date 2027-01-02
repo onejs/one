@@ -271,7 +271,14 @@ export function fileHash(path: string): string | null {
   if (!stamp) return null
   const known = stamp.shard?.entries.get(stamp.key)
   if (known?.identity === stamp.identity) return known.hash
-  const fd = openSync(path, 'r')
+  let fd: number
+  try {
+    fd = openSync(path, 'r')
+  } catch (error) {
+    // another check's temporary file can go between its stat and this open
+    if (Reflect.get(Object(error), 'code') === 'ENOENT') return null
+    throw error
+  }
   try {
     return hashReadFile(fd, stamp, readFileSync(fd))
   } finally {
@@ -648,6 +655,23 @@ export function libraryCompilerInputs(packageRoot: string): [string, string, str
       ),
   ]
 }
+
+// packages the library bundles whole. any other it names must be a listed entry or a dependency
+export const INLINED_LIBRARY_PACKAGES = new Set([
+  '@fontsource/arimo',
+  '@jridgewell/gen-mapping',
+  '@jridgewell/trace-mapping',
+  '@one/bundler',
+  '@one/route-manifest',
+  '@one/runtime',
+  '@peach/compat',
+  '@resvg/resvg-wasm',
+  'fflate',
+  'pixelmatch',
+  'pngjs',
+  'svgpath',
+  'tldts',
+])
 
 export function libraryResolvedEntries(packageRoot: string): Record<string, string> {
   const require = createRequire(join(packageRoot, 'scripts/build-cli.ts'))

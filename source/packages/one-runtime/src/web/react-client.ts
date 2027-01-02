@@ -30,7 +30,7 @@ import {
   installRuntimeScheduler,
   renderWithFrame,
 } from '../core/native/runtime-scheduler'
-import { styleField, styleKeyOf } from '../core/style/schema'
+import { styleField } from '../core/style/schema'
 import { STYLE_SCHEMA } from '../core/style/style-schema'
 import {
   NO_REACT_LISTEN,
@@ -143,6 +143,7 @@ import {
   isValue,
   isStyleBinding,
   motionBindings,
+  writtenStyleField,
   type StyleBinding,
   type Value,
   type ValueStyleEntry,
@@ -872,7 +873,14 @@ export class PeachInstance extends ElementImage {
   // the DOM handlers the core routes to this node, and the listeners, route
   // parent and flags last sent
   domListen: DomListen = NO_LISTEN
-  domRouteSent?: { listen: DomListen; parent: PeachNode; flags: number }
+  domRouteSent?: {
+    listen: DomListen
+    parent: PeachNode
+    flags: number
+    owner: PeachNode
+    after: PeachNode
+  }
+  presents?: Parent['presents']
   valueBindings?: Map<
     number,
     { source: Value<unknown>; unit: StyleEntry['unit'] | undefined; detach(): void }
@@ -2470,7 +2478,12 @@ export type PeachRoot = {
   unmount(): void
 }
 
-type Parent = { node: PeachNode; mounted: PeachInstance[] }
+type Parent = {
+  node: PeachNode
+  mounted: PeachInstance[]
+  // a dialog or popover among the children has to follow their order
+  presents?: boolean
+}
 
 // a portal host from the render can be removed earlier in the same commit.
 function livePortalTarget(target: PeachInstance | undefined) {
@@ -2531,6 +2544,10 @@ type Container = {
   resources: Map<string, PeachResource>
   pending: Set<PeachInstance>
   domControls: Set<PeachInstance>
+  // parents whose children changed around a dialog or popover
+  presenters: Set<Parent>
+  // routes sent with nodes the commit has yet to name
+  unnamedRoutes: NonNullable<PeachInstance['domRouteSent']>[]
   // the changes of state a batch holds back for one transaction
   stateChanges?: DOMStateChange[]
   // focus changes the core made during a commit, dispatched once its handles resolve
@@ -2701,12 +2718,13 @@ function detachChangedValueBindings(instance: PeachInstance, props: Props) {
     if (next?.source === binding.source && next.unit === binding.unit) continue
     binding.detach()
     current.delete(field)
+    const written = next ? undefined : writtenStyleField(field)
     if (
-      !next &&
-      styleKeyOf(field) &&
-      (field !== DISPLAY.field || (!instance.offscreen && !instance.disclosureHidden))
+      written !== undefined &&
+      !desired?.has(written) &&
+      (written !== DISPLAY.field || (!instance.offscreen && !instance.disclosureHidden))
     )
-      (released ??= new Set()).add(field)
+      (released ??= new Set()).add(written)
   }
   return released
 }
@@ -2843,7 +2861,9 @@ function applyProps(
   const portal = livePortalTarget(next.portalTarget)
   if (previous && parent && instance.placedPortalTarget !== portal) {
     instance.placedPortalTarget = portal
-    placeNativeChild(txn, parent, instance, parent.mounted.indexOf(instance))
+    if (parent.presents) container.presenters.add(parent)
+    if (!instance.presentation)
+      placeNativeChild(txn, parent, instance, parent.mounted.indexOf(instance))
   }
   const accessibility = next.accessibility,
     priorAccessibility = previous?.accessibility
@@ -3978,10 +3998,9 @@ function dispatchClick<E extends WebEvent>(target: PeachInstance, event: E) {
 // reports each move while active, and ends when the mouse leaves the surface
 function dispatchDOMHover(container: Container, event: PeachGestureEvent) {
   if (event.state === GestureState.began || event.state === GestureState.possible) return
-  const pointers = domPointers(container)
   const left = event.state !== GestureState.active
-  pointers.hover(
-    left ? undefined : pointers.hitTarget(event.surfaceX, event.surfaceY),
+  domPointers(container).hover(
+    left ? undefined : elementAt(container, event.hit),
     event.surfaceX,
     event.surfaceY,
     event.timeMs,
@@ -4065,12 +4084,18 @@ function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
 
 // the element the core hit tests at a surface point
 function hitElement(container: Container, x: number, y: number, root?: PeachNode) {
-  const hit = container.core.hitTest?.(
-    x,
-    y,
-    container.surface,
-    root === container.root.node ? undefined : root,
+  return elementAt(
+    container,
+    container.core.hitTest?.(
+      x,
+      y,
+      container.surface,
+      root === container.root.node ? undefined : root,
+    ),
   )
+}
+
+function elementAt(container: Container, hit: PeachNode | undefined) {
   for (
     let node: Parent | undefined | null =
       hit === undefined ? undefined : container.nodes.get(hit);
@@ -4084,6 +4109,13 @@ function domPointers(container: Container) {
   return (container.pointers ??= new DOMPointers<PeachInstance>(
     {
       hit: (x, y, root) => hitElement(container, x, y, root),
+      element: (node) => elementAt(container, node),
+      popup(node) {
+        if (!container.core.configurePresentation) return
+        for (let at: Parent | null = node; at instanceof PeachInstance; at = at.parent)
+          if (at.presentation?.kind === 'popover' || at.presentation?.modal)
+            return at.node
+      },
       rect: (node) =>
         node.isConnected ? container.core.nodeBoundingClientRect(node.node) : undefined,
       contains(ancestor, node) {
@@ -4165,17 +4197,48 @@ function syncDomRoute(txn: Commit, instance: PeachInstance) {
     !instance.container.nativeCSS && dom && dom.tag !== '#text'
       ? DomListenFlag.element | (dom.props.disabled ? DomListenFlag.disabled : 0)
       : 0
+  const { owner, after } = documentPlace(instance)
   const sent = instance.domRouteSent
   if (
     sent
       ? sent.parent === parent &&
         sent.flags === flags &&
+        sent.owner === owner &&
+        sent.after === after &&
         sameDomListen(sent.listen, listen)
-      : parent === NODE_NONE && !flags && listen === NO_LISTEN
+      : parent === NODE_NONE && owner === NODE_NONE && !flags && listen === NO_LISTEN
   )
     return
-  instance.domRouteSent = { listen, parent, flags }
-  txn.setDomListen(instance.node, parent, flags, listen)
+  const route = { listen, parent, flags, owner, after }
+  instance.domRouteSent = route
+  if (parent < 0 || owner < 0 || after < 0) instance.container.unnamedRoutes.push(route)
+  txn.setDomListen(instance.node, parent, flags, listen, owner, after)
+}
+
+const UNPLACED = { owner: NODE_NONE, after: NODE_NONE }
+
+// a dialog or popover is drawn from the root, and takes its styles from where the document has
+// it. portaled content comes last in its target, which it names as its own sibling
+function documentPlace(instance: PeachInstance) {
+  const parent = instance.presentation && (instance.placedPortalTarget ?? instance.parent)
+  if (!parent) return UNPLACED
+  if (instance.placedPortalTarget) return { owner: parent.node, after: parent.node }
+  parent.presents = true
+  const at = parent.mounted.indexOf(instance)
+  const before = parent.mounted.findLast(
+    (child, index) => index < at && !child.placedPortalTarget && child.node !== NODE_NONE,
+  )
+  return { owner: parent.node, after: before?.node ?? NODE_NONE }
+}
+
+function placePresentations(container: Container) {
+  for (const parent of container.presenters) {
+    parent.presents = false
+    for (const child of parent.mounted)
+      if (child.presentation && container.nodes.get(child.node) === child)
+        syncDomRoute(transaction(container), child)
+  }
+  container.presenters.clear()
 }
 
 const routeBuffers: { bytes: Uint8Array; view: DataView }[] = []
@@ -5496,6 +5559,7 @@ function markContainerHost(instance: PeachInstance) {
 }
 
 function markChildrenChanged(container: Container, parent: Parent) {
+  if (parent.presents) container.presenters.add(parent)
   if (
     parent instanceof PeachInstance &&
     parent.host &&
@@ -5769,6 +5833,7 @@ function flushCoreCommit(container: Container) {
       if (instance.dom?.tag === 'details') prepareDetails(instance)
       else if (instance.presentation) preparePresentation(instance)
     }
+    placePresentations(container)
     // details join their groups once the commit's tree is in place, in order;
     // an open one joining a group with one open already closes
     for (const instance of container.domControls) {
@@ -5848,6 +5913,12 @@ function flushCoreCommit(container: Container) {
       }
       if (container.hover !== undefined) container.hover = txn.recognizer(container.hover)
       let needsBindings = false
+      for (const route of container.unnamedRoutes) {
+        route.parent = txn.node(route.parent)
+        route.owner = txn.node(route.owner)
+        route.after = txn.node(route.after)
+      }
+      container.unnamedRoutes.length = 0
       for (const instance of container.pending) {
         const { node, recognizer, resource } = instance
         if (node < 0) {
@@ -6913,6 +6984,8 @@ function makeContainer(
     resources: new Map(),
     pending: new Set(),
     domControls: new Set(),
+    presenters: new Set(),
+    unnamedRoutes: [],
     dirtyVectors: new Set(),
     dirtyContainerHosts: new Set(),
     presentationAnchors: new Map(),

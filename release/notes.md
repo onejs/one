@@ -1,47 +1,41 @@
 ## What's changed
 
+### Features
+
+- Add useTabBarHeight
+- Draw header menus on Linux and leave the web header to the app
+- Add One.SecureStore and One.Browser on Linux
+
 ### Fixes
 
-- Define SVGElement and NodeList, and search a rendered <html> #1873
-- Show a page pushed from a tab whose split is open
-- Keep a sidebar over the page when an edge swipe slides it in
-- Ship a pinned app's Android library without its debug data
-- Line a standalone Label's title up with its symbol as SwiftUI does
-- Recompile the callers of a changed `some` type in cached Swift builds
-- Show a React Navigation screen's large title
-- Validate mesh attributes before allocating GPU buffers
-- Open React Native apps on React Navigation 7 in the native host
-- Keep a list's grey ground in a full-height sheet
-- Load React Native's style table only for text with font variations
-- Use the app’s React Native installation for images and host imports
-- Forward React Native scroll view accessibility to the native host
-- Match the simulator's notification delegate so its controls compile
-- Update Linux control hit targets when the field resizes
-- End the light tracing loop when a ray's position is invalid
-- Draw the whole shadow of a Linux popover or toast #1813
-- Keep Linux fields and switches under what covers them #1834
-- Let `World` from `one/game` be used as a type #1870 by @YevheniiKotyrlo
-- Retain UTF-8 encoding for focus key events
+- Style a dialog or popover where the document has it
+- Draw `<select>` on Windows
+- Center an inset box by its auto margins, and size it to its content
+- Deliver mouse presses and hover in Mac apps again
+- Give an iPhone blob picture one answer, not a second empty one
+- Load blob: pictures on the iPhone
+- Keep a picture's shape when its box limits both sides
+- Keep a tap made while a page hydrates
+- Tell an autofocused iOS input when its editing ends
+- Let a package read a missing import before its import line #1874
+- Show a cleared `<select>` as empty on Linux #1843
+- Fade a disabled `<select>` and its disabled rows on Android
+- Keep the pointer's events inside a Linux or Mac popup
+- Draw `<select>` on Linux, and fit it to its longest option everywhere #1843
+- Build packages that import a name their module does not export #1874
+- Place the text of a Linux field by its padding and its middle
+- Start a window's glide on its first frame
+- Restore opacity and colours when a motion prop is removed
+- Open a large title expanded, retry aliased imports and build Linux apps on One's Bun
 
 ### Performance
 
-- Skip shadow casters beyond projected camera edges
-- Build light probe surveys without the scene's light textures
-- Compare scalar writes at float column precision
-- Check only boxes near a move for being in sight #1872 by @YevheniiKotyrlo
-- Keep Unicode shader boundaries compact in preview bundles
-- Check shader boundaries only at generated names
-- Build material pipeline requests once per lookup
-- Build no lamp shadow programs for a scene without one
-- Wake a deferred preview pose when its frame slot opens
-- Trim vertex uploads at the last referenced row
-- Skip directional shadows that cannot reach the camera
-- Keep React Native's style table out of the simulator's startup
-- Share programs between materials in an app run in the simulator
-- Validate animated CSS transforms without computing a style
+- Retire obsolete selector keys even when match plans are shared
+- Trim cached SVG styles after their last user goes away
+- Skip layout lookups for cached light bindings
 
-### Contributors
+### Docs
 
-- @YevheniiKotyrlo
+- Say a tab bar covers a bottom toolbar on iPhone
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.32.0...v3.32.1
+**Full changelog**: https://github.com/onejs/one/compare/v3.32.1...v3.33.0

@@ -569,7 +569,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;
     if (contents || (w > 0 && h > 0 && !svg && !node.pictureContents && !(pbits & kPolicyCoreAnimationWarp) &&
-                    (!sfPtr || !peach_style_store::borderHasShadowPath(slot)) && !glass)) flags |= kPaintExtentSizeFree;
+                    (!sfPtr || !paintStyleValue(slot,"_coreAnimationShadowPath").truthy()) && !glass)) flags |= kPaintExtentSizeFree;
     output[0] = own.left; output[1] = own.top; output[2] = own.right; output[3] = own.bottom;
     if (mirror >= 0) {
         output[20] = mirror;

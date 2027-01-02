@@ -21,6 +21,8 @@ extern "C" void peach_node_record_parent(peach_node node, peach_node parent);
 
 namespace peach_core_scene {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+// the stream a slot's scene arrives on, 0 for a local one
+uint32_t remoteReceiver(int slot);
 const std::string* remoteImageScope(int slot);
 void drainRemoteLiveTextures(double intervalMs);
 #endif

@@ -74,7 +74,7 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
     const TextSegments& segment, std::optional<double> untruncated);
 std::u16string ellipsizeText(const std::u16string& text, double maximum, const std::string& mode,
     bool even, const TextWidth& width, std::optional<double> untruncated, size_t hint = 0,
-    bool knownOverflow = false);
+    bool knownOverflow = false, size_t minimumKept = 0);
 TextTightening tightenText(const std::vector<std::u16string>& segments, double overflow, double limit);
 double tighteningSpacingAt(const std::vector<std::u16string>& segments, size_t index, double tracking, double spaceReduction);
 }

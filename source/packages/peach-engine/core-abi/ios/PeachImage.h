@@ -12,6 +12,8 @@ UIImage* PeachRecordBarImage(const peach_container::BarImage& image, id waiter, 
 UIImage* PeachCachedSystemSymbol(NSString* name);
 void PeachGetImageSize(NSString* uri, NSDictionary<NSString*, NSString*>* headers, void (^done)(CGSize));
 void PeachTrimDecodedImageCache();
+// blob urls name bytes held by the javascript runtime, which reads them. main thread only
+void PeachSetImageBlobReader(void (^reader)(NSString* url, void (^done)(NSData*)));
 void PeachImageNoteScrollActivity();
 bool PeachImageIsScrolling();
 

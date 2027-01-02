@@ -16,6 +16,8 @@ namespace facebook::yoga {
 
 using ScrollAxisPolicy = bool (*)(const Node& node, FlexDirection axis);
 void setScrollAxisPolicy(ScrollAxisPolicy policy);
+using NaturalRatioPolicy = bool (*)(const Node& node);
+void setNaturalRatioPolicy(NaturalRatioPolicy policy);
 using FlexBasisChildWork = void (*)(const void* data, size_t index);
 using FlexBasisBatch = bool (*)(const Node& parent, const std::vector<Node*>& children,
                                const void* data, FlexBasisChildWork work);

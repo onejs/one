@@ -164,9 +164,11 @@ class Desktop {
   void aimScroll(double x, double y, bool horizontal);
   bool dismissTopPresentation(bool popoversOnly);
   void bindPresentations();
+  peach_node dialogAt(double x, double y) const;
   peach_node paintPresentations(double time);
   std::vector<peach_node> presentationContents() const;
   struct Presentation;
+  const Presentation* topDialog() const;
 
   DesktopApplication& app_;
   GtkWindow* window_ = nullptr;

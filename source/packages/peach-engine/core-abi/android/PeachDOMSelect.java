@@ -1,7 +1,14 @@
 package dev.peach.core;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Path;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
+import android.text.TextUtils;
 import android.view.ContextThemeWrapper;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import androidx.appcompat.app.AlertDialog;
@@ -43,6 +50,25 @@ final class PeachDOMSelect extends PeachDOMPicker {
   PeachDOMSelect(Context context, BooleanSupplier canStartTouch, BiConsumer<String, String> emit) {
     super(context, canStartTouch);
     this.emit = emit;
+    setSingleLine();
+    setEllipsize(TextUtils.TruncateAt.END);
+    // material's dropdown arrow, 10 by 5 dp
+    Path arrow = new Path();
+    arrow.lineTo(10, 0);
+    arrow.lineTo(5, 5);
+    arrow.close();
+    ShapeDrawable shape = new ShapeDrawable(new PathShape(arrow, 10, 5));
+    float density = getResources().getDisplayMetrics().density;
+    shape.setIntrinsicWidth(Math.round(10 * density));
+    shape.setIntrinsicHeight(Math.round(5 * density));
+    setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, shape, null);
+  }
+
+  @Override public void setTextColor(int color) {
+    // material shows disabled content at 38 percent
+    int faded = (Math.round((color >>> 24) * 0.38f) << 24) | (color & 0xffffff);
+    setTextColor(new ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}}, new int[] {faded, color}));
+    setCompoundDrawableTintList(getTextColors());
   }
 
   void configure(Props next) {
@@ -74,6 +100,11 @@ final class PeachDOMSelect extends PeachDOMPicker {
       @Override public boolean areAllItemsEnabled() { return false; }
       @Override public boolean isEnabled(int position) {
         return !options[position].disabled;
+      }
+      @Override public View getView(int position, View reused, ViewGroup parent) {
+        View row = super.getView(position, reused, parent);
+        row.setEnabled(isEnabled(position));
+        return row;
       }
     };
     picker = new AlertDialog.Builder(themed)

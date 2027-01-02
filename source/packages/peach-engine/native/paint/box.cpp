@@ -1803,8 +1803,8 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
 
 // the shadow core animation casts for a layer's shadow* props from the
 // shadowPath react native sets (the box itself), through shadowMask's point
-// grid, anchored at the shadow box's origin. `hole` clips the caster's
-// footprint out, which its opaque fill covers anyway. a `motion` draw (geometry
+// grid, anchored at the shadow box's origin. the caster's footprint is
+// clipped out, which its opaque fill covers anyway. a `motion` draw (geometry
 // changing under the caller's hold) rounds the mask's corner radii to whole
 // texels and each axis's mask to a whole texel, stretching its band (or a
 // bandless axis's whole mask) by the fraction, so a resize or corner morph reuses a few masks where
@@ -1813,16 +1813,15 @@ EMSCRIPTEN_KEEPALIVE void peach_box_layer_shadow(SkCanvas* canvas, float r, floa
                                                  float a, double squircle, double sigma,
                                                  double x, double y, double w, double h,
                                                  double tl, double tr, double br, double bl,
-                                                 double offsetX, double offsetY, int motion, double grid,
-                                                 bool hole) {
+                                                 double offsetX, double offsetY, int motion, double grid) {
     if (w <= 0 || h <= 0) return;
     const Radii radii = clampRadii(w, h, {tl, tr, br, bl});
     const double pad = std::ceil(3 * sigma) + 1;
     const bool pointMask = !motion && squircle == 1 && radii.tl > 0 && radii.tl == radii.tr &&
             radii.tl == radii.br && radii.tl == radii.bl &&
             2 * std::ceil(w + 2 * pad) * std::ceil(h + 2 * pad) <= kShadowMaskBudget * grid * grid;
-    SkAutoCanvasRestore restore(canvas, hole && !pointMask);
-    if (hole && !pointMask) clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
+    SkAutoCanvasRestore restore(canvas, !pointMask);
+    if (!pointMask) clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, x, y, w, h, radii, offsetX, offsetY,
                          motion, nullptr, pointMask ? 1 / grid : 0);
 }

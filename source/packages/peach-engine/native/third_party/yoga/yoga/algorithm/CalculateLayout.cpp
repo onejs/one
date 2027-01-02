@@ -39,6 +39,7 @@ namespace facebook::yoga {
 
 std::atomic<uint32_t> gCurrentGenerationCount(0);
 static ScrollAxisPolicy scrollAxisPolicy = nullptr;
+static NaturalRatioPolicy naturalRatioPolicy = nullptr;
 static FlexBasisBatch flexBasisBatch = nullptr;
 static FlexBasisBatch flexTailBatch = nullptr;
 static thread_local Node* naturalHeightRoot = nullptr;
@@ -71,6 +72,10 @@ void invalidateContentMeasurements() {
 
 void setScrollAxisPolicy(ScrollAxisPolicy policy) {
   scrollAxisPolicy = policy;
+}
+
+void setNaturalRatioPolicy(NaturalRatioPolicy policy) {
+  naturalRatioPolicy = policy;
 }
 
 void setFlexBasisBatch(FlexBasisBatch batch) {
@@ -1726,7 +1731,12 @@ static float computeContentContribution(
       ? FloatOptional{sizeFromAspectRatio(
             node, axis, ownerDirection, definiteCross, ownerWidth, YGUndefined)}
       : FloatOptional{};
+  // css sizing §5.2.2: a picture sized by a percentage can shrink to nothing
+  const bool compressible = isRow(axis) && content.isMinContent() &&
+      (authored.isRelative() || style.maxDimension(axisDimension).isRelative()) &&
+      naturalRatioPolicy && naturalRatioPolicy(*node);
   FloatOptional used = preferred.isDefined() ? preferred
+      : compressible ? FloatOptional{0.0f}
       : transferred.isDefined() ? transferred
       : contentSize(content);
   if (basis.isDefined()) {
@@ -1903,6 +1913,24 @@ static FloatOptional computeAutoMinMainSize(
   // applies (item has aspect-ratio + definite cross + no specified main);
   // else floor = content.
   FloatOptional floor = contentMain;
+  // css flexbox §4.5: a ratio carries the limits across an item over to the size of its content. a picture
+  // has a ratio of its own, and answers with the size it takes at each limit
+  if ((child->style().hasMinDimension(crossDim) || child->style().hasMaxDimension(crossDim)) &&
+      (aspectRatio.isDefined() || (naturalRatioPolicy && naturalRatioPolicy(*child)))) {
+    const float crossOwner = isMainAxisRow ? flexContentHeight : ownerWidth;
+    const auto atLimit = [&](const FloatOptional limit) {
+      if (limit.isUndefined()) return limit;
+      return FloatOptional{aspectRatio.isDefined()
+          ? sizeFromAspectRatio(child, mainAxis, direction, limit.unwrap(), ownerWidth, ownerHeight)
+          : measureMinContentMainSize(child, mainAxis, direction, ownerWidth, limit.unwrap())};
+    };
+    const FloatOptional most =
+        atLimit(child->resolvedMaxDimension(direction, crossDim, crossOwner, ownerWidth));
+    const FloatOptional least =
+        atLimit(child->resolvedMinDimension(direction, crossDim, crossOwner, ownerWidth));
+    if (most.isDefined() && floor > most) floor = most;
+    if (least.isDefined() && floor < least) floor = least;
+  }
   if (specifiedMain.isDefined()) {
     if (floor.isUndefined() || specifiedMain < floor) {
       floor = specifiedMain;

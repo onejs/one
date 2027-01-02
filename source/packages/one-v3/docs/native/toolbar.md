@@ -1,6 +1,6 @@
 ---
 title: Toolbar and Menus
-description: Declarative Stack.Toolbar items drawn as native bar button items on iOS, toolbar items on macOS and Android, and plain buttons on web
+description: Declarative Stack.Toolbar items drawn as native bar button items on iOS, and toolbar items on macOS, Android and Linux
 ---
 
 `Stack.Toolbar` declares native toolbar items in the same compound style as
@@ -43,11 +43,14 @@ children and `Menu` submenus.
 
 `Stack.Toolbar` children are descriptors, never rendered views: the converters
 read them into native items. `left` maps to `unstable_headerLeftItems` and
-`right` to `unstable_headerRightItems`, the stack's header-item options, and
-forces the header visible. On macOS header items become window toolbar items. `bottom` renders through a
+`right` to `unstable_headerRightItems`, the stack's header-item options. They draw
+in a visible header. On macOS header items become window toolbar items. `bottom` renders through a
 toolbar host inside the screen's view controller, with each button or menu
 becoming a `UIBarButtonItem` and menu actions becoming `UIMenu` and `UIAction`
 elements.
+
+On iPhone a tab bar covers a `bottom` toolbar, as it does in any UIKit app. Set
+`hidesBottomBarWhenPushed` on a screen that has one.
 
 Options are route-local and dynamic. A toolbar rendered in route content
 applies through the screen's navigation options, so screen state can drive
@@ -60,7 +63,7 @@ toolbar preserves them.
 ## Header items
 
 `left` and `right` toolbars live in layout config or route content and set
-header items through navigation options. Children are `Button`, `Menu`, and
+header items through navigation options. Children are `Button`, `Menu`, `Picker` and
 `Spacer` descriptors; anything else is skipped. `Spacer`
 needs a fixed `width` here; the flexible form is bottom only.
 
@@ -83,7 +86,7 @@ Buttons take text children or a `Label` child, `icon` as an SF Symbol name or
 image source, `tintColor` including dynamic iOS values, `variant`, `disabled`,
 `hidden`, `selected`, and `onClick`. `separateBackground` opts out of the
 shared background and `hidesSharedBackground` hides it behind the item for iOS
-26 Liquid Glass. A `Badge` child adds a badge to the item. `identifier` names the item for tests (`data-testid` on web).
+26 Liquid Glass. A `Badge` child adds a badge to the item. `identifier` names the item for tests.
 
 ## Bottom toolbar
 
@@ -114,10 +117,10 @@ screen search bar. The bottom toolbar renders nothing off iOS.
 
 ## Platform differences
 
-| | iOS | macOS | Android | Web |
-| --- | --- | --- | --- | --- |
-| Header items | `UIBarButtonItem` | Window toolbar items | Labeled buttons as toolbar actions | Labeled buttons and pickers in a row above the screen |
-| Bottom bar | `UIToolbar` | Renders nothing | Renders nothing | Renders nothing |
+| | iOS | macOS | Android | Linux | Windows | Web |
+| --- | --- | --- | --- | --- | --- | --- |
+| Header items | `UIBarButtonItem` | Window toolbar items | Labeled buttons and menus as toolbar actions | Labeled buttons, pickers and GTK menus in a row above the screen | Labeled buttons and pickers in a row above the screen | Renders nothing; [draw them yourself](../guides-headless-web.md#header-items) |
+| Bottom bar | `UIToolbar` | Renders nothing | Renders nothing | Renders nothing | Renders nothing | Renders nothing |
 
 ## Limits and gotchas
 
