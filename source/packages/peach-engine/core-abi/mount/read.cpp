@@ -264,6 +264,57 @@ std::optional<peach_core_scene::ControlPlacement> peach::measureControl(
   return peach_core_scene::controlPlacement(node, core->active->root, dialog);
 }
 
+std::vector<peach::ControlCover> peach::controlCovers(peach_core* core, peach_surface surface, peach_node node,
+    peach_node dialog, const peach_rect& clip, std::span<const peach_node> elsewhere) {
+  std::vector<ControlCover> covers;
+  const SurfaceScope scope(core, surface);
+  if (!scope) return covers;
+  const auto root = core->active->root;
+  const int top = slotOf(core, dialog ? dialog : root);
+  double shared = 1;
+  const auto collect = [&](const auto& self, int slot) -> void {
+    const auto* i = core->table->integers(slot);
+    const auto handle = core->table->handle(slot);
+    if (i[kPaintKind] == kKindSkip || !(core->table->doubles(slot)[kOpacity] > 0) ||
+        peach_style_store::visualDisplay(slot) == PEACH_ENUM_display_none ||
+        std::find(elsewhere.begin(), elsewhere.end(), handle) != elsewhere.end()) return;
+    // an image, a gradient and a blurred backdrop hide what is under them
+    const bool solid = core->table->slot(slot).kind == PEACH_NODE_IMAGE || (i[kPaintBits] & kPaintGradient) ||
+        peach_paint::cssHasBackdropFilter(slot);
+    if (solid || (i[kPaintBits] & kPaintFill) || (i[kFlags] & kOverflowClip)) {
+      const auto place = peach_core_scene::controlPlacement(handle, root).value_or(peach_core_scene::ControlPlacement{});
+      const bool meets = place.clip.x < clip.x + clip.width && place.clip.x + place.clip.width > clip.x &&
+          place.clip.y < clip.y + clip.height && place.clip.y + place.clip.height > clip.y;
+      if (!meets && (i[kFlags] & kOverflowClip)) return;
+      std::array<float, 4> color{0, 0, 0, solid ? 1.f : 0.f};
+      if (!solid && (i[kPaintBits] & kPaintFill)) std::copy_n(core->table->floats(slot) + kFill, 4, color.begin());
+      color[3] = std::min(1.f, float(color[3] * place.opacity / shared));
+      if (meets && color[3] > 0) {
+        ControlCover cover{place.clip, {}, color, !solid && color[3] < 1};
+        if (place.clip.width == place.frame.width && place.clip.height == place.frame.height)
+          std::copy_n(readNode(core, slot, -1, false).corner_radii, 4, cover.radii.begin());
+        covers.push_back(cover);
+      }
+    }
+    for (const int child : std::vector(peach_paint::paintOrder(slot))) self(self, child);
+  };
+  for (int at = slotOf(core, node); at >= 0 && at != top;) {
+    if (std::find(elsewhere.begin(), elsewhere.end(), core->table->handle(at)) != elsewhere.end()) break;
+    const int parent = layerParent(core, at);
+    if (parent < 0) break;
+    const auto siblings = peach_paint::paintOrder(parent);
+    const auto self = std::find(siblings.begin(), siblings.end(), at);
+    if (self != siblings.end() && self + 1 != siblings.end()) {
+      // the control already fades with the ancestors it shares with what covers it
+      shared = 1;
+      for (int up = parent; up >= 0; up = core->table->integers(up)[kParent]) shared *= core->table->doubles(up)[kOpacity];
+      for (auto next = self + 1; next != siblings.end(); ++next) collect(collect, *next);
+    }
+    at = parent;
+  }
+  return covers;
+}
+
 extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surface, double x, double y,
     uint32_t horizontal, double* offset, double* viewport, double* extent) {
   return scrollAt(core, surface, PEACH_NODE_NONE, x, y, horizontal, offset, viewport, extent);

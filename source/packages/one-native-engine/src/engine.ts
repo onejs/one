@@ -638,6 +638,13 @@ async function createNativeEngine(
         ...resolveOptions,
         conditionNames: [...conditions, 'require', 'default'],
       }),
+      // a guarded require of a package the app never installed stays missing, as in metro:
+      // our own copy is not the app's
+      optionalRequire: create({
+        ...resolveOptions,
+        modules: ['node_modules', join(root, 'node_modules')],
+        conditionNames: [...conditions, 'require', 'default'],
+      }),
     }
     // plugin hooks see the full importer; the filesystem resolver uses its directory.
     const paths = new Map<string, ReturnType<typeof resolvers.import>>()
@@ -690,7 +697,8 @@ async function createNativeEngine(
           `native code cannot import a Node module: ${specifier} in ${importer}`,
         )
       }
-      const mode = importKind === 'require' ? 'require' : 'import'
+      const mode =
+        importKind !== 'require' ? 'import' : optional ? 'optionalRequire' : 'require'
       let origin = isAbsolute(importer) ? importer : projectImporter
       if (projectPackages.size && !specifier.startsWith('.') && !isAbsolute(specifier)) {
         const name = specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')

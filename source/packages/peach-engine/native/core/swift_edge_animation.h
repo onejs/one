@@ -48,7 +48,8 @@ inline double sampleCircular(AnimationCurve curve, double x) {
   const auto arc = [](double t) { return std::sqrt(std::max(0.0, 1 - t * t)); };
   if (curve == AnimationCurve::circularIn) return 1 - arc(x);
   if (curve == AnimationCurve::circularOut) return arc(1 - x);
-  return x < 0.5 ? (1 - arc(2 * x)) / 2 : (1 + arc(2 - 2 * x)) / 2;
+  return x < 0.5 ? (1 - arc(2 * x)) / 2
+                 : (1 + std::sqrt(std::max(0.0, (-4.0 * x + 8.0) * x - 3.0))) / 2;
 }
 
 // one leg's drive: a timing curve over its duration, or a react native
@@ -415,11 +416,15 @@ peach_status select(peach_node node, const RepeatAnimation& animation);
 // presence rests, for the guest to release it
 struct PresenceTransform {
   double x = 0, y = 0, scale = 1, anchorX = .5, anchorY = .5;
-  static constexpr uint32_t kRelative = 1, kScalesTranslation = 2;
+  // the translation is an offset in points unless relative, and lies outside the scale and the turn unless flagged
+  static constexpr uint32_t kRelative = 1, kScalesTranslation = 2, kRotatesTranslation = 4;
   uint32_t flags = 0;
   float blur = 0;
+  double scaleY = 1;
+  double rotation = 0;  // degrees, clockwise
 
-  bool transformed() const { return x != 0 || y != 0 || scale != 1; }
+  bool anchored() const { return scale != 1 || scaleY != 1 || rotation != 0; }
+  bool transformed() const { return x != 0 || y != 0 || anchored(); }
   bool active() const { return transformed() || blur != 0; }
   bool operator==(const PresenceTransform&) const = default;
 };
@@ -431,7 +436,9 @@ struct PresenceRecord {
   PresenceTransform transform;
 };
 inline constexpr size_t kOpacityPresenceSize = offsetof(PresenceRecord, transform);
-static_assert(kOpacityPresenceSize == 72 && sizeof(PresenceRecord) == 120);
+// one scale for both axes and no turn
+inline constexpr size_t kEvenPresenceSize = kOpacityPresenceSize + offsetof(PresenceTransform, scaleY);
+static_assert(kOpacityPresenceSize == 72 && kEvenPresenceSize == 120 && sizeof(PresenceRecord) == 136);
 
 peach_status presence(peach_txn* txn, uint32_t scope, peach_node node, const PresenceRecord& record);
 
@@ -454,6 +461,14 @@ bool exiting(peach_node node);
 // when it was removed from those that started later. zero when `node` is not leaving
 uint64_t leftAt(peach_node node);
 void eachDimension(void (*visit)(peach_node node, uint64_t started));
+
+// a view's box as its edges draw once every animated transform on it and above it rests.
+// `transformed` when one is running or left
+struct RestingBounds {
+  double left, top, right, bottom;
+  bool transformed;
+};
+std::optional<RestingBounds> restingBounds(peach_node node);
 
 // one display tick on the controls clock; true while a channel moves
 bool frame(double now, bool missedDisplay = false);

@@ -183,6 +183,8 @@ enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, 
 // fourth word of a guest editor replacement, read by SwiftNativeTextInput.
 enum class EditorEdit : uint32_t { replace, mark, commit, key };
 bool ownsEditor(peach_node node);
+// an editor that keeps its text on one line, as its control record says
+bool ownsLineEditor(peach_node node);
 void setClipboardText(peach_node node, std::string_view utf8);
 
 // the views around an input root that could take its touch, nearest first
@@ -309,6 +311,7 @@ void deliverSizeEvents(std::span<const peach_node> nodes);
 peach_status stageTextInput(peach_txn* txn, peach_node node, uint32_t fieldCount,
                            std::span<const uint8_t> record);
 peach_status stagePath(peach_txn* txn, peach_node node, std::span<const uint8_t> payload);
+void presentPath(int slot, std::span<const uint8_t> payload);
 peach_status stageSplitView(peach_txn* txn, peach_node host, std::span<const uint8_t> payload);
 void finish(uint32_t scope = 0);
 void requestTextFocus(peach_node node, bool focused);

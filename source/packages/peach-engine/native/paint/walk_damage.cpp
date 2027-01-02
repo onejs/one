@@ -540,10 +540,12 @@ bool peach_damage::presentationCovered(int id) {
         !a.lastBackdropSamplesFinite || Accumulator::overlapsAny(a.lastBackdropSamples, a.source))
         return false;
     const auto& plan = peach_portals::framePlan(a.root);
-    if (!plan.overApp || plan.app.size() < 2) return false;
-    const int portal = plan.app[plan.app.size() - 2];
+    if (!plan.overApp) return false;
+    // the system's bars can sit above the top presentation
+    size_t at = plan.app.size();
+    while (at >= 2 && !peach_portals::overAppPortal(plan.app[at - 2])) at -= 2;
     int budget = 64;
-    return peach_portals::overAppPortal(portal) && portalCoversRect(portal, a.source, 0, budget);
+    return at >= 2 && portalCoversRect(plan.app[at - 2], a.source, 0, budget);
 }
 
 peach_damage::Rect peach_damage::lastPaintClip(int id) {
@@ -728,13 +730,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         changed = &painted;
     }
     const bool repainted = owned && (whole || (a.based && !painted.isEmpty()));
-    const auto drawDamage = [&](SkCanvas* into, const sk_sp<SkImage>& image, int x, int y) {
-        into->save();
-        if (changed) into->clipIRect(painted);
-        into->drawImage(image, static_cast<float>(x), static_cast<float>(y), SkSamplingOptions(),
-                        &copy);
-        into->restore();
-    };
     const bool disjointLevel0 =
         !whole && level == 1 && a.split && a.level0Clips.size() > 1;
     if (!owned || (!whole && !a.based)) {
@@ -747,7 +742,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         // perf: let Graphite reuse the old full-screen texture for the moving sheet's next base.
         base.reset();
         base = peach_surface_snapshot::snapshot(surface);
-    } else if (repainted && disjointLevel0) {
+    } else if (repainted) {
         SkSurface* next = nullptr;
         sk_sp<SkSurface> created;
 #ifdef SK_GRAPHITE
@@ -757,80 +752,40 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
             created = surface->makeSurface(surface->imageInfo());
             next = created.get();
         }
-        if (next) {
-            auto* into = next->getCanvas();
-            if (!into) {
+        auto* into = next ? next->getCanvas() : nullptr;
+        if (!into) {
+            base = nullptr;
+        } else {
+            if (created) into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
+            const SkIRect bounds = SkIRect::MakeWH(surface->width(), surface->height());
+            const auto update = [&](SkIRect piece) {
+                if (!piece.intersect(bounds)) return disjointLevel0;
+                auto patch = peach_backdrop::rootSnapshot(surface, piece);
+                if (!patch) return false;
+                into->save();
+                into->clipIRect(piece);
+                into->drawImage(patch, static_cast<float>(piece.left()),
+                                static_cast<float>(piece.top()), SkSamplingOptions(), &copy);
+                into->restore();
+                return true;
+            };
+            const bool ok = disjointLevel0
+                ? std::all_of(a.level0Clips.begin(), a.level0Clips.end(), [&](const auto& box) {
+                      return update(damageDeviceRect(box, a.frameDpr));
+                  })
+                : update(painted);
+            if (!ok) {
                 base = nullptr;
             } else {
-                if (created)
-                    into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
-                const SkIRect surfBounds = SkIRect::MakeWH(surface->width(), surface->height());
-                bool ok = true;
-                for (const peach_damage::Rect& box : a.level0Clips) {
-                    SkIRect piece = damageDeviceRect(box, a.frameDpr);
-                    if (!piece.intersect(surfBounds) || piece.isEmpty()) continue;
-                    sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, piece);
-                    if (!patch) {
-                        ok = false;
-                        break;
+#ifdef SK_GRAPHITE
+                if (surface->recorder()) {
+                    if (created) {
+                        retained.target = std::move(created);
+                        base = SkSurfaces::AsImage(retained.target);
                     }
-                    into->save();
-                    into->clipIRect(piece);
-                    into->drawImage(patch, static_cast<float>(piece.left()),
-                                    static_cast<float>(piece.top()), SkSamplingOptions(), &copy);
-                    into->restore();
-                }
-                if (!ok) {
-                    base = nullptr;
-                } else {
-#ifdef SK_GRAPHITE
-                    if (surface->recorder()) {
-                        if (created) {
-                            retained.target = std::move(created);
-                            base = SkSurfaces::AsImage(retained.target);
-                        }
-                    } else
+                } else
 #endif
-                        base = peach_surface_snapshot::take(std::move(created));
-                }
-            }
-        } else {
-            base = nullptr;
-        }
-    } else if (repainted) {
-        sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, painted);
-        if (!patch) {
-            base = nullptr;
-        } else {
-            SkSurface* next = nullptr;
-            sk_sp<SkSurface> created;
-#ifdef SK_GRAPHITE
-            next = retained.target.get();
-#endif
-            if (!next) {
-                created = surface->makeSurface(surface->imageInfo());
-                next = created.get();
-            }
-            if (next) {
-                auto* into = next->getCanvas();
-                if (!into) {
-                    base = nullptr;
-                } else {
-                    if (created)
-                        into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
-                    drawDamage(into, patch, painted.left(), painted.top());
-#ifdef SK_GRAPHITE
-                    if (surface->recorder()) {
-                        if (created) {
-                            retained.target = std::move(created);
-                            base = SkSurfaces::AsImage(retained.target);
-                        }
-                    } else
-#endif
-                        base = peach_surface_snapshot::take(std::move(created));
-                }
-            } else {
-                base = nullptr;
+                    base = peach_surface_snapshot::take(std::move(created));
             }
         }
     }

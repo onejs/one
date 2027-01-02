@@ -125,7 +125,7 @@ bool oceanAssets(const Object& input, OceanResources& out) {
 template <typename Object>
 [[gnu::noinline]] bool environmentAssets(const Object& input, RenderEnvironment& out) {
   if (!input.get("layout").gpu(out.layout) || !input.get("sampler").gpu(out.sampler) ||
-      !input.get("emptySky").gpu(out.emptySky) || !input.get("emptyProbe").gpu(out.emptyProbe) ||
+      !input.get("emptySky").gpu(out.emptySky) || !input.get("emptyProbe").gpu(out.emptyProbe, true) ||
       !input.get("sky").gpu(out.sky) || !input.get("reflectionSky").gpu(out.reflectionSky, true) ||
       !input.get("mip").gpu(out.mip)) return false;
   out.samples = input.get("samples").number();

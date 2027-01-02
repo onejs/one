@@ -44,8 +44,9 @@ type UseViewBehavior<Props> = (
   instance: RefObject<PeachInstance | null>,
 ) => Pick<BoxProps, 'onTouch' | 'recognizer'> | undefined
 
-export function nativeLayoutEvent(target: PeachInstance | null, layout: PeachRect) {
-  return { target, currentTarget: target, nativeEvent: { layout } }
+export function nativeLayoutEvent<Target>(target: Target, layout: PeachRect) {
+  // KeyboardAvoidingView persists every layout event
+  return { target, currentTarget: target, nativeEvent: { layout }, persist() {} }
 }
 
 export function createNativeView<Props extends HostViewProps>(

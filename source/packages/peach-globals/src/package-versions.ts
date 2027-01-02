@@ -1,7 +1,9 @@
 import {
   detachBundleGlobalFooter,
+  HOST_ONLY_BUNDLE_FOOTERS,
   insertBundleGlobalFooter,
   readBundleGlobalFooter,
+  splitHostFooterBytes,
 } from '@peach/globals/bundle-global-footer'
 import type { NativeBuildOptions } from '@peach/globals'
 
@@ -11,7 +13,10 @@ import type { NativeBuildOptions } from '@peach/globals'
 // footer; boot analysis reads it before any seam loads.
 export type PackageVersions = Record<string, string>
 
-export const SKIA_PACKAGE = '@shopify/react-native-skia'
+export const SKIA_PACKAGES: readonly string[] = [
+  '@shopify/react-native-skia',
+  'react-native-skia',
+]
 
 // native choices travel with the install record and are applied to the engine
 // config for each evaluation. the reserved key is not a package version.
@@ -167,6 +172,25 @@ export function insertPackageVersionsFooter(
   return insertBundleGlobalFooter(source, FOOTER, readPackageVersions(versions))
 }
 
+// perf: decodes only the trailing footer block, so a 128 MB worker never holds a large
+// bundle as one string.
+export function insertPackageVersionsFooterBytes(
+  bytes: Uint8Array,
+  versions: PackageVersions,
+): Uint8Array<ArrayBuffer> {
+  const { footerBlockStart } = splitHostFooterBytes(bytes, HOST_ONLY_BUNDLE_FOOTERS)
+  const footers = new TextEncoder().encode(
+    insertPackageVersionsFooter(
+      new TextDecoder().decode(bytes.subarray(footerBlockStart)),
+      versions,
+    ),
+  )
+  const out = new Uint8Array(footerBlockStart + footers.byteLength)
+  out.set(bytes.subarray(0, footerBlockStart))
+  out.set(footers, footerBlockStart)
+  return out
+}
+
 // boot stops before evaluation when the app's native packages cannot load,
 // instead of failing later on a misleading module import. each message is
 // plain text for a CLI and crosses worker and frame boundaries as text, so
@@ -216,6 +240,26 @@ export function readNativeBootFailure(message: string): NativeBootFailure | null
     return { kind: 'unpublished', packages, queued: key === 'queued' }
   }
   return null
+}
+
+// the remote viewer gets only a websocket close reason, so put the action before the list
+export function nativeBootFailureDetail(
+  failure: NativeBootFailure,
+  autoRetry = false,
+): string {
+  const packages = failure.packages.join(', ')
+  switch (failure.kind) {
+    case 'unrecorded':
+      return `Rebuild the app to record the installed versions of ${packages}.`
+    case 'unpublished':
+      if (!failure.queued)
+        return `No native build is available. Contact support about ${packages}.`
+      return autoRetry
+        ? `A native build is queued for ${packages}. This page will retry automatically.`
+        : `Retry later. A native build is queued for ${packages}.`
+    case 'incompatible':
+      return `Check runtime compatibility for ${packages}. ${failure.reason}.`
+  }
 }
 
 // an app without some of its native code may still run, so its launch continues and the

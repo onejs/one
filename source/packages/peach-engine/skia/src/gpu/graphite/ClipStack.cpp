@@ -1307,6 +1307,7 @@ public:
 
     bool applyStyle(const SkStrokeRec& style, const Rect& deviceBounds);
     void applyScissor(const Rect& scissor);
+    SkIRect scissor() const { return fScissor.asSkIRect(); }
 
     void resetToFloodFill();
     bool intersectClipElement(const RawElement& clip);
@@ -1978,6 +1979,7 @@ Clip ClipStack::visitClipStackForDraw(const Transform& localToDevice,
         sk_sp<TextureProxy> proxy = clipAtlas->findOrCreateEntry(cs.genID(),
                                                                  outEffectiveElements,
                                                                  deviceBounds,
+                                                                 draw.scissor(),
                                                                  &iMaskBounds,
                                                                  &atlasClip->fOutPos,
                                                                  &atlasClip->fShift);

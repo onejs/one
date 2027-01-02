@@ -15,6 +15,9 @@ void PeachMacPresentSignIn(NSURL* _Nonnull url, NSString* _Nullable redirect, bo
                            PeachMacPresented _Nonnull done);
 // each picked file is a copy in a folder of its own, for the app to delete
 void PeachMacPresentPhotos(bool images, bool videos, NSInteger limit, PeachMacPresented _Nonnull done);
+// the picked files themselves, or the folder that got copies of `exported`
+void PeachMacPresentFiles(NSArray<NSString*>* _Nonnull types, bool multiple, NSArray<NSString*>* _Nullable exported,
+                          PeachMacPresented _Nonnull done);
 void PeachMacDismiss(bool signIn);
 
 #ifdef __cplusplus

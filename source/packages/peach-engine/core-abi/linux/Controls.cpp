@@ -120,23 +120,76 @@ int characterOffset(const std::string& text, int units) {
   return characters;
 }
 
+// clips a control to what shows of it, and leaves out what the page draws over it
+struct ControlClip {
+  GtkWidget parent;
+  GdkRectangle viewport;
+  const std::vector<ControlCover>* covers;
+};
+struct ControlClipClass { GtkWidgetClass parent; };
+
+G_DEFINE_TYPE(ControlClip, control_clip, GTK_TYPE_WIDGET)
+
+void control_clip_init(ControlClip*) {}
+
+void snapshotCover(GtkSnapshot* snapshot, const ControlCover& cover) {
+  GskRoundedRect shape;
+  graphene_size_t corners[4];
+  for (int corner = 0; corner < 4; ++corner)
+    corners[corner] = GRAPHENE_SIZE_INIT(float(cover.radii[corner]), float(cover.radii[corner]));
+  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(float(cover.rect.x), float(cover.rect.y),
+      float(cover.rect.width), float(cover.rect.height));
+  gsk_rounded_rect_init(&shape, &bounds, &corners[0], &corners[1], &corners[2], &corners[3]);
+  const GdkRGBA color{cover.color[0], cover.color[1], cover.color[2], cover.color[3]};
+  gtk_snapshot_push_rounded_clip(snapshot, &shape);
+  gtk_snapshot_append_color(snapshot, &color, &bounds);
+  gtk_snapshot_pop(snapshot);
+}
+
+void control_clip_class_init(ControlClipClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = [](GObject* object) {
+    if (auto* child = gtk_widget_get_first_child(GTK_WIDGET(object))) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(control_clip_parent_class)->dispose(object);
+  };
+  GTK_WIDGET_CLASS(klass)->size_allocate = [](GtkWidget* widget, int, int, int) {
+    gtk_widget_size_allocate(gtk_widget_get_first_child(widget), &reinterpret_cast<ControlClip*>(widget)->viewport, -1);
+  };
+  GTK_WIDGET_CLASS(klass)->snapshot = [](GtkWidget* widget, GtkSnapshot* snapshot) {
+    const auto& covers = *reinterpret_cast<ControlClip*>(widget)->covers;
+    auto* control = gtk_widget_get_first_child(widget);
+    for (const auto& cover : covers) {
+      if (cover.tints) continue;
+      gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_INVERTED_ALPHA);
+      snapshotCover(snapshot, cover);
+      gtk_snapshot_pop(snapshot);
+    }
+    gtk_widget_snapshot_child(widget, control, snapshot);
+    for (const auto& cover : covers) {
+      if (!cover.tints) continue;
+      gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+      gtk_widget_snapshot_child(widget, control, snapshot);
+      gtk_snapshot_pop(snapshot);
+      snapshotCover(snapshot, cover);
+      gtk_snapshot_pop(snapshot);
+    }
+    for (const auto& cover : covers)
+      if (!cover.tints) gtk_snapshot_pop(snapshot);
+  };
+}
+
 struct Slot {
   void mount(GtkFixed* layer, GtkWidget* widget) {
-    clip = GTK_OVERLAY(gtk_overlay_new());
+    clip = static_cast<ControlClip*>(g_object_new(control_clip_get_type(), nullptr));
+    clip->covers = &covers;
+    targetable = gtk_widget_get_can_target(widget);
     gtk_widget_set_overflow(GTK_WIDGET(clip), GTK_OVERFLOW_HIDDEN);
-    gtk_widget_set_can_target(GTK_WIDGET(clip), gtk_widget_get_can_target(widget));
+    gtk_widget_set_can_target(GTK_WIDGET(clip), targetable);
+    gtk_widget_set_parent(widget, GTK_WIDGET(clip));
     gtk_fixed_put(layer, GTK_WIDGET(clip), 0, 0);
     gtk_widget_set_child_visible(GTK_WIDGET(clip), FALSE);
-    gtk_overlay_add_overlay(clip, widget);
-    g_signal_connect(clip, "get-child-position", G_CALLBACK(+[](GtkOverlay*, GtkWidget*,
-        GdkRectangle* rectangle, Slot* self) -> gboolean {
-      *rectangle = self->viewport;
-      return TRUE;
-    }), this);
   }
 
   ~Slot() {
-    g_signal_handlers_disconnect_by_data(clip, this);
     gtk_fixed_remove(GTK_FIXED(gtk_widget_get_parent(GTK_WIDGET(clip))), GTK_WIDGET(clip));
   }
 
@@ -151,8 +204,8 @@ struct Slot {
     const GdkRectangle rect{int(std::lround(frame.x - visible.x)),
         int(std::lround(frame.y - visible.y)), int(std::lround(frame.width)),
         int(std::lround(frame.height))};
-    if (!gdk_rectangle_equal(&viewport, &rect)) {
-      viewport = rect;
+    if (!gdk_rectangle_equal(&clip->viewport, &rect)) {
+      clip->viewport = rect;
       gtk_widget_queue_allocate(widget);
     }
     gtk_widget_set_opacity(widget, next.opacity);
@@ -160,8 +213,26 @@ struct Slot {
     gtk_fixed_move(GTK_FIXED(gtk_widget_get_parent(widget)), widget, visible.x, visible.y);
   }
 
-  GtkOverlay* clip;
-  GdkRectangle viewport{};
+  // each cover arrives in surface coordinates and is kept in the clip's own
+  void cover(std::vector<ControlCover> next) {
+    const auto& box = placement.clip;
+    bool open = true;
+    for (auto& cover : next) {
+      cover.rect.x -= box.x;
+      cover.rect.y -= box.y;
+      const double x = box.width / 2 - cover.rect.x, y = box.height / 2 - cover.rect.y;
+      if (x >= 0 && y >= 0 && x < cover.rect.width && y < cover.rect.height) open = false;
+    }
+    // resizing can move the control's center past an unchanged cover.
+    gtk_widget_set_can_target(GTK_WIDGET(clip), targetable && open);
+    if (next == covers) return;
+    covers = std::move(next);
+    gtk_widget_queue_draw(GTK_WIDGET(clip));
+  }
+
+  ControlClip* clip;
+  std::vector<ControlCover> covers;
+  bool targetable = true;
   peach_core_scene::ControlPlacement placement;
 };
 
@@ -1011,7 +1082,8 @@ bool Controls::iframeOwnsFocus() const {
       gtk_widget_get_ancestor(focus, type));
 }
 
-void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog) {
+void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog,
+    std::span<const peach_node> elsewhere) {
   // webkit may round-trip on wayland, so mount after gdk has finished its prepared read.
   for (auto& [node, spec] : std::exchange(pendingIFrames_, {})) {
     const auto* api = webKit();
@@ -1036,6 +1108,8 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
     const auto position = measureControl(core, surface, entry.first, dialog);
     if (!position) return true;
     entry.second->place(*position);
+    if (position->opacity)
+      entry.second->cover(controlCovers(core, surface, entry.first, dialog, position->clip, elsewhere));
     return false;
   };
   std::erase_if(fields_, place);
@@ -1043,8 +1117,8 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
   std::erase_if(spinners_, place);
   std::erase_if(terminals_, place);
   std::erase_if(menus_, place);
-  for (auto& [node, frame] : iframes_)
-    frame->place(measureControl(core, surface, node, dialog).value_or(peach_core_scene::ControlPlacement{}));
+  for (auto& entry : iframes_)
+    if (place(entry)) entry.second->place({});
 }
 
 }  // namespace peach::linux_host

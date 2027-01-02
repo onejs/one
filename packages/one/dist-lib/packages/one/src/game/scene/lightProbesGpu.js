@@ -343,7 +343,9 @@ fn traceBrick(grid: Grid, world: vec3f, dir: vec3f, limit: f32, wantHit: bool) -
       var bBit = lCell.x + lCell.y * 4 + lCell.z * 16;
       var fCross = (vec3f(bMin + lCell) + posF - start) * signedStride;
       var ft = t;
-      loop {
+      // a ray crosses at most ten cells of a brick. an invalid position crosses none, and an
+      // endless loop here locks up the whole phone's gpu.
+      for (var step = 0u; step < 12u; step++) {
         let w = select(lo, hi, bBit >= 32);
         if ((w & (1u << (u32(bBit) & 31u))) != 0u) {
           if (!wantHit) { return Hit(1u, 0.0); }

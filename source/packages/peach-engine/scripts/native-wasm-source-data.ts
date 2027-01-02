@@ -214,12 +214,6 @@ export function nativeWasmSourceData(name: string): WasmSourceProtectionData {
         dataStrings: new Set([...numericData, 'PeachPuff']),
         upstreamSourcePaths: aacSourcePaths,
       }
-    case 'react-native-filament':
-      // the wire JSI runtime's description(), as Hermes names itself HermesRuntime
-      return {
-        dataStrings: new Set(['PeachProxy']),
-        upstreamSourcePaths: new Set(libcxxabiSourcePaths),
-      }
     default:
       return {}
   }

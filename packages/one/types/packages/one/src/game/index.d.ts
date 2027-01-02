@@ -1,8 +1,9 @@
 import { Assets } from "./assets.js";
 import * as input from "./input.js";
 import * as math from "./math.js";
+import type { World as WorldType } from "./world.js";
 export * as World from "./worldExports.js";
-export type { World } from "./world.js";
+export type World = WorldType;
 export { Assets };
 export * as Scene from "./sceneExports.js";
 export * as Animation from "./animation/index.js";

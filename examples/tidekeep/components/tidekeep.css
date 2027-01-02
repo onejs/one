@@ -573,6 +573,23 @@
   color: var(--ink-muted);
 }
 
+.launch {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .voyage {
   position: absolute;
   left: 24px;

@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "../gpu/gpu_surface.h"
 #include "../peach_core_gesture.h"
 #include "../../native/composite/layer_tree.h"
 
@@ -20,7 +21,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
   bool bound = false;
   uint32_t revision = 0, eventCount = 0;
   uint64_t order = 0;
-  int width = 0, height = 0;
+  int width = 0, height = 0, margin = 0;
   bool manual = false;
   std::optional<std::pair<double, double>> press;
   std::optional<std::pair<double, double>> dialogPosition;
@@ -191,7 +192,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     }
     auto* surface = gtk_native_get_surface(gtk_widget_get_native(canvas));
     if (target.resize(canvas, gtk_widget_get_width(canvas), gtk_widget_get_height(canvas),
-        gdk_surface_get_scale(surface)))
+        gdk_surface_get_scale(surface), margin))
       target.present(desktop.core_, desktop.surface_, time, id);
   }
 
@@ -212,7 +213,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     if (peach_node_read_geometry(desktop.core_, content, &geometry) != PEACH_OK) return;
     const auto& rect = geometry.client_rect;
     const double scale = desktop.device_.scale;
-    const std::pair position{rect.x * scale, rect.y * scale};
+    const std::pair position{(rect.x - margin) * scale, (rect.y - margin) * scale};
     if (dialogPosition == position) return;
     const double ops[] = {kOpParent, double(id), kRootLayer, -1,
         kOpSetRange, double(id), kMatrix + 12, 2, position.first, position.second};
@@ -260,6 +261,7 @@ void Desktop::bindPresentations() {
   retiredPresentations_.clear();
   for (const auto& entry : presentations_) {
     auto& presentation = *entry.second;
+    if (presentation.bound) presentation.margin = peach_core_gpu::fitContentShadow(core_, surface_, presentation.id);
     // the page never owns a presentation's pixels, including while it is dismissed
     if (presentation.bound || !presentation.open) continue;
     if (peach_gpu_content(core_, surface_, presentation.id, presentation.content, 0) != PEACH_OK) continue;
@@ -267,6 +269,7 @@ void Desktop::bindPresentations() {
     const double ops[] = {kOpParent, double(presentation.id), kNoParent, -1};
     peach_gpu_content_commit(core_, surface_, ops, std::size(ops));
     presentation.bound = true;
+    presentation.margin = peach_core_gpu::fitContentShadow(core_, surface_, presentation.id);
   }
 }
 
@@ -283,6 +286,12 @@ peach_node Desktop::paintPresentations(double time) {
     else presentation->placeDialog(presentation.get() == dialog);
   }
   return dialog ? dialog->content : PEACH_NODE_NONE;
+}
+
+std::vector<peach_node> Desktop::presentationContents() const {
+  std::vector<peach_node> contents;
+  for (const auto& [_, presentation] : presentations_) contents.push_back(presentation->content);
+  return contents;
 }
 
 }  // namespace peach::linux_host

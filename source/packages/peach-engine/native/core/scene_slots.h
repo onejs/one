@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace peach_paint { struct PaintStyleFacts; }
@@ -29,6 +30,12 @@ peach_core* sceneCore();
 Table& sceneSlots();
 // how far commits that draw nothing moved the wire clock, clocks[2]
 inline double coveredWire = 0;
+// whether the scene drew something since a producer's host last looked. a uikit commit advances the
+// wire clock without advancing yoga layout or react commits, so its root publishes from this
+inline bool drewSince(double& seen) {
+  const double wire = sceneSlots().clocks[2] - coveredWire;
+  return std::exchange(seen, wire) != wire;
+}
 // resolves an imported node's style into its lanes as a style import does, with `opacity` in
 // place of the imported opacity when it is finite
 void resolveImportedStyle(int slot, double opacity, double shadowOpacity = NAN);
@@ -125,7 +132,10 @@ uint64_t sceneBindingEpoch();
 uint32_t openOneGuestScope();
 void closeOneGuestScope(uint32_t scope, peach_surface surface);
 peach_status beginOneGuestTxn(uint32_t scope, peach_core* ownerCore, peach_txn** out);
-peach_status commitOneGuestTxn(peach_txn* txn, int rootSlot);
+// `publications` receives what onControllerCommit queued, for the caller to run once its
+// surface has closed the transaction
+peach_status commitOneGuestTxn(peach_txn* txn, int rootSlot,
+                               std::vector<std::function<void()>>& publications);
 void abandonOneGuestTxn(peach_txn* txn);
 void applyGuestText(int slot, peach_node node, const uint8_t* bytes, size_t len);
 std::string_view guestUtf8(int slot);

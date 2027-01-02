@@ -79,6 +79,16 @@ struct Face {
   uint32_t lineClamp = 0;
   std::vector<SkFontArguments::VariationPosition::Coordinate> variations;
   FontFamilies families;
+  // the weight and built-in tracking of an iOS system font, 0 for any other face
+  int systemWeight = 0;
+  double systemTracking = 0;
+};
+
+// the part of a text, up to the byte `end`, that draws in one face: its own when `family` is empty
+struct FaceRun {
+  size_t end;
+  std::string_view family;
+  double scale = 1, tracking = 0;
 };
 
 using FaceKey = std::array<uint64_t, 14>;
@@ -92,6 +102,8 @@ class Source {
   virtual size_t textStart(int32_t) { return 0; }
   virtual uint64_t revision(int32_t node) = 0;
   virtual Face face(int32_t node) = 0;
+  // empty unless part of the text draws in an outline face that follows the font's weight
+  virtual std::vector<FaceRun> faceRuns(const Face&, std::string_view) { return {}; }
   virtual std::optional<FaceKey> faceKey(int32_t) { return {}; }
   // null until the host has a font
   virtual skia::textlayout::FontCollection* fonts() = 0;

@@ -35,6 +35,7 @@ export interface ParentTabStack {
     completedNatively: boolean,
   ): void
   dismissTabToRoot(tabName: string): void
+  setTabExpanded(tabName: string, expanded: boolean): void
 }
 
 export interface NestedTabStack {
@@ -97,7 +98,7 @@ export function partitionTabsStack(
   active: Entry,
   screenKey: number | undefined,
   tabsLayout: RouteModule,
-  staysInParentStack: (entry: Entry, name: string) => boolean,
+  staysInParentStack: (entry: Entry, name: string, tab: string | undefined) => boolean,
 ): TabsStackPartition {
   const rootFrames: StackFrame[] = []
   const tabActiveEntry = new Map<string, Entry>()
@@ -171,7 +172,11 @@ export function partitionTabsStack(
       continue
     }
 
-    if (tabsFrameIndex >= 0 && !hasScreenAboveTabs && !staysInParentStack(entry, name)) {
+    if (
+      tabsFrameIndex >= 0 &&
+      !hasScreenAboveTabs &&
+      !staysInParentStack(entry, name, activeTab)
+    ) {
       const restoredOwner =
         entry.tabEntryKey !== undefined ? entryTabOwner.get(entry.tabEntryKey) : undefined
       const ownerTab = restoredOwner ?? activeTab

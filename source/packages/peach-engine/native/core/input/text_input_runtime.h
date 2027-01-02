@@ -19,6 +19,8 @@ uint32_t inputFacts(peach_node node);
 double keyboardOffsetFor(std::u16string_view id);
 int fieldTextChild(peach_node node);
 std::optional<bool> fieldIsEmpty(peach_node node);
+// x and y from the caret we would draw, and its height. no height hides it
+std::optional<std::array<double, 3>> authoredCaret(peach_node node);
 struct StaticTextGrab { peach_node host; double anchor; };
 peach_node staticTextHost(int slot);
 std::optional<StaticTextGrab> grabStaticText(double x, double y);

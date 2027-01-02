@@ -5,6 +5,7 @@
 #include "../layout/layout.h"
 #include "../text/attributed_paragraph.h"
 #include "../text/text_measurements.h"
+#include "../text/metric_policy.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include <emscripten/emscripten.h>
 #include <algorithm>
@@ -95,7 +96,8 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     else if (!(flags & kInputPadding) && (flags & kField)) clips = contentHeight < height;
     else if (flags & kTextView) clips = false;
     else clips = ((flags & kSwiftUI) && longest > width + 0.5) ||
-            (flags & (kOverflowLines | kFit | kCompressed)) || contentHeight < height;
+            (flags & (kOverflowLines | kFit | kCompressed)) ||
+            contentHeight < ((flags & kSwiftUI) ? peach_text::swiftTextHeight(height) : height);
     // an ios single-line field moves a rasterized line.
     // perf: keep multiline editors (including One DOM textareas marked _textKitLeadingAbove)
     // and overflowing editors live; skips a 3.5 MB CPU raster + GPU upload on Notes open

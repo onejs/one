@@ -112,6 +112,7 @@ TextLine::TextLine(ParagraphImpl* owner,
         , fAdvance(advance)
         , fOffset(offset)
         , fShift(0.0)
+        , fDirection(owner->directionAt(textIncludingNewlines.start))
         , fWidthWithSpaces(widthWithSpaces)
         , fEllipsis(nullptr)
         , fSizes(sizes)
@@ -319,7 +320,7 @@ void TextLine::format(TextAlign align, SkScalar maxWidth, bool justifyHardBreak)
     if (align == TextAlign::kJustify) {
         if (justifyHardBreak || !this->endsWithHardLineBreak()) {
             this->justify(maxWidth);
-        } else if (fOwner->paragraphStyle().getTextDirection() == TextDirection::kRtl) {
+        } else if (fDirection == TextDirection::kRtl) {
             // Justify -> Right align
             fShift = delta;
         }
@@ -514,7 +515,7 @@ void TextLine::justify(SkScalar maxWidth) {
         --whitespacePatches;
     }
     if (whitespacePatches == 0) {
-        if (fOwner->paragraphStyle().getTextDirection() == TextDirection::kRtl) {
+        if (fDirection == TextDirection::kRtl) {
             // Justify -> Right align
             fShift = maxWidth - textLen;
         }
@@ -973,7 +974,7 @@ TextLine::ClipContext TextLine::measureTextInsideOneRun(TextRange textRange,
         // There are few cases when we need it.
         // The most important one: we measure the text with spaces at the end (or at the beginning in RTL)
         // and we should ignore these spaces
-        if (fOwner->paragraphStyle().getTextDirection() == TextDirection::kLtr) {
+        if (fDirection == TextDirection::kLtr) {
             // We only use this member for LTR
             result.fExcludedTrailingSpaces = std::max(result.clip.fRight - fAdvance.fX, 0.0f);
             result.clippingNeeded = true;
@@ -1145,14 +1146,14 @@ void TextLine::iterateThroughVisualRuns(bool includingGhostSpaces, const RunVisi
     SkScalar totalWidth = 0;
     auto textRange = includingGhostSpaces ? this->textWithNewlines() : this->trimmedText();
 
-    if (this->ellipsis() != nullptr && fOwner->paragraphStyle().getTextDirection() == TextDirection::kRtl) {
+    if (this->ellipsis() != nullptr && fDirection == TextDirection::kRtl) {
         runOffset = this->ellipsis()->offset().fX;
         if (visitor(ellipsis(), runOffset, ellipsis()->textRange(), &width)) {
         }
     }
 
     if (this->hyphen() != nullptr &&
-        fOwner->paragraphStyle().getTextDirection() == TextDirection::kRtl) {
+        fDirection == TextDirection::kRtl) {
         runOffset = this->hyphen()->offset().fX;
         if (visitor(hyphen(), runOffset, hyphen()->textRange(), &width)) {
         }
@@ -1187,14 +1188,14 @@ void TextLine::iterateThroughVisualRuns(bool includingGhostSpaces, const RunVisi
     runOffset += width;
     totalWidth += width;
 
-    if (this->ellipsis() != nullptr && fOwner->paragraphStyle().getTextDirection() == TextDirection::kLtr) {
+    if (this->ellipsis() != nullptr && fDirection == TextDirection::kLtr) {
         if (visitor(ellipsis(), runOffset, ellipsis()->textRange(), &width)) {
             totalWidth += width;
         }
     }
 
     if (this->hyphen() != nullptr &&
-        fOwner->paragraphStyle().getTextDirection() == TextDirection::kLtr) {
+        fDirection == TextDirection::kLtr) {
         if (visitor(hyphen(), runOffset, hyphen()->textRange(), &width)) {
             totalWidth += width;
         }
@@ -1222,6 +1223,7 @@ LineMetrics TextLine::getMetrics() const {
     result.fEndIndex = fOwner->getUTF16Index(fText.end);
     result.fEndIncludingNewline = fOwner->getUTF16Index(fTextIncludingNewlines.end);
     result.fHardBreak = endsWithHardLineBreak();
+    result.fDirection = fDirection;
     result.fAscent = - fMaxRunMetrics.ascent();
     result.fDescent = fMaxRunMetrics.descent();
     result.fUnscaledAscent = - fMaxRunMetrics.ascent(); // TODO: implement
@@ -1412,7 +1414,7 @@ void TextLine::getRectsForRange(TextRange textRange0,
                         trailingSpaces.fRight = 0;
                         clip.fLeft = 0;
                     }
-                } else if (paragraphStyle.getTextDirection() == TextDirection::kRtl &&
+                } else if (fDirection == TextDirection::kRtl &&
                     !run->leftToRight())
                 {
                     // Split
@@ -1420,7 +1422,7 @@ void TextLine::getRectsForRange(TextRange textRange0,
                     trailingSpaces.fLeft = - delta;
                     trailingSpaces.fRight = 0;
                     clip.fLeft += delta;
-                } else if (paragraphStyle.getTextDirection() == TextDirection::kLtr &&
+                } else if (fDirection == TextDirection::kLtr &&
                     run->leftToRight())
                 {
                     // Split
@@ -1467,7 +1469,7 @@ void TextLine::getRectsForRange(TextRange textRange0,
                 boxes.emplace_back(clip, context.run->getTextDirection());
             }
             if (!nearlyZero(trailingSpaces.width()) && !merge(trailingSpaces)) {
-                boxes.emplace_back(trailingSpaces, paragraphStyle.getTextDirection());
+                boxes.emplace_back(trailingSpaces, fDirection);
             }
 
             if (rectWidthStyle == RectWidthStyle::kMax && !isLastLine()) {

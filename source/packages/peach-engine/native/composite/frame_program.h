@@ -474,6 +474,8 @@ class FrameProgram {
       }
     }
   }
+  // the one program a picture's rounded corners and fades draw with
+  void warmFrame() { warmQuad(static_cast<size_t>(QuadKind::plain)); }
   bool warmGlass(bool all = true, int atOnce = std::numeric_limits<int>::max()) {
     warmPipelines();
     return glass_.warm(all, atOnce);
@@ -481,18 +483,19 @@ class FrameProgram {
 
   // lets go of the offscreens, bind groups and glass captures, which the next encode makes again
   void trim() {
-    releaseOffscreens();
+    releaseOffscreens(false);
     glass_.trim();
   }
 
   // frees the offscreens of a surface at rest, whose encodes no longer age them. every encode
   // that drew into them must be submitted.
   void releaseIdleOffscreens() {
-    for (const Pooled& pooled : pool_) procs_.textureDestroy(pooled.offscreen.texture);
-    if (under_.texture) procs_.textureDestroy(under_.texture);
-    releaseOffscreens();
+    releaseOffscreens(true);
     glass_.trim(true);
   }
+
+  // destroys textures retired during the submitted command batch
+  void afterSubmit() { glass_.afterSubmit(); }
 
   FrameProgram(const FrameProgram&) = delete;
   FrameProgram& operator=(const FrameProgram&) = delete;
@@ -691,8 +694,8 @@ class FrameProgram {
   }
 
  private:
-  enum class QuadKind : size_t { plain, mask, blur, material, copy };
-  static constexpr size_t kQuadKinds = 5;
+  enum class QuadKind : size_t { plain, mask, blur, material, copy, firstCopy, count };
+  static constexpr size_t kQuadKinds = static_cast<size_t>(QuadKind::count);
 
   // a tile gpu stores and reloads a target around every pass, so draws into a target join its last
   // pass, scissors and all. that pass moves down to them, past offscreens that neither read the
@@ -1930,6 +1933,7 @@ class FrameProgram {
       {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
       {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
       {kCopyShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
+      {kCopyShader, WGPUPrimitiveTopology_TriangleStrip, nullptr},
   }};
 
   WGPURenderPipeline quadPipeline(QuadKind kind) {
@@ -1954,7 +1958,11 @@ class FrameProgram {
     if (op.blur) return quadPipeline(QuadKind::blur);
     if (op.recipe) return quadPipeline(QuadKind::material);
     if (op.mask) return quadPipeline(QuadKind::mask);
-    return quadPipeline(draw.copy ? QuadKind::copy : QuadKind::plain);
+    if (!draw.copy) return quadPipeline(QuadKind::plain);
+    // perf: the first copy over transparent black saves a full screen blend.
+    // a color matrix paints before the quads, even on a cleared pass.
+    const bool first = op.clear && op.colorMatrix < 0 && &draw == op.draws.data();
+    return quadPipeline(first ? QuadKind::firstCopy : QuadKind::copy);
   }
 
   void prepareColorMatrixLayout() {
@@ -2001,39 +2009,41 @@ class FrameProgram {
     int quadIndex;  // a QuadKind for quadPipelines, -1 for colorMatrixPipeline
   };
 
-  void warmPipelines() {
+  void warmQuad(size_t i) {
     prepareQuadLayout();
-    for (size_t i = 0; i < kQuadPrograms.size(); ++i) {
-      {
-        std::lock_guard<std::mutex> lock(cache_->mu);
-        if (cache_->quadPipelines[i] || cache_->quadRequested[i]) continue;
-        cache_->quadRequested[i] = true;
-      }
-      const auto& program = kQuadPrograms[i];
-      describePipeline(cache_->layout, program.shader, program.topology, program.blend,
-                       [&](const WGPURenderPipelineDescriptor& desc) {
-                         WGPUCreateRenderPipelineAsyncCallbackInfo cb =
-                             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
-                         cb.mode = WGPUCallbackMode_AllowSpontaneous;
-                         cb.callback = [](WGPUCreatePipelineAsyncStatus status,
-                                          WGPURenderPipeline made, WGPUStringView, void* data,
-                                          void*) {
-                           std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
-                           if (status != WGPUCreatePipelineAsyncStatus_Success) return;
-                           if (auto c = p->cache.lock()) {
-                             std::lock_guard<std::mutex> lock(c->mu);
-                             auto& slot = c->quadPipelines[static_cast<size_t>(p->quadIndex)];
-                             if (!slot) {
-                               slot = made;
-                               return;
-                             }
-                           }
-                           p->procs.renderPipelineRelease(made);
-                         };
-                         cb.userdata1 = new PendingPipeline{cache_, procs_, static_cast<int>(i)};
-                         procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
-                       });
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (cache_->quadPipelines[i] || cache_->quadRequested[i]) return;
+      cache_->quadRequested[i] = true;
     }
+    const auto& program = kQuadPrograms[i];
+    describePipeline(cache_->layout, program.shader, program.topology, program.blend,
+                     [&](const WGPURenderPipelineDescriptor& desc) {
+                       WGPUCreateRenderPipelineAsyncCallbackInfo cb =
+                           WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+                       cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                       cb.callback = [](WGPUCreatePipelineAsyncStatus status,
+                                        WGPURenderPipeline made, WGPUStringView, void* data,
+                                        void*) {
+                         std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
+                         if (status != WGPUCreatePipelineAsyncStatus_Success) return;
+                         if (auto c = p->cache.lock()) {
+                           std::lock_guard<std::mutex> lock(c->mu);
+                           auto& slot = c->quadPipelines[static_cast<size_t>(p->quadIndex)];
+                           if (!slot) {
+                             slot = made;
+                             return;
+                           }
+                         }
+                         p->procs.renderPipelineRelease(made);
+                       };
+                       cb.userdata1 = new PendingPipeline{cache_, procs_, static_cast<int>(i)};
+                       procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
+                     });
+  }
+
+  void warmPipelines() {
+    for (size_t i = 0; i < kQuadPrograms.size(); ++i) warmQuad(i);
     bool needMatrix = false;
     {
       std::lock_guard<std::mutex> lock(cache_->mu);
@@ -2080,7 +2090,7 @@ class FrameProgram {
       if (under_.texture && (underWidth_ < needWidth || underHeight_ < needHeight)) {
         forget(under_.view);
         procs_.textureViewRelease(under_.view);
-        procs_.textureRelease(under_.texture);
+        glass_.retireTexture(under_.texture);
         under_ = {};
       }
       if (!under_.texture) {
@@ -2434,16 +2444,16 @@ class FrameProgram {
     return out;
   }
 
-  void releaseOffscreens() {
+  void releaseOffscreens(bool destroy = false) {
     releaseBound();
     for (const Pooled& pooled : pool_) {
       procs_.textureViewRelease(pooled.offscreen.view);
-      procs_.textureRelease(pooled.offscreen.texture);
+      glass_.retireTexture(pooled.offscreen.texture, destroy);
     }
     pool_.clear();
     if (under_.texture) {
       procs_.textureViewRelease(under_.view);
-      procs_.textureRelease(under_.texture);
+      glass_.retireTexture(under_.texture, destroy);
       under_ = {};
     }
   }
@@ -2482,7 +2492,9 @@ class FrameProgram {
   std::vector<WGPUTexture> held_;
   uint64_t heldPixels_ = 0;
   static constexpr uint32_t kPoolBucket = 64;
-  static constexpr int kPoolIdleEncodes = 1800;
+  // perf: evict unused group offscreens after ~3s of active frames instead of 30s
+  // to bound peak Metal graphics memory during continuous screen transitions.
+  static constexpr int kPoolIdleEncodes = 180;
   static constexpr double kDirectBlurTaps = 1 << 20;
   // the groups holding a reader of what is under it, and those of them this encode draws into a
   // surface-sized offscreen, by row

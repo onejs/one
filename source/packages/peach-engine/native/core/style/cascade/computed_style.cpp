@@ -3812,6 +3812,12 @@ bool supportsDeclaration(std::string_view wireName, ValueView value) {
   inputs.lengths.lineHeight = 19.2;
   inputs.lengths.viewportWidth = inputs.lengths.viewportHeight = 100;
   inputs.lengths.containerWidth = inputs.lengths.containerHeight = 100;
+  // perf: animated inline transforms can validate with the same parser without
+  // building text, SVG and computed styles for every CSSOM write.
+  if (name == "transform") {
+    uint32_t reads = 0;
+    return transformValue(name, value, inputs.lengths, reads, false).has_value();
+  }
   StyleHints hints{.tag = "svg", .svg = true};
   SpecifiedValue parsed;
   const ParseValue parse = [&](const Property& property, ValueView tokens, bool number) -> const SpecifiedValue& {

@@ -1,6 +1,6 @@
 // generic native app identity: the values an installed iOS/Android binary
 // carries, read from the app's own native project (`Info.plist` resolved
-// against Xcode Release build settings, or a completed Android app manifest
+// against the selected Xcode build settings, or a completed Android app manifest
 // merger output), so a simulator tenant reports the selected native build.
 //
 // identity travels in a bundle footer or response header. the one updates
@@ -10,6 +10,10 @@
 
 import { findBundleFooter } from '@peach/globals/bundle-global-footer'
 import { nativeAppIdentityFromAndroidManifest } from './android-app-identity'
+import {
+  isAndroidManifestPermissions,
+  type AndroidManifestPermission,
+} from './androidGradleContract'
 export {
   applyNativeAppIdentity,
   applyNativeRootModuleName,
@@ -37,38 +41,19 @@ import {
 
 export type NativeAppIdentityPlatform = 'ios' | 'android'
 
+export function notificationServicePrincipal(plist: Record<string, unknown>) {
+  const extension = plist.NSExtension
+  return isRecord(extension) &&
+    extension.NSExtensionPointIdentifier === 'com.apple.usernotifications.service'
+    ? nonEmptyString(extension.NSExtensionPrincipalClass)
+    : null
+}
+
 export interface NativeOneUpdatesReceipt {
   enabled: boolean
   url: string | null
   runtimeVersion: string | null
   embeddedManifestJson: string | null
-}
-
-export interface AndroidManifestPermission {
-  name: string
-  minSdkVersion: number
-  maxSdkVersion?: number
-}
-
-export function isAndroidManifestPermissions(
-  value: unknown,
-): value is AndroidManifestPermission[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (permission: unknown) =>
-        isRecord(permission) &&
-        typeof permission.name === 'string' &&
-        permission.name.length > 0 &&
-        Number.isInteger(permission.minSdkVersion) &&
-        typeof permission.minSdkVersion === 'number' &&
-        permission.minSdkVersion > 0 &&
-        (permission.maxSdkVersion === undefined ||
-          (typeof permission.maxSdkVersion === 'number' &&
-            Number.isInteger(permission.maxSdkVersion) &&
-            permission.maxSdkVersion >= 0)),
-    )
-  )
 }
 
 export interface NativeAppIdentity {
@@ -133,6 +118,7 @@ export interface NativeAppIdentity {
   cloudKitContainers?: readonly string[]
   siriEntitled?: boolean
   healthKitEntitled?: boolean
+  pushEntitled?: boolean
   shareIntoAppGroupId?: string
   rtcAppGroupIdentifier?: string
   screenShareExtensionBundleId?: string
@@ -151,47 +137,50 @@ export const NO_APPLICATION_GROUPS: { applicationGroups: string[] } = {
   applicationGroups: [],
 }
 
-/** read signing entitlements without inventing prefixes or default groups. */
+export function simulatorAppIdentifierPrefix(team: string | undefined) {
+  return `${team || 'FAKETEAMID'}.`
+}
+
 export function readSigningEntitlements(
   dictionary: unknown,
   resolve: (value: string) => string | null,
 ) {
   if (!isRecord(dictionary))
     throw new Error('native app entitlements are not a dictionary')
+  // xcode expands a setting nothing defines to an empty string, and a group or
+  // container left empty is not entitled; it never fails the build.
+  const named = (groups: unknown[]) =>
+    groups.flatMap((group) => {
+      const value = typeof group === 'string' ? resolve(group) : null
+      return value && !/\$[({]/.test(value) ? [value] : []
+    })
   const read = (key: string) => {
     const groups = dictionary[key]
     if (groups === undefined) return undefined
     if (!Array.isArray(groups)) throw new Error(`${key} is not an array`)
-    return groups.map((group) => {
-      if (typeof group !== 'string') throw new Error(`${key} contains a non-string group`)
-      const value = resolve(group)
-      if (!value || /\$[({]/.test(value))
-        throw new Error(`${key} has unresolved signing settings`)
-      return value
-    })
+    return named(groups)
   }
   const accessGroups = read('keychain-access-groups')
   const applicationGroups = read('com.apple.security.application-groups')
   const containers = dictionary['com.apple.developer.icloud-container-identifiers']
-  // a container a build setting leaves empty is not entitled; it never fails the build.
-  const cloudKitContainers = Array.isArray(containers)
-    ? containers.flatMap((container) => {
-        const value = typeof container === 'string' ? resolve(container) : null
-        return value && !/\$[({]/.test(value) ? [value] : []
-      })
-    : []
-  // signing adds the application identifier; an entitlements file never names it
+  const cloudKitContainers = Array.isArray(containers) ? named(containers) : []
+  // signing adds the private default before app groups, even without keychain sharing.
   const identifier = dictionary['application-identifier']
   if (identifier !== undefined && typeof identifier !== 'string')
     throw new Error('application-identifier is not a string')
+  const applicationIdentifier =
+    identifier ??
+    (applicationGroups?.length
+      ? named(['$(AppIdentifierPrefix)$(CFBundleIdentifier)'])[0]
+      : undefined)
   // ios lets an app name its keychain-access-groups, then its application
   // identifier, then its application groups
   const keychainAccessGroups =
-    accessGroups || identifier !== undefined
+    accessGroups || applicationIdentifier !== undefined
       ? [
           ...new Set([
             ...(accessGroups ?? []),
-            ...(identifier ? [identifier] : []),
+            ...(applicationIdentifier ? [applicationIdentifier] : []),
             ...(applicationGroups ?? []),
           ]),
         ]
@@ -199,6 +188,7 @@ export function readSigningEntitlements(
   return {
     siriEntitled: dictionary['com.apple.developer.siri'] === true,
     healthKitEntitled: dictionary['com.apple.developer.healthkit'] === true,
+    pushEntitled: nonEmptyString(dictionary['aps-environment']) !== null,
     ...(keychainAccessGroups === undefined ? {} : { keychainAccessGroups }),
     ...(applicationGroups === undefined ? {} : { applicationGroups }),
     ...(cloudKitContainers.length ? { cloudKitContainers } : {}),
@@ -333,6 +323,8 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
   )
     return false
   if (value.siriEntitled !== undefined && typeof value.siriEntitled !== 'boolean')
+    return false
+  if (value.pushEntitled !== undefined && typeof value.pushEntitled !== 'boolean')
     return false
   if (
     value.shareIntoAppGroupId !== undefined &&
@@ -533,6 +525,7 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
       ? {}
       : { healthKitEntitled: value.healthKitEntitled }),
     ...(value.siriEntitled === undefined ? {} : { siriEntitled: value.siriEntitled }),
+    ...(value.pushEntitled === undefined ? {} : { pushEntitled: value.pushEntitled }),
     ...(value.shareIntoAppGroupId === undefined
       ? {}
       : { shareIntoAppGroupId: value.shareIntoAppGroupId }),
@@ -1235,6 +1228,7 @@ function nativeAppIdentityFromIos(
   let signing: ReturnType<typeof readSigningEntitlements> = {
     siriEntitled: false,
     healthKitEntitled: false,
+    pushEntitled: false,
     ...(signs && NO_APPLICATION_GROUPS),
   }
   if (signs && settings.CODE_SIGN_ENTITLEMENTS) {
@@ -1245,10 +1239,17 @@ function nativeAppIdentityFromIos(
     if (source === undefined)
       throw new Error(`missing selected entitlement input ${entitlementPath}`)
     const entitlements = parseInfoPlist(source)
+    const team = resolveBuildSetting(settings.DEVELOPMENT_TEAM ?? '', settings) ?? ''
+    const packaging = {
+      ...settings,
+      AppIdentifierPrefix: simulatorAppIdentifierPrefix(team),
+      TeamIdentifierPrefix: team ? `${team}.` : '',
+      CFBundleIdentifier: bundleIdentifier,
+    }
     signing = {
       ...NO_APPLICATION_GROUPS,
       ...readSigningEntitlements(entitlements, (value) =>
-        resolveBuildSetting(value, settings),
+        resolveBuildSetting(value, packaging),
       ),
     }
   }

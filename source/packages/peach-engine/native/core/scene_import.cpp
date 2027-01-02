@@ -727,7 +727,7 @@ std::vector<peach_node> SceneImports::scrollElements(const peach_scene_owner& sc
 
 void SceneImports::updateScrollIndex(Owner& owner, peach_node handle) const {
   const auto* rec = table_.resolve(handle) >= 0 ? table_.record(handle) : nullptr;
-  if (rec && rec->read(kScrollSlotBase) > 0 && !rec->scrollConfig.empty())
+  if (rec && !rec->scrollConfig.empty())
     owner.scrolls.set(handle, handle);
   else
     owner.scrolls.erase(handle);
@@ -755,7 +755,7 @@ void SceneImports::indexScrolls(Owner& owner) const {
       const int slot = table_.resolve(local);
       if (slot >= 0) {
         const auto* rec = table_.slot(slot).record.get();
-        if (rec && !rec->scrollConfig.empty() && rec->read(kScrollSlotBase) > 0)
+        if (rec && !rec->scrollConfig.empty())
           owner.scrolls.set(local, local);
       }
     }
@@ -868,6 +868,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       previous.nodes.empty() && previous.retained.empty();
   const bool storeFrameInline = freshTree && (fastApplyFlags & kFastSkipCreatedFrame) != 0;
   const bool directValidate = (fastApplyFlags & kFastDirectValidate) != 0;
+  // perf: a live remote display needs hit paths for scrolling but can still skip layout and guest props.
+  const bool skipHitRecords = skipNonVisual && !(fastApplyFlags & kFastAdoptHitDirect);
   const bool stripRemote = (fastApplyFlags & kFastStripRemote) != 0;
   const bool nonVisualNames = (fastApplyFlags & kNonVisualNames) != 0;
   const bool trackDigests = (fastApplyFlags & kFastIncrementalFull) != 0;
@@ -942,6 +944,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     if (fresh && full && !head.flags && head.node && (head.node >> 32)) {
       switch (head.type) {
         case PEACH_SCENE_HIT:
+          skipRecord = skipHitRecords;
+          break;
         case PEACH_SCENE_LAYOUT_PLACEMENT:
           if (skipNonVisual) skipRecord = true;
           break;
@@ -1144,7 +1148,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         continue;
       }
     } else if (skipNonVisual &&
-               (head.type == PEACH_SCENE_HIT || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
+               ((head.type == PEACH_SCENE_HIT && skipHitRecords) || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
                 head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY ||
                 head.type == PEACH_SCENE_HOST_METADATA ||
                 head.type == PEACH_SCENE_ONE_ACCESSIBILITY || head.type == PEACH_SCENE_GUEST_VIEW)) {

@@ -49,75 +49,7 @@
 #include <vector>
 
 #if defined(__wasm_simd128__)
-#include <wasm_simd128.h>
-
-namespace {
-// fuse the highp load, premultiply, coverage lerp, unpremultiply and store.
-void blitSolidA8(const SkPixmap& dst, const SkMask& mask, const SkIRect& clip,
-                 const SkColor4f& color) {
-    constexpr float kByteScale = 1.0f / 255.0f;
-    const auto unit = wasm_f32x4_splat(kByteScale);
-    const auto full = wasm_f32x4_splat(1.0f);
-    const auto byteMask = wasm_i32x4_splat(255);
-    const auto fromByte = [&](v128_t bytes) {
-        return wasm_f32x4_mul(wasm_f32x4_convert_u32x4(bytes), unit);
-    };
-    const auto toByte = [&](v128_t value) {
-        return wasm_u32x4_trunc_sat_f32x4(
-                wasm_f32x4_nearest(wasm_f32x4_min(wasm_f32x4_splat(255.0f),
-                        wasm_f32x4_mul(value, wasm_f32x4_splat(255.0f)))));
-    };
-    for (int y = clip.top(); y < clip.bottom(); ++y) {
-        auto* pixel = dst.writable_addr32(clip.left(), y);
-        const auto* coverage = mask.getAddr8(clip.left(), y);
-        int remaining = clip.width();
-        while (remaining > 0) {
-            v128_t pixels, masks;
-            if (remaining >= 4) {
-                pixels = wasm_v128_load(pixel);
-                uint32_t packedMasks;
-                memcpy(&packedMasks, coverage, sizeof(packedMasks));
-                masks = wasm_u32x4_extend_low_u16x8(
-                        wasm_u16x8_extend_low_u8x16(wasm_i32x4_splat(packedMasks)));
-            } else {
-                alignas(16) uint32_t tail[4]{};
-                uint32_t packedMasks = 0;
-                memcpy(tail, pixel, remaining * sizeof(uint32_t));
-                memcpy(&packedMasks, coverage, remaining);
-                pixels = wasm_v128_load(tail);
-                masks = wasm_u32x4_extend_low_u16x8(
-                        wasm_u16x8_extend_low_u8x16(wasm_i32x4_splat(packedMasks)));
-            }
-            const auto opacity = fromByte(wasm_u32x4_shr(pixels, 24));
-            const auto weight = fromByte(masks);
-            const auto lerp = [&](v128_t from, v128_t to) {
-                return wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_sub(to, from), weight), from);
-            };
-            const auto alpha = lerp(opacity, full);
-            const auto inverse = wasm_v128_and(wasm_f32x4_div(full, alpha),
-                                                wasm_f32x4_gt(alpha, wasm_f32x4_splat(0)));
-            const auto channel = [&](int shift, float src) {
-                const auto value = fromByte(wasm_v128_and(wasm_u32x4_shr(pixels, shift), byteMask));
-                return wasm_i32x4_shl(toByte(wasm_f32x4_mul(
-                        lerp(wasm_f32x4_mul(value, opacity), wasm_f32x4_splat(src)), inverse)), shift);
-            };
-            const auto result = wasm_v128_or(
-                    wasm_v128_or(channel(0, color.fR), channel(8, color.fG)),
-                    wasm_v128_or(channel(16, color.fB), wasm_i32x4_shl(toByte(alpha), 24)));
-            if (remaining >= 4) {
-                wasm_v128_store(pixel, result);
-                pixel += 4;
-                coverage += 4;
-            } else {
-                alignas(16) uint32_t tail[4];
-                wasm_v128_store(tail, result);
-                memcpy(pixel, tail, remaining * sizeof(uint32_t));
-            }
-            remaining -= 4;
-        }
-    }
-}
-}  // namespace
+#include "modules/canvaskit/wasm/solid_mask.h"
 #endif
 
 class SkColorSpace;
@@ -191,7 +123,7 @@ private:
     void*                  fClipShaderBuffer = nullptr; // "native" : float or U16
 
 #if defined(__wasm_simd128__)
-    std::optional<SkColor4f> fSolidMaskColor;
+    std::optional<SolidMaskFastPath> fSolidMask;
 #endif
     bool fCanDirectBlit;
     const SkColor4f fDirectBlitPaintColor;
@@ -499,10 +431,7 @@ SkBlitter* SkRasterPipelineBlitter::Create(const SkPixmap& dst,
 
         is_opaque = constantColor.fA == 1.0f;
 #if defined(__wasm_simd128__)
-        if (is_opaque && (paint.isSrcOver() || paint.asBlendMode() == SkBlendMode::kSrc) &&
-            dst.colorType() == kRGBA_8888_SkColorType && dst.alphaType() == kUnpremul_SkAlphaType) {
-            blitter->fSolidMaskColor = constantColor;
-        }
+        SK_SET_WASM_SOLID_MASK(blitter->fSolidMask, dst, paint, constantColor, is_opaque)
 #endif
     }
 
@@ -717,8 +646,8 @@ void SkRasterPipelineBlitter::blitMask(const SkMask& mask, const SkIRect& clip) 
           || mask.fFormat == SkMask::k3D_Format);
 
 #if defined(__wasm_simd128__)
-    if (mask.fFormat == SkMask::kA8_Format && fSolidMaskColor) {
-        blitSolidA8(fDst, mask, clip, *fSolidMaskColor);
+    if (mask.fFormat == SkMask::kA8_Format && fSolidMask) {
+        blitSolidMask(fDst, mask, clip, *fSolidMask);
         return;
     }
 #endif

@@ -163,6 +163,7 @@ class ShellScrollInput {
   class Host {
    public:
     virtual ~Host() = default;
+    bool preview = false;
     virtual double call(ShellScrollOp op, const std::vector<double>& data) = 0;
     virtual std::vector<double> read(ShellScrollOp op, const std::vector<double>& data) = 0;
   };
@@ -275,7 +276,7 @@ class ShellScrollInput {
   void handler_done(Handler& handler);
   HandlerRef pointer_handler(int surface, double pointer) const;
   const ShellEntry* pick_candidate(Interaction& interaction, double x, double y, double timestamp);
-  std::vector<ShellEntry> candidates_at(int surface, double x, double y, double root, bool* competing_pan,
+  std::vector<ShellEntry> candidates_at(int surface, double x, double y, double root, Interaction* interaction,
                                         std::vector<ShellEntry>* raw, std::vector<double>* eligible);
   std::vector<ShellEntry> scrollables_at(int surface, double x, double y);
   std::vector<ShellEntry> nested_chain(const ShellEntry& entry);

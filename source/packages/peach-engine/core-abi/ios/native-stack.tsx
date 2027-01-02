@@ -1,12 +1,7 @@
 import { withReactNativeBarAppearance } from '@one/runtime/ios/react-native-bar-appearance'
 import { UIKitStack, type StackChrome } from '@one/runtime/ios/uikit-stack'
 /// <reference path="./native-stack-header.d.ts" />
-import {
-  getDefaultHeaderHeight,
-  HeaderHeightContext,
-  HeaderShownContext,
-} from '@react-navigation/elements'
-import { Color } from '@react-navigation/elements/internal'
+import { HeaderHeightContext, HeaderShownContext } from '@react-navigation/elements'
 import {
   NavigationContext,
   NavigationRouteContext,
@@ -28,6 +23,11 @@ import {
   resolveSheetLargestUndimmedDetent,
 } from 'react-native-screens/src/components/helpers/sheet'
 import { nativeStackOptions } from '../react-native/native-stack-options'
+import {
+  badgeForeground,
+  coveredScreens,
+  getDefaultHeaderHeight,
+} from './native-stack-version'
 import type { NativeStackView as UpstreamStackView } from '@react-navigation/native-stack'
 
 const ReactNativeUIKitStack = withReactNativeBarAppearance(UIKitStack)
@@ -79,7 +79,10 @@ export function NativeStackView({
           key,
           {
             route: descriptor.route,
-            options: nativeStackOptions(descriptor.options),
+            options: nativeStackOptions({
+              inactiveBehavior: coveredScreens,
+              ...descriptor.options,
+            }),
             render: descriptor.render,
             canGoBack: descriptor.navigation.canGoBack,
             wrapHeader: (children: React.ReactNode) => (
@@ -101,7 +104,7 @@ export function NativeStackView({
       appearance={{
         colors,
         fonts,
-        foreground: Color.foreground,
+        foreground: badgeForeground,
         userInterfaceStyle: dark ? 'dark' : 'light',
       }}
       chrome={chrome}

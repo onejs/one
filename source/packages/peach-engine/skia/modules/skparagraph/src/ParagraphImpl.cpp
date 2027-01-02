@@ -297,6 +297,24 @@ void ParagraphImpl::resetContext() {
     fExceededMaxLines = false;
 }
 
+TextDirection ParagraphImpl::directionAt(TextIndex index) {
+    const auto& directions = fParagraphStyle.paragraphDirections();
+    if (directions.empty()) {
+        return fParagraphStyle.getTextDirection();
+    }
+    if (fParagraphStarts.empty()) {
+        fParagraphStarts.push_back(0);
+        for (size_t at = 0; at < fText.size(); ++at) {
+            if (fText[at] == '\n') {
+                fParagraphStarts.push_back(at + 1);
+            }
+        }
+    }
+    const size_t paragraph = std::upper_bound(fParagraphStarts.begin(), fParagraphStarts.end(), index) -
+                             fParagraphStarts.begin() - 1;
+    return paragraph < directions.size() ? directions[paragraph] : fParagraphStyle.getTextDirection();
+}
+
 // shapeTextIntoEndlessLine is the thing that calls this method
 bool ParagraphImpl::computeCodeUnitProperties() {
 
@@ -308,8 +326,27 @@ bool ParagraphImpl::computeCodeUnitProperties() {
     auto textDirection = fParagraphStyle.getTextDirection() == TextDirection::kLtr
                               ? SkUnicode::TextDirection::kLTR
                               : SkUnicode::TextDirection::kRTL;
-    if (!fUnicode->getBidiRegions(fText.c_str(), fText.size(), textDirection, &fBidiRegions)) {
-        return false;
+    if (fParagraphStyle.paragraphDirections().empty()) {
+        if (!fUnicode->getBidiRegions(fText.c_str(), fText.size(), textDirection, &fBidiRegions)) {
+            return false;
+        }
+    } else {
+        for (size_t start = 0; start < fText.size();) {
+            const char* text = fText.c_str();
+            const auto* end = static_cast<const char*>(memchr(text + start, '\n', fText.size() - start));
+            const size_t next = end ? end - text + 1 : fText.size();
+            std::vector<SkUnicode::BidiRegion> regions;
+            if (!fUnicode->getBidiRegions(text + start, next - start,
+                    this->directionAt(start) == TextDirection::kLtr ? SkUnicode::TextDirection::kLTR
+                                                                     : SkUnicode::TextDirection::kRTL,
+                    &regions)) {
+                return false;
+            }
+            for (const auto& region : regions) {
+                fBidiRegions.emplace_back(region.start + start, region.end + start, region.level);
+            }
+            start = next;
+        }
     }
 
     fHasTabStops = fParagraphStyle.tabInterval() > 0 && fText.contains("\t");
@@ -866,9 +903,11 @@ void ParagraphImpl::breakShapedTextIntoLines(SkScalar maxWidth) {
 }
 
 void ParagraphImpl::formatLines(SkScalar maxWidth) {
-    auto effectiveAlign = fParagraphStyle.effective_align();
-    const bool isLeftAligned = effectiveAlign == TextAlign::kLeft
-        || (effectiveAlign == TextAlign::kJustify && fParagraphStyle.getTextDirection() == TextDirection::kLtr);
+    const bool isLeftAligned = std::all_of(fLines.begin(), fLines.end(), [&](const TextLine& line) {
+        const auto align = fParagraphStyle.effective_align(line.direction());
+        return align == TextAlign::kLeft
+            || (align == TextAlign::kJustify && line.direction() == TextDirection::kLtr);
+    });
 
     if (!SkIsFinite(maxWidth) && !isLeftAligned) {
         // Special case: clean all text in case of maxWidth == INF & align != left
@@ -881,7 +920,7 @@ void ParagraphImpl::formatLines(SkScalar maxWidth) {
     for (size_t index = 0; index < fLines.size(); ++index) {
         auto& line = fLines[index];
         const bool forceJustify = justifyLast && line.endsWithHardLineBreak();
-        line.format(forceJustify ? TextAlign::kJustify : effectiveAlign,
+        line.format(forceJustify ? TextAlign::kJustify : fParagraphStyle.effective_align(line.direction()),
                     fLineConstraints ? fLineConstraints->formattedWidth(index) : maxWidth,
                     forceJustify);
     }

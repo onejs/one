@@ -120,7 +120,8 @@ struct ParagraphStyle {
         return fLinesLimit == std::numeric_limits<size_t>::max();
     }
     bool ellipsized() const { return !fEllipsis.isEmpty() || !fEllipsisUtf16.empty(); }
-    TextAlign effective_align() const;
+    TextAlign effective_align() const { return this->effective_align(fTextDirection); }
+    TextAlign effective_align(TextDirection direction) const;
     bool hintingIsOn() const { return fHintingIsOn; }
     void turnHintingOff() { fHintingIsOn = false; }
     // off: painted glyph origins land on whole device pixels, as CoreText draws
@@ -161,6 +162,9 @@ struct ParagraphStyle {
     // entry i is the space textkit leaves between hard paragraphs i and i + 1
     const std::vector<SkScalar>& paragraphGaps() const { return fParagraphGaps; }
     void setParagraphGaps(std::vector<SkScalar> gaps) { fParagraphGaps = std::move(gaps); }
+    // one direction per paragraph of the text, or none where they all read the style's way
+    const std::vector<TextDirection>& paragraphDirections() const { return fParagraphDirections; }
+    void setParagraphDirections(std::vector<TextDirection> directions) { fParagraphDirections = std::move(directions); }
 
     bool fakeMissingFontStyles() const { return fFakeMissingFontStyles; }
     void setFakeMissingFontStyles(bool value) { fFakeMissingFontStyles = value; }
@@ -209,6 +213,7 @@ private:
     std::vector<SkScalar> fTextKitLineHeights;
     SkScalar fTextKitBaselineOffset = 0;
     std::vector<SkScalar> fParagraphGaps;
+    std::vector<TextDirection> fParagraphDirections;
     bool fReplaceTabCharacters;
     SkScalar fTabInterval = 0;
     size_t fTabStopCount = 0;

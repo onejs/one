@@ -604,6 +604,21 @@ function useStackHost(
   const [registeredTabs, setRegisteredTabs] = useState<
     { frameKey: number; layout: RouteModule } | undefined
   >(undefined)
+  // an expanded split has no single stack to take a push, so the push covers the tabs,
+  // and a page already covering them stays there when the split collapses.
+  const [expandedTabs, setExpandedTabs] = useState<ReadonlySet<string>>(() => new Set())
+  const [heldCover, setHeldCover] = useState<number | undefined>(undefined)
+  const coverRef = useRef<number | undefined>(undefined)
+  const setTabExpanded = useCallback((tabName: string, expanded: boolean) => {
+    if (!expanded) setHeldCover(coverRef.current)
+    setExpandedTabs((current) => {
+      if (current.has(tabName) === expanded) return current
+      const next = new Set(current)
+      if (expanded) next.add(tabName)
+      else next.delete(tabName)
+      return next
+    })
+  }, [])
   const [probedLayouts, setProbedLayouts] = useState<ReadonlySet<string>>(() => new Set())
 
   const registerTabsLayout = useCallback((frameKey: number, tabsLayout: RouteModule) => {
@@ -627,8 +642,10 @@ function useStackHost(
   }, [])
 
   const staysInParentStack = useCallback(
-    (candidate: typeof entry, name: string) => {
+    (candidate: typeof entry, name: string, tab?: string) => {
       if (!candidate) return false
+      if (tab !== undefined && (expandedTabs.has(tab) || candidate.key === heldCover))
+        return true
       const screen = config.screens.get(name)
       const defaults = optionsWithHeader(props.screenOptions, config.controls)
       const params = routeParamsWithDefaults(
@@ -641,7 +658,15 @@ function useStackHost(
       // a push, bar-hiding ones included, joins the active tab's stack as in uikit.
       return presentationType(presentation) !== undefined
     },
-    [config, props.screenOptions, scope?.paramDefaults, navigation, layout?.file],
+    [
+      config,
+      props.screenOptions,
+      scope?.paramDefaults,
+      navigation,
+      layout?.file,
+      expandedTabs,
+      heldCover,
+    ],
   )
 
   const partition = useMemo(() => {
@@ -663,6 +688,11 @@ function useStackHost(
     state,
     staysInParentStack,
   ])
+
+  const cover = partition?.rootFrames[partition.tabsFrameIndex + 1]?.key
+  useLayoutEffect(() => {
+    coverRef.current = cover
+  }, [cover])
 
   // on a cold deep link or restored stack whose root frame is an unprobed nested layout,
   // mount that root frame first so a child NativeTabs can register before any sibling pushes.
@@ -813,7 +843,11 @@ function useStackHost(
     stagedCard &&
     partition?.activeTab &&
     partition.tabsFrameIndex === partition.rootFrames.length - 1 &&
-    !staysInParentStack(stagedCard.element.props.entry, stagedCard.name)
+    !staysInParentStack(
+      stagedCard.element.props.entry,
+      stagedCard.name,
+      partition.activeTab,
+    )
       ? stagedCard
       : undefined
 
@@ -828,6 +862,7 @@ function useStackHost(
       registerTabsLayout,
       dismissAdopted,
       dismissTabToRoot,
+      setTabExpanded,
     }
   }, [
     adoptionEnabled,
@@ -839,6 +874,7 @@ function useStackHost(
     registerTabsLayout,
     dismissAdopted,
     dismissTabToRoot,
+    setTabExpanded,
   ])
 
   const nestedCombined = useMemo(() => {

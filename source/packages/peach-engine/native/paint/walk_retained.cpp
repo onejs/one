@@ -1435,7 +1435,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 const double cy = nodeY + nodeH * 0.5;
                 for (const ShadowOp& op : shadows[fSlot]) {
                     if (op.color[3] <= 0.0001f) continue;
-                    const double pad = op.sigma > 0 ? std::ceil(3.2 * op.sigma) + 4.0 : 2.0;
+                    const double pad = op.sigma > 0 ? std::ceil(3.2 * op.sigma / op.grid) + 4.0 : 2.0;
                     const double spread = std::max(0.0, op.spread);
                     const double sl = nodeX + op.offsetX - spread - pad;
                     const double st = nodeY + op.offsetY - spread - pad;

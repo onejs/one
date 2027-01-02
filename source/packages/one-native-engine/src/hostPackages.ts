@@ -4,9 +4,9 @@ import onePackage from '../../one-v3/package.json'
 export const animatedHeaderImport =
   /(^|\/)useAnimatedHeaderHeight(?:\.js)?$|^@react-navigation\/native-stack\/animated-header-context$/
 
-export function resolveReactNativeManifest(require: NodeJS.Require) {
+function resolveInstalled(require: NodeJS.Require, specifier: string) {
   try {
-    return modulePath(require.resolve('react-native/package.json'))
+    return modulePath(require.resolve(specifier))
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')
       return undefined
@@ -14,11 +14,27 @@ export function resolveReactNativeManifest(require: NodeJS.Require) {
   }
 }
 
+export function resolveReactNativeManifest(require: NodeJS.Require) {
+  return resolveInstalled(require, 'react-native/package.json')
+}
+
 export function animatedHeaderContext(require: NodeJS.Require) {
   return join(
     dirname(require.resolve('@react-navigation/native-stack/package.json')),
     'lib/module/utils/useAnimatedHeaderHeight.js',
   )
+}
+
+// only react navigation 8 exports its elements' internals
+export function isReactNavigation7(require: NodeJS.Require) {
+  return !require('@react-navigation/elements/package.json').exports?.['./internal']
+}
+
+// expo's metro reads react-native-vector-icons as @expo/vector-icons wherever that is installed
+export function expoVectorIcons(specifier: string, require: NodeJS.Require) {
+  const name = /^react-native-vector-icons(?=\/|$)/
+  if (!name.test(specifier)) return undefined
+  return resolveInstalled(require, specifier.replace(name, '@expo/vector-icons'))
 }
 
 const runtimePackages = new Map([

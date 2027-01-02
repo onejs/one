@@ -8,6 +8,8 @@ export default {
   },
   native: {
     app: {
+      // it is always night in the game
+      userInterfaceStyle: 'dark',
       // the title screen's night sea, the colour the game first appears on
       splash: {
         source: './assets/splash.png',

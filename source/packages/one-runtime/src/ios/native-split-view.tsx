@@ -81,7 +81,7 @@ const ORIENTATIONS = [
   'landscapeLeft',
   'landscapeRight',
 ] as const
-const DISPLAY_MODES = [
+export const DISPLAY_MODES = [
   'automatic',
   'secondaryOnly',
   'oneBesideSecondary',

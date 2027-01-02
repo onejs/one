@@ -812,7 +812,7 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
                     x, y, w, h, radii[0], radii[1], radii[2], radii[3], shape);
             continue;
         }
-        if (op.kind == kShadowLayer && op.pathed) {
+        if (op.kind == kShadowLayer) {
             SkAutoCanvasRestore restore(canvas, op.clipped || op.outline != nullptr);
             if (op.clipped) {
                 const double widths[4]{};
@@ -828,33 +828,20 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
                 continue;
             }
             const int tag = ints(slot)[kTag];
-            const auto& moved = peach_animated_reach::table();
-            double path[4];
-            for (int i = 0; i < 4; i++)
-                path[i] = moved.value(slot, tag, peach_animated_reach::kShadowPathX + i, op.path[i]);
-            const SkMatrix m = canvas->getLocalToDeviceAs3x3();
-            const bool wide = op.sigma * std::sqrt(std::hypot(m.getScaleX(), m.getSkewY()) *
-                                                   std::hypot(m.getSkewX(), m.getScaleY())) >
-                              kMaskBlurMaxDeviceSigma;
-            const double px = x + path[0] + op.offsetX, py = y + path[1] + op.offsetY;
-            if (wide) {
-                const double pad = std::ceil(3 * op.sigma);
-                const float sigma = static_cast<float>(op.sigma);
-                SkPaint layer;
-                layer.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
-                const SkRect bounds = SkRect::MakeXYWH(px - pad, py - pad, path[2] + 2 * pad,
-                                                       path[3] + 2 * pad);
-                canvas->saveLayer(&bounds, &layer);
+            double cx = x, cy = y, cw = w, ch = h;
+            std::array<double, 4> corners{radii[0], radii[1], radii[2], radii[3]};
+            if (op.pathed) {
+                const auto& moved = peach_animated_reach::table();
+                double path[4];
+                for (int i = 0; i < 4; i++)
+                    path[i] = moved.value(slot, tag, peach_animated_reach::kShadowPathX + i, op.path[i]);
+                cx += path[0];
+                cy += path[1];
+                cw = path[2];
+                ch = path[3];
+                corners.fill(op.path[4]);
             }
-            const double r = op.path[4];
-            peach_box_shadow(canvas, op.color[0], op.color[1], op.color[2], alpha,
-                             wide ? nullptr : op.blur.get(), 1, -1, 0, x, y, w, h, 0, 0, 0, 0, 1,
-                             px, py, path[2], path[3], r, r, r, r);
-            if (wide) canvas->restore();
-            continue;
-        }
-        if (op.kind == kShadowLayer) {
-            const double motion = shadowMotionDivisor(slot, ints(slot)[kTag], w, h, radii,
+            const double motion = shadowMotionDivisor(slot, tag, cw, ch, corners.data(),
                                                       op.sigma, motionMs);
             const double divisor = std::max(1.0, motion);
             if (op.sampledDivisor != divisor) {
@@ -869,19 +856,20 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
             // the canvas's points
             if (motion > 0) {
                 const double pad = (std::ceil(3 * op.sigma / divisor) + 2) / s;
-                const double left = jsMin(x, x + op.offsetX) - pad;
-                const double top = jsMin(y, y + op.offsetY) - pad;
+                const double left = jsMin(cx, cx + op.offsetX) - pad;
+                const double top = jsMin(cy, cy + op.offsetY) - pad;
                 noteMotion(canvas, damageId, rootScale, left, top,
-                           w + std::abs(op.offsetX) + 2 * pad, h + std::abs(op.offsetY) + 2 * pad);
+                           cw + std::abs(op.offsetX) + 2 * pad, ch + std::abs(op.offsetY) + 2 * pad);
             }
             if (s != 1) {
                 canvas->save();
                 canvas->scale(static_cast<float>(1 / s), static_cast<float>(1 / s));
             }
-            peach_box_layer_shadow(canvas, op.color[0], op.color[1], op.color[2], alpha, shape,
-                                   op.sigma / divisor, x * s, y * s, w * s, h * s, radii[0] * s,
-                                   radii[1] * s, radii[2] * s, radii[3] * s, op.offsetX * s,
-                                   op.offsetY * s, motion > 0 ? 1 : 0, s);
+            peach_box_layer_shadow(canvas, op.color[0], op.color[1], op.color[2], alpha,
+                                   op.pathed ? -1 : shape, op.sigma / divisor, cx * s, cy * s, cw * s,
+                                   ch * s, corners[0] * s, corners[1] * s, corners[2] * s,
+                                   corners[3] * s, op.offsetX * s, op.offsetY * s, motion > 0 ? 1 : 0,
+                                   s, op.hole);
             if (s != 1) canvas->restore();
             continue;
         }
@@ -1954,8 +1942,9 @@ extern "C" int peach_scene_build_shadows(int slot, int shadowSlot,
                     op.outline = std::make_unique<SkPath>(std::move(*path));
                     if (op.sigma > 0)
                         op.imageBlur = SkImageFilters::Blur(op.sigma, op.sigma, SkTileMode::kDecal, nullptr);
-                } else if (op.sigma > 0) op.blur = shadowBlur(op.sigma);
-            } else {
+                }
+            }
+            if (!op.outline) {
                 // layerShadowMask: the grid and sigma halve together while the
                 // sigma exceeds 8, 4 or 2, and a mask sigma of at most 0.6 does not blur
                 const double limit = op.sigma > 8 ? 8 : op.sigma > 4 ? 4 : 2;

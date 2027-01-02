@@ -661,6 +661,7 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
   for (const key in info.fields) {
     const field = info.fields[key]
     const width = widths[field.type]
+    const isFloat = field.type === 'f32'
     Object.defineProperty(
       proto,
       key,
@@ -677,15 +678,20 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
               },
               v: unknown,
             ) {
-              const encoded = encodeScalar(field, v)
-              const prev = this.s.columns[key][this.r.index]
+              // perf: compare at column precision so steady camera and light values
+              // don't mark shared rows or wake an on-demand view every frame.
+              const encoded = isFloat ? Math.fround(Number(v)) : encodeScalar(field, v)
+              const store = this.s
+              const index = this.r.index
+              const column = store.columns[key]
+              const prev = column[index]
               if (prev === encoded) return
-              this.s.columns[key][this.r.index] = encoded
-              this.s.changedTick[this.r.index] = this.w.changeEpoch
-              this.s.changeSeq++
-              markDirtySlot(this.s, this.r.index)
-              this.s.shared?.[key].mark(this.r.index)
-              if (this.s.info.render) this.w.requestRender()
+              column[index] = encoded
+              store.changedTick[index] = this.w.changeEpoch
+              store.changeSeq++
+              markDirtySlot(store, index)
+              store.shared?.[key].mark(index)
+              if (store.info.render) this.w.requestRender()
               if (field.type === 'asset') {
                 this.w.assetRefEpoch++
                 if (!this.w.assetColumnsExposed && !this.w.dying[this.r.index])

@@ -1109,9 +1109,37 @@ void Device::drawMesh(const SkMesh& mesh, sk_sp<SkBlender> blender, const SkPain
     //                   DefaultFillStyle());
 }
 
+// perf: linear filtering reaches one texel across each split. matching strips let
+// stretched controls use the existing image pipeline without a clamp for each patch.
+static bool lattice_has_matching_edges(const SkImage* image, const SkCanvas::Lattice& lattice) {
+    SkPixmap pixels;
+    if (*lattice.fBounds != image->bounds() || !image->peekPixels(&pixels) ||
+        pixels.colorType() != kN32_SkColorType) {
+        return false;
+    }
+    for (int i = 0; i < lattice.fYCount; ++i) {
+        int y = lattice.fYDivs[i];
+        if (y == 0 || y == pixels.height()) continue;
+        const auto* row = pixels.addr32(0, y);
+        if (!std::equal(row, row + pixels.width(), pixels.addr32(0, y - 1))) return false;
+    }
+    for (int i = 0; i < lattice.fXCount; ++i) {
+        int x = lattice.fXDivs[i];
+        if (x == 0 || x == pixels.width()) continue;
+        for (int y = 0; y < pixels.height(); ++y) {
+            const auto* row = pixels.addr32(0, y);
+            if (row[x - 1] != row[x]) return false;
+        }
+    }
+    return true;
+}
+
 void Device::drawImageLattice(const SkImage* image, const SkCanvas::Lattice& lattice,
                           const SkRect& dst, SkFilterMode filter, const SkPaint& paint) {
     SkLatticeIter iter = SkLatticeIter(lattice, dst);
+    const bool shared = filter == SkFilterMode::kLinear &&
+                        this->localToDeviceTransform().type() <= Transform::Type::kRectStaysRect &&
+                        lattice_has_matching_edges(image, lattice);
 
     SkRect nextSrc, nextDst;
     bool nextIsFixedColor = false;
@@ -1132,7 +1160,8 @@ void Device::drawImageLattice(const SkImage* image, const SkCanvas::Lattice& lat
                                      /*preViewMatrices=*/nullptr,
                                      SkSamplingOptions(filter),
                                      paint,
-                                     SkCanvas::kStrict_SrcRectConstraint);
+                                     shared ? SkCanvas::kFast_SrcRectConstraint
+                                            : SkCanvas::kStrict_SrcRectConstraint);
         }
     }
 }

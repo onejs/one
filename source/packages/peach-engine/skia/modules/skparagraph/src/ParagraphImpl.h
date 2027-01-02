@@ -202,6 +202,7 @@ public:
     void resolveStrut();
 
     bool computeCodeUnitProperties();
+    TextDirection directionAt(TextIndex index);
     void applySpacingAndBuildClusterTable();
     void applyTabStops();
     void buildClusterTable();
@@ -281,6 +282,7 @@ private:
     skia_private::TArray<size_t, true> fClustersIndexFromCodeUnit;
     std::vector<size_t> fWords;
     std::vector<SkUnicode::BidiRegion> fBidiRegions;
+    std::vector<TextIndex> fParagraphStarts;
     // These two arrays are used in measuring methods (getRectsForRange, getGlyphPositionAtCoordinate)
     // They are filled lazily whenever they need and cached
     skia_private::TArray<TextIndex, true> fUTF8IndexForUTF16Index;

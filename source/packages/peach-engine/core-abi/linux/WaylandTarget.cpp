@@ -164,8 +164,10 @@ bool WaylandTarget::attach(peach_core* core, peach_surface surface) const {
       nullptr, false, true) == PEACH_OK;
 }
 
-bool WaylandTarget::resize(GtkWidget* canvas, int width, int height, double scale) {
+bool WaylandTarget::resize(GtkWidget* canvas, int width, int height, double scale, int margin) {
   if (width <= 0 || height <= 0) return false;
+  width += 2 * margin;
+  height += 2 * margin;
   auto* native = gtk_widget_get_native(canvas);
   const graphene_point_t origin{0, 0};
   graphene_point_t offset;
@@ -173,7 +175,7 @@ bool WaylandTarget::resize(GtkWidget* canvas, int width, int height, double scal
   double x, y;
   // gtk adds this translation to the widget snapshot when rendering the parent surface.
   gtk_native_get_surface_transform(native, &x, &y);
-  wl_subsurface_set_position(subsurface_, std::lround(offset.x + x), std::lround(offset.y + y));
+  wl_subsurface_set_position(subsurface_, std::lround(offset.x + x) - margin, std::lround(offset.y + y) - margin);
   wp_viewport_set_destination(viewport_, width, height);
 
   const auto pixelsWide = uint32_t(std::lround(width * scale));

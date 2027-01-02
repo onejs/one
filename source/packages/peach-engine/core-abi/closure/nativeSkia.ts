@@ -202,6 +202,13 @@ export function nativeSkiaEngineHeadersHash() {
   return (engineHeaders = hash.digest('hex'))
 }
 
+// perf: build Dawn once for the oldest Mac consumer so One and Duo share the archive.
+export const minimumOneMacOS = '26.0'
+
+export function nativeSkiaMacOSTarget(target: string) {
+  return target === 'host' && process.platform === 'darwin' ? minimumOneMacOS : ''
+}
+
 // archives sit under a key of every input they compile, so checkouts on different inputs keep
 // their own and a fleet cache can share them
 function nativeSkiaArchiveKey(target: string) {
@@ -217,6 +224,7 @@ function nativeSkiaArchiveKey(target: string) {
       // the account path is remapped to /build in every object, so hosts with other user names share
       .update(args.replaceAll(builderHome, '/build'))
       .update(nativeSkiaEngineHeadersHash())
+      .update(nativeSkiaMacOSTarget(target))
       .update(target.startsWith('android') ? 'android-elf-archives:flutter-icu-data' : '')
       .digest('hex')
       .slice(0, 16)

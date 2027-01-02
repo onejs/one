@@ -22,6 +22,7 @@ namespace peach_damage {
 struct Damage {
     double left, top, right, bottom;
     bool full, none;
+    bool operator==(const Damage&) const = default;
 };
 
 constexpr Damage kNoDamage{0, 0, 0, 0, false, true};

@@ -1,6 +1,10 @@
 import { BarAppearanceContext } from '@one/runtime/ios/bar-appearance'
 import { NativeSafeAreaProviderHost } from '@one/runtime/ios/native-safe-area'
-import { RNSSplitHost, RNSSplitScreen } from '@one/runtime/ios/native-split-view'
+import {
+  DISPLAY_MODES,
+  RNSSplitHost,
+  RNSSplitScreen,
+} from '@one/runtime/ios/native-split-view'
 import {
   OneTabBar,
   OneTabIcon,
@@ -62,6 +66,7 @@ import { SafeAreaInsetsContext } from './safeArea'
 import {
   LayoutSplit,
   SplitHostContext,
+  type ColumnVisibility,
   type SplitHostProps,
   type SplitProps,
 } from './Split'
@@ -820,6 +825,8 @@ function UIKitTabsHost({
   )
 }
 
+type DisplayMode = (typeof DISPLAY_MODES)[number]
+
 function UIKitSplitHost({
   collapsed,
   screens,
@@ -848,6 +855,13 @@ function UIKitSplitHost({
     nested &&
     scope.depth === nested.tabDepth &&
     scope.chain[scope.depth]?.file === nested.tabLayoutFile
+  const setTabExpanded = useContext(ParentTabStackContext)?.setTabExpanded
+  const ownedTab = ownsTab ? nested.tabName : undefined
+  useLayoutEffect(() => {
+    if (!setTabExpanded || !ownedTab || collapsed) return
+    setTabExpanded(ownedTab, true)
+    return () => setTabExpanded(ownedTab, false)
+  }, [collapsed, ownedTab, setTabExpanded])
   const adopted = ownsTab && collapsed ? nested.adoptedScreens : emptyAdoptedScreens
   const prepared = ownsTab ? (nested.stagedCard ?? stagedCard) : stagedCard
   // collapsed, every column's screens stack in the sidebar's column, so folding and
@@ -857,12 +871,27 @@ function UIKitSplitHost({
     : focusedSidebar
       ? [focusedSidebar]
       : []
-  const mode =
+  const asked =
     columnVisibility === 'detailOnly'
       ? 'secondaryOnly'
       : columnVisibility === 'doubleColumn' || !content
         ? 'oneBesideSecondary'
         : 'twoBesideSecondary'
+  const visibilityOf = (mode: DisplayMode): ColumnVisibility | undefined =>
+    mode === 'secondaryOnly'
+      ? 'detailOnly'
+      : mode.startsWith('two')
+        ? 'all'
+        : mode.startsWith('one')
+          ? content
+            ? 'doubleColumn'
+            : 'all'
+          : undefined
+  // an edge swipe slides the sidebar over the detail. asking for it beside the detail
+  // there would squeeze the detail while it is still covered.
+  const [shownMode, setShownMode] = useState<DisplayMode>()
+  const mode =
+    shownMode && visibilityOf(shownMode) === columnVisibility ? shownMode : asked
   return (
     <RNSSplitHost
       key={content ? 'three-column' : 'two-column'}
@@ -884,17 +913,11 @@ function UIKitSplitHost({
         }),
       }}
       onDisplayModeWillChange={({ nativeEvent }) => {
-        const next = nativeEvent.nextDisplayMode
+        const next = DISPLAY_MODES.find((mode) => mode === nativeEvent.nextDisplayMode)
+        setShownMode(collapsed ? undefined : next)
         if (collapsed || next === mode) return
-        if (next === 'secondaryOnly') setColumnVisibility('detailOnly')
-        else if (
-          next === 'twoBesideSecondary' ||
-          next === 'twoOverSecondary' ||
-          next === 'twoDisplaceSecondary'
-        )
-          setColumnVisibility('all')
-        else if (next === 'oneBesideSecondary' || next === 'oneOverSecondary')
-          setColumnVisibility(content ? 'doubleColumn' : 'all')
+        const visibility = next && visibilityOf(next)
+        if (visibility) setColumnVisibility(visibility)
       }}
     >
       <RNSSplitScreen>

@@ -85,6 +85,8 @@ bool presentContent(peach_core* core, peach_surface surface, uint32_t backing,
     std::function<WGPUTexture()> target, std::function<void()> presented);
 bool presentContent(Surface& surface, uint32_t backing, double timeMs,
     std::function<WGPUTexture()> target, std::function<void()> presented);
+// gives the backing room around its box for the box's own shadow. returns the room on each side, in points
+int fitContentShadow(peach_core* core, peach_surface surface, uint32_t backing);
 // moves each time the backing publishes a painted frame; zero before the first
 uint64_t contentGeneration(const Surface& surface, uint32_t backing);
 

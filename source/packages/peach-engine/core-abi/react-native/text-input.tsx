@@ -11,6 +11,7 @@ import {
 import { registerCommands } from '@one/runtime/native/commands'
 import { nativeRef } from '@one/runtime/native/ref'
 import { tagForInstance } from '@one/runtime/native/tags'
+import { nativeLayoutEvent } from '@one/runtime/native/view-host'
 import {
   useNativeResponder,
   type ResponderProps,
@@ -31,6 +32,7 @@ type TextInputViewProps = NativeAccessibilityProps &
   ResponderProps & {
     text?: string
     placeholder?: string
+    secureTextEntry?: boolean
     multiline?: boolean
     numberOfLines?: number
     allowFontScaling?: boolean
@@ -77,6 +79,8 @@ const EVENTS: Record<string, TextInputEventProp> = {
 
 declare global {
   function __peachCall(op: 'textInputRelease', node: number): void
+  // a host that draws the field through its text node answers with a secure field's masked text
+  function __peachCall(op: 'textInput', node: number, props: string): string | undefined
 }
 
 // the props RCTTextInputComponentView reads; handlers and style stay here
@@ -112,6 +116,7 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
     const ref = useRef<PeachInstance>(null)
     const responder = useNativeResponder(props, ref)
     const [nativeText, setNativeText] = useState<string>()
+    const [secureText, setSecureText] = useState<string>()
     const eventCount = useRef(0)
     const latest = useRef(props)
     useLayoutEffect(() => {
@@ -128,6 +133,8 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
           eventCount.current = payload.eventCount
           setNativeText(payload.text)
         }
+        if (name === 'display' && typeof payload.text === 'string')
+          setSecureText(payload.text)
         const eventProp = EVENTS[name]
         const handler = eventProp ? latest.current[eventProp] : undefined
         if (typeof handler === 'function')
@@ -159,13 +166,15 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
     }, [])
     const serialized = viewProps(props)
     useLayoutEffect(() => {
-      __peachCall(
-        'textInput',
-        ref.current!.node,
-        JSON.stringify({
-          ...JSON.parse(serialized),
-          _nativeTag: tagForInstance(ref.current!),
-        }),
+      setSecureText(
+        __peachCall(
+          'textInput',
+          ref.current!.node,
+          JSON.stringify({
+            ...JSON.parse(serialized),
+            _nativeTag: tagForInstance(ref.current!),
+          }),
+        ),
       )
     }, [serialized])
     useImperativeHandle(forwarded, () => {
@@ -185,7 +194,23 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
         currentProps: props,
       })
     })
-    const shown = (nativeText ?? props.text) || props.placeholder || ''
+    const text = nativeText ?? props.text
+    const shown =
+      (text && props.secureTextEntry ? (secureText ?? text) : text) ||
+      props.placeholder ||
+      ''
+    const ownStyle =
+      process.env.VXRN_PLATFORM === 'linux' || process.env.VXRN_PLATFORM === 'windows'
+        ? [props.style, { color: 'transparent' }]
+        : process.env.VXRN_PLATFORM === 'ios'
+          ? [
+              props.style,
+              !props.multiline && { textAlignVertical: 'center' as const },
+              !text && {
+                color: props.placeholderTextColor ?? { semantic: ['placeholderText'] },
+              },
+            ]
+          : props.style
     return (
       <CoreText
         ref={ref}
@@ -197,15 +222,9 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
         }
         rnStyle={
           props.allowFontScaling == null && props.maxFontSizeMultiplier == null
-            ? process.env.VXRN_PLATFORM === 'linux' ||
-              process.env.VXRN_PLATFORM === 'windows'
-              ? [props.style, { color: 'transparent' }]
-              : props.style
+            ? ownStyle
             : [
-                process.env.VXRN_PLATFORM === 'linux' ||
-                process.env.VXRN_PLATFORM === 'windows'
-                  ? [props.style, { color: 'transparent' }]
-                  : props.style,
+                ownStyle,
                 {
                   _allowFontScaling: props.allowFontScaling ?? undefined,
                   _maxFontSizeMultiplier: props.maxFontSizeMultiplier ?? undefined,
@@ -214,12 +233,7 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
         }
         onFrame={
           props.onLayout
-            ? (event) =>
-                props.onLayout?.({
-                  target: ref.current,
-                  currentTarget: ref.current,
-                  nativeEvent: { layout: event.frame },
-                })
+            ? (event) => props.onLayout?.(nativeLayoutEvent(ref.current, event.frame))
             : undefined
         }
         paragraph={{

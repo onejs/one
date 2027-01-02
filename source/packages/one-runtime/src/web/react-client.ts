@@ -1148,8 +1148,11 @@ export class PeachInstance extends ElementImage {
     return domParent(this) ?? (this.parent ? domDocument : null)
   }
 
+  // as in an html document, only an svg element's tag keeps its case
   get tagName() {
-    return this.dom?.tag.toUpperCase() ?? ''
+    const tag = this.dom?.tag
+    if (tag && tag !== 'svg') return tag.toUpperCase()
+    return tag ?? this.props.svgShape?.tag ?? ''
   }
 
   get width(): number | undefined {
@@ -1494,13 +1497,13 @@ export class PeachInstance extends ElementImage {
   }
 
   private selectByQuery(selector: string, query: SelectorQuery) {
-    const { core, nodes, root } = this.container
+    const { core, nodes } = this.container
     // a box without a tag, such as an app's outermost, has no style record to search from
     const untagged =
       !this.dom && (query === SelectorQuery.first || query === SelectorQuery.all)
     return core
       .querySelector(
-        untagged ? root.node : this.node,
+        untagged ? selectorRoot(this.container) : this.node,
         untagged ? SelectorQuery.all : query,
         String(selector),
         compileDOMSelector,
@@ -6998,6 +7001,13 @@ function renderedText(instance: PeachInstance) {
   return isValue(children) ? String(children.get()) : textOf(children)
 }
 
+const renderedHtml = (container: Container) =>
+  container.root.mounted.find((node) => node.dom?.tag === 'html')
+
+// a rendered <html> starts its own selector tree, apart from the root's stand-in body
+const selectorRoot = (container: Container) =>
+  renderedHtml(container)?.node ?? container.root.node
+
 function rootHandle(
   container: Container,
   update: (children: ReactNode) => void,
@@ -7084,8 +7094,6 @@ function rootHandle(
     })()
   const html = viewportElement('html')
   const body = viewportElement('body')
-  const renderedHtml = () =>
-    container.root.mounted.find((node) => node.dom?.tag === 'html')
   let selectionChangePending = false
   const selection = new PeachSelection(
     container.core,
@@ -7102,10 +7110,10 @@ function rootHandle(
       })
     },
   )
-  const select = (selector: string) =>
-    container.core
+  const select = (selector: string) => {
+    const found = container.core
       .querySelector(
-        container.root.node,
+        selectorRoot(container),
         SelectorQuery.all,
         String(selector),
         compileDOMSelector,
@@ -7114,6 +7122,9 @@ function rootHandle(
         const match = container.nodes.get(handle)
         return match ? [match] : []
       })
+    const rendered = renderedHtml(container)
+    return rendered?.matches(selector) ? [rendered, ...found] : found
+  }
   const { document, skip } = createPeachDocument(
     (stage, onFinish, types) =>
       container.core.cssViewTransition?.(container.surface, stage, onFinish, types) ?? 0,
@@ -7130,7 +7141,11 @@ function rootHandle(
     () => ownWindow.get(),
     select,
   )
-  const ownWindow = rootWindow(container.core, document, () => renderedHtml() ?? html)
+  const ownWindow = rootWindow(
+    container.core,
+    document,
+    () => renderedHtml(container) ?? html,
+  )
   container.document = document
   const releaseDocument = documentRoot({
     document,
@@ -7145,8 +7160,9 @@ function rootHandle(
       return first
     },
     focused: () => focusedInstance(container),
-    element: () => renderedHtml() ?? html,
-    body: () => renderedHtml()?.mounted.find((node) => node.dom?.tag === 'body') ?? body,
+    element: () => renderedHtml(container) ?? html,
+    body: () =>
+      renderedHtml(container)?.mounted.find((node) => node.dom?.tag === 'body') ?? body,
     select,
   })
   // window and document listeners hear the keys the core routes to the root

@@ -73,10 +73,14 @@ function headerSearch(
 export function nativeStackOptions({
   inactiveBehavior,
   headerSearchBarOptions,
+  // native-stack 7 still takes the earlier name.
+  headerLargeTitle,
+  headerLargeTitleEnabled = headerLargeTitle,
   ...options
-}: NativeStackNavigationOptions): StackOptions {
+}: NativeStackNavigationOptions & { headerLargeTitle?: boolean }): StackOptions {
   return {
     ...options,
+    headerLargeTitleEnabled,
     headerSearchBarOptions: headerSearch(headerSearchBarOptions),
     unstable_headerLeftItems: headerItems(options.unstable_headerLeftItems),
     unstable_headerRightItems: headerItems(options.unstable_headerRightItems),

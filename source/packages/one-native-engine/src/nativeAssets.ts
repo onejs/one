@@ -34,7 +34,7 @@ export async function nativeAssetModule(
   path: string,
   root: string,
   platform: string,
-  reactNative = true,
+  assetRegistry: string | undefined,
   nativeAssets?: Map<string, Uint8Array>,
 ) {
   const directory = dirname(path),
@@ -63,7 +63,7 @@ export async function nativeAssetModule(
     nativeAssets.set(name, content)
     return [name]
   })
-  if (!reactNative || !isReactNativeImageAsset(path)) {
+  if (!assetRegistry || !isReactNativeImageAsset(path)) {
     if (sources.length === 1) {
       return {
         contents: `module.exports = globalThis.__peachCall('assetURL', ...${JSON.stringify(sources[0])});`,
@@ -100,7 +100,7 @@ module.exports = globalThis.__peachCall('assetURL', ...asset);`,
     height: size.height / scales[0]!,
   }
   return {
-    contents: `const { AssetRegistry } = require('react-native/src/private/assets/AssetRegistry');
+    contents: `const AssetRegistry = require(${JSON.stringify(assetRegistry)});
 const { default: resolveAssetSource } = require('react-native/Libraries/Image/resolveAssetSource');
 const asset = ${JSON.stringify(asset)};
 const uris = ${JSON.stringify(sources)}.map(asset => globalThis.__peachCall('assetURL', ...asset));

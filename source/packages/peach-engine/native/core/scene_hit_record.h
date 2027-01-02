@@ -18,16 +18,18 @@ struct HitPayload {
   uint32_t flags, gesture, press, pathBytes, fields, touchListeners;
 };
 
-constexpr size_t kHitFields = 12;
+// wire fields 12 and 13 stay reserved so a saved scene's path starts at the same offset.
+constexpr size_t kHitFields = 14;
+constexpr size_t kViewTagField = 11;
 inline constexpr std::array<double, kHitFields> kHitDefaults{
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0};
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0};
 inline std::array<double, kHitFields> hitFields(const Record& r) {
   return {r.slop[0], r.slop[1], r.slop[2], r.slop[3],
       r.padding[0], r.padding[1], r.padding[2], r.padding[3],
       r.textInset[0], r.textInset[1], r.zoom, r.viewTag};
 }
 
-inline std::span<const uint8_t> packSpan(int slot, std::vector<uint8_t>& scratch) {
+inline std::span<const uint8_t> packSpan(int slot, std::vector<uint8_t>& scratch, uint32_t gestures = 0) {
   auto& table = sceneSlots();
   if (slot < 0 || size_t(slot) >= table.capacity() || table.slot(slot).state != State::live)
     return {};
@@ -35,11 +37,11 @@ inline std::span<const uint8_t> packSpan(int slot, std::vector<uint8_t>& scratch
   if (!node || !node->hit) return {};
   const auto& record = *node->hit;
   const auto fields = hitFields(record);
-  HitPayload data{record.flags, record.gesture, record.press, uint32_t(record.path.size()), 0, record.touchListeners};
+  HitPayload data{record.flags, record.gesture | gestures, record.press, uint32_t(record.path.size()), 0, record.touchListeners};
   double values[kHitFields];
   size_t count = 0;
   for (size_t i = 0; i < kHitFields; ++i) {
-    const auto initial = i == kHitFields - 1
+    const auto initial = i == kViewTagField
         ? table.integers(slot)[peach_scene::kTag] : kHitDefaults[i];
     if (fields[i] == initial) continue;
     data.fields |= 1u << i;

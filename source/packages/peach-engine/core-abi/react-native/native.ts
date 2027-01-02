@@ -1,4 +1,6 @@
 declare const module: { exports: Record<string, unknown> }
+declare const __ONE_RN_ASSET_REGISTRY__: boolean
+declare const __ONE_RN_EXTERNAL_ABORT__: boolean
 declare function require(id: './native-registry'): typeof import('./native-registry')
 declare function require(id: string): Record<string, unknown>
 require('@react-native/js-polyfills/error-guard')
@@ -9,12 +11,20 @@ if (typeof globalThis.fetch !== 'function')
   require('react-native/Libraries/Network/fetch')
 const { TurboModuleRegistry } = require('./native-registry')
 if (typeof globalThis.AbortController !== 'function') {
-  const c = require('react-native/src/private/webapis/dom/abort-api/AbortController')
-  const s = require('react-native/src/private/webapis/dom/abort-api/AbortSignal')
-  Object.assign(globalThis, {
-    AbortController: c.AbortController,
-    AbortSignal: s.AbortSignal_public,
-  })
+  if (__ONE_RN_EXTERNAL_ABORT__) {
+    const {
+      AbortController,
+      AbortSignal,
+    } = require('abort-controller/dist/abort-controller')
+    Object.assign(globalThis, { AbortController, AbortSignal })
+  } else {
+    const c = require('react-native/src/private/webapis/dom/abort-api/AbortController')
+    const s = require('react-native/src/private/webapis/dom/abort-api/AbortSignal')
+    Object.assign(globalThis, {
+      AbortController: c.AbortController,
+      AbortSignal: s.AbortSignal_public,
+    })
+  }
 }
 // keep lazy and direct exports on the same object when Bun bundles this CommonJS module
 const reactNative = module.exports
@@ -59,8 +69,10 @@ const direct: Record<string, () => unknown> = {
   DeviceEventEmitter: () => require('./native-events').DeviceEventEmitter,
   NativeModules: () => require('./native-registry').NativeModules,
   Networking: () => def(require('react-native/Libraries/Network/RCTNetworking')),
-  AssetRegistry: () =>
-    require('react-native/src/private/assets/AssetRegistry').AssetRegistry,
+  ...(__ONE_RN_ASSET_REGISTRY__ && {
+    AssetRegistry: () =>
+      require('react-native/src/private/assets/AssetRegistry').AssetRegistry,
+  }),
   LayoutAnimation: () =>
     def(require('react-native/Libraries/LayoutAnimation/LayoutAnimation')),
   Modal: () => def(require('react-native/Libraries/Modal/Modal')),

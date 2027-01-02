@@ -121,6 +121,7 @@
     "./native/view-handle": "./src/native/view-handle.ts",
     "./native/view-host": "./src/native/view-host.tsx",
     "./native/view-props": "./src/native/view-props.ts",
+    "./one/apple-alert.ios": "./src/one/apple-alert.ios.ts",
     "./one/apple-app-services": "./src/one/apple-app-services.ts",
     "./one/apple-lifecycle.ios": "./src/one/apple-lifecycle.ios.ts",
     "./one/apple-linking.ios": "./src/one/apple-linking.ios.ts",

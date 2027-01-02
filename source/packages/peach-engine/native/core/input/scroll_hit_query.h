@@ -6,6 +6,7 @@ namespace peach::input {
 struct ScrollHitQuery {
   int hit;
   double x, y;
+  bool scene_tags = false;
 };
 
 // answers a count and either view tags on the hit path or bound scene slots

@@ -366,6 +366,7 @@ static void submitCoreFrame(Surface& s, WGPUTexture target, uint32_t width, uint
                     s.tree.content(), single);
   const auto commands = encoder.Finish();
   s.queue.Submit(1, &commands);
+  s.program->afterSubmit();
 }
 
 bool compose(Surface& s, WGPUTexture target, double timeMs) {

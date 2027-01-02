@@ -392,9 +392,21 @@ export function createWorldHost(
       if (status === 1) attachment.wake()
       return status === -1
     }
-    producer?.onBindAck?.(progress)
+    let resume: (() => void) | undefined
+    producer?.onBindAck?.((count) => {
+      if (progress(count) || !resume || !attachment.active) return
+      const run = resume
+      resume = undefined
+      run()
+    })
     const completed = producer?.completed
-    if (completed) call.backpressured = () => progress(Atomics.load(completed, 0))
+    if (completed) {
+      call.backpressured = (ready?: () => void) => {
+        const full = progress(Atomics.load(completed, 0))
+        resume = full ? ready : undefined
+        return full
+      }
+    }
     let configured = false
     function call(op: 0, width: number, height: number, targets: Targets): void
     function call(
@@ -468,6 +480,8 @@ export function createWorldHost(
           return
         }
         case 1:
+          // a forced step during a stall consumes the deferred tick too.
+          resume = undefined
           // perf: a busy iOS preview can draw before the completion message arrives.
           // ackFrame consumes the capacity wake, so always wake after setSettings.
           if (completed) ackFrame(owner, Atomics.load(completed, 0))

@@ -47,7 +47,8 @@ class Controls {
   void command(peach_node node, std::string_view name, int count,
       const std::optional<std::string>& text, int start, int end);
   bool fill(peach_node node, const std::string& value);
-  void layout(peach_core* core, peach_surface surface, peach_node dialog);
+  // `elsewhere` holds the subtrees drawn in another surface or layer
+  void layout(peach_core* core, peach_surface surface, peach_node dialog, std::span<const peach_node> elsewhere);
   void toggle(peach_node node, bool value, bool disabled, const std::string& label, const std::string& hint);
   void checkable(peach_node node, const peach_container::DomCheckable& field);
   void removeToggle(peach_node node);

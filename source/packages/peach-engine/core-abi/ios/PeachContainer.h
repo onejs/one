@@ -292,6 +292,11 @@ static inline UINavigationBarAppearance* PeachNativeHeaderAppearance(UINavigatio
   return appearance;
 }
 
+static inline UIUserInterfaceStyle PeachStackBarStyle(const peach_container::Stack& stack) {
+  return stack.userInterfaceStyle == "dark" ? UIUserInterfaceStyleDark
+    : stack.userInterfaceStyle == "light" ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+}
+
 static inline void PeachApplyNativeHeaderAppearance(UINavigationItem* item, UINavigationBar* bar,
     const peach_container::StackHeader& header, const peach_container::StackColors& colors, UIImage* indicator) {
   UINavigationBarAppearance* standard = bar.standardAppearance;

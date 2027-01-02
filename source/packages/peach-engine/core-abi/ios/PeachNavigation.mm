@@ -675,8 +675,7 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
     return;
   }
   _specRoutes = std::move(spec->routes);
-  _barStyle = spec->userInterfaceStyle == "dark" ? UIUserInterfaceStyleDark
-      : spec->userInterfaceStyle == "light" ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+  _barStyle = PeachStackBarStyle(*spec);
   _emit = emit;
   _changed = ^(NSString* key, NSString* event, BOOL closing) { emit(event, @{@"key": key, @"closing": @(closing)}); };
   _dirty = YES;

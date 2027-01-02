@@ -1110,10 +1110,21 @@ export function UIKitStack({
           )
             throw new Error(`native stack title style ${name} has no core host`)
         const nativeDefaults = chrome.nativeDefaults === true
+        // react navigation clears the bar of a large title, which a filled one covers, and
+        // leaves a clear bar's title to the system (useHeaderConfigProps)
+        const barColor =
+          headerBackgroundColor ??
+          (nativeDefaults
+            ? undefined
+            : options.headerBackground ||
+                options.headerTransparent ||
+                options.headerLargeTitleEnabled
+              ? 'transparent'
+              : colors.card)
         const titleColor =
           titleStyle?.color ??
           options.headerTintColor ??
-          (nativeDefaults ? undefined : colors.text)
+          (nativeDefaults || barColor === 'transparent' ? undefined : colors.text)
         const header = headers[route.key]
         const presentationStyle = presentations[index]
         const transitioningDelegate = options.transitioningDelegate
@@ -1309,10 +1320,7 @@ export function UIKitStack({
             title: nativeDefaults
               ? undefined
               : color(options.headerTintColor ?? colors.text),
-            background:
-              headerBackgroundColor === undefined && nativeDefaults
-                ? undefined
-                : color(headerBackgroundColor ?? colors.card),
+            background: barColor === undefined ? undefined : color(barColor),
             backgroundExplicit: headerBackgroundColor !== undefined,
           },
         }

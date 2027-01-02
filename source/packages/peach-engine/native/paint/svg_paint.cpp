@@ -4,6 +4,7 @@
 #include "../core/scene_text.h"
 #include "../core/scene_slots.h"
 #include "../core/uikit_commit.h"
+#include "../core/one_surface.h"
 #include "text_transport.h"
 #include "svg_paint.h"
 #include "svg_geometry.h"
@@ -68,12 +69,8 @@ sk_sp<SkImageFilter> arithmetic(float k1, float k2, float k3, float k4, bool and
 }
 
 
-extern "C" void peach_scene_drop_leaf(int slot);
-
-peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
-                                   std::span<const uint8_t> payload) {
-  using peach_core_scene::stageControllerVector;
-  if (payload.empty()) return stageControllerVector(txn, node, {});
+static peach_status pathPicture(std::span<const uint8_t> payload, sk_sp<SkPicture>& drawing) {
+  if (payload.empty()) return PEACH_OK;
   struct Request {
     uint32_t rgba, mode;
   } request;
@@ -94,7 +91,7 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
     auto parsed = SkParsePath::FromSVGString(svg.c_str());
     if (!parsed || !parsed->isFinite()) return PEACH_E_SCHEMA;
     path = std::move(*parsed);
-    if (path.isEmpty() || path.getBounds().isEmpty()) return stageControllerVector(txn, node, {});
+    if (path.isEmpty() || path.getBounds().isEmpty()) return PEACH_OK;
     path.setFillType(request.mode ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
     recordBounds = path.getBounds();
   } else {
@@ -184,15 +181,15 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
     }
     path = builder.detach();
     if (!path.isFinite()) return PEACH_E_SCHEMA;
-    if (path.isEmpty()) return stageControllerVector(txn, node, {});
+    if (path.isEmpty()) return PEACH_OK;
 
     if (request.mode == 4) {
       if (!std::isfinite(sh.lineWidth) || sh.lineWidth <= 0.f || !std::isfinite(sh.strokeStart) ||
           !std::isfinite(sh.strokeEnd))
-        return stageControllerVector(txn, node, {});
+        return PEACH_OK;
       const float trimStart = std::clamp(sh.strokeStart, 0.f, 1.f);
       const float trimEnd = std::clamp(sh.strokeEnd, 0.f, 1.f);
-      if (trimStart >= trimEnd) return stageControllerVector(txn, node, {});
+      if (trimStart >= trimEnd) return PEACH_OK;
       if (trimStart > 0.f || trimEnd < 1.f) {
         SkContourMeasureIter iter(path, false);
         std::vector<sk_sp<SkContourMeasure>> contours;
@@ -201,7 +198,7 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
           totalLen += contour->length();
           contours.push_back(std::move(contour));
         }
-        if (totalLen <= 0.f) return stageControllerVector(txn, node, {});
+        if (totalLen <= 0.f) return PEACH_OK;
         const float first = trimStart * totalLen;
         const float last = trimEnd * totalLen;
         SkPathBuilder trimmed;
@@ -242,7 +239,7 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
           }
         }
       }
-      if (path.isEmpty()) return stageControllerVector(txn, node, {});
+      if (path.isEmpty()) return PEACH_OK;
       paint.setStyle(SkPaint::kStroke_Style);
       paint.setStrokeWidth(sh.lineWidth);
       paint.setStrokeCap(sh.cap == 1 ? SkPaint::kRound_Cap
@@ -313,7 +310,7 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
       recordBounds = path.getBounds();
       recordBounds.outset(pad, pad);
     } else {
-      if (path.getBounds().isEmpty()) return stageControllerVector(txn, node, {});
+      if (path.getBounds().isEmpty()) return PEACH_OK;
       path.setFillType(request.mode == 3 ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
       recordBounds = path.getBounds();
     }
@@ -321,13 +318,28 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
 
   SkPictureRecorder recording;
   recording.beginRecording(recordBounds)->drawPath(path, paint);
-  const auto picture = peach_text_transport::picture(recording.finishRecordingAsPicture());
+  drawing = recording.finishRecordingAsPicture();
+  return drawing ? PEACH_OK : PEACH_E_SCHEMA;
+}
+
+peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node, std::span<const uint8_t> payload) {
+  sk_sp<SkPicture> drawing;
+  const auto status = pathPicture(payload, drawing);
+  if (status != PEACH_OK) return status;
+  if (!drawing) return peach_core_scene::stageControllerVector(txn, node, {});
+  const auto picture = peach_text_transport::picture(drawing);
   if (picture.empty()) return PEACH_E_SCHEMA;
   const peach_scene_svg_picture_record header{1, uint32_t(picture.size()), 1, 0, 0};
   std::vector<uint8_t> bytes(sizeof(header) + picture.size());
   std::memcpy(bytes.data(), &header, sizeof(header));
   std::copy(picture.begin(), picture.end(), bytes.begin() + sizeof(header));
-  return stageControllerVector(txn, node, bytes);
+  return peach_core_scene::stageControllerVector(txn, node, bytes);
+}
+
+void peach_uikit::presentPath(int slot, std::span<const uint8_t> payload) {
+  sk_sp<SkPicture> drawing;
+  pathPicture(payload, drawing);
+  peach::one::publishPicture(slot, drawing);
 }
 
 namespace peach_svg {

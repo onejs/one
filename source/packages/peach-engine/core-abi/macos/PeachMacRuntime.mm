@@ -497,6 +497,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     if (peach_core_set_leaf_measurer(_core, &leaves) != PEACH_OK) return nil;
     static const char* const arguments[] = {"one-mac", nullptr};
     if (setenv("BUN_JSC_useJIT", "false", 1) != 0) return nil;
+    // a login-wide BUN_OPTIONS meant for bun on the command line ends the app: the engine exits on a flag it cannot use.
+    unsetenv("BUN_OPTIONS");
     _context = peach::createBunContext(1, arguments);
     if (!_context) return nil;
     JSGlobalContextRetain(_context);

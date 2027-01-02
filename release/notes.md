@@ -1,32 +1,47 @@
 ## What's changed
 
-### Features
-
-- Let a locator check wait with timeoutMs #1867
-
 ### Fixes
 
-- Read locales and use SecureStore in headless iOS tests #1865 #1866
-- Keep the page still behind an Android sheet #1858
-- Stop inert Android scrollers from taking drags #1863
-- Draw all of a faded box on Android #1850
-- Move the iOS caret past a paste cut to maxLength #1864
-- Report a list's range when mounted rows come back into view #1862
-- Size a native popover to its content #1859
-- Open headless iOS sheets above the page and report their dismissal #1860 #1861
-- Name `wrangler dev` for a Cloudflare build and document a Content Security Policy #1857 #1856
-- Export `+spa` pages inside a `+ssg` layout #1855
+- Define SVGElement and NodeList, and search a rendered <html> #1873
+- Show a page pushed from a tab whose split is open
+- Keep a sidebar over the page when an edge swipe slides it in
+- Ship a pinned app's Android library without its debug data
+- Line a standalone Label's title up with its symbol as SwiftUI does
+- Recompile the callers of a changed `some` type in cached Swift builds
+- Show a React Navigation screen's large title
+- Validate mesh attributes before allocating GPU buffers
+- Open React Native apps on React Navigation 7 in the native host
+- Keep a list's grey ground in a full-height sheet
+- Load React Native's style table only for text with font variations
+- Use the app’s React Native installation for images and host imports
+- Forward React Native scroll view accessibility to the native host
+- Match the simulator's notification delegate so its controls compile
+- Update Linux control hit targets when the field resizes
+- End the light tracing loop when a ray's position is invalid
+- Draw the whole shadow of a Linux popover or toast #1813
+- Keep Linux fields and switches under what covers them #1834
+- Let `World` from `one/game` be used as a type #1870 by @YevheniiKotyrlo
+- Retain UTF-8 encoding for focus key events
 
 ### Performance
 
-- Keep one PostCSS process while one dev runs #1869 by @YevheniiKotyrlo
-
-### Docs
-
-- Say what One is for and that the web alone is enough #1178
+- Skip shadow casters beyond projected camera edges
+- Build light probe surveys without the scene's light textures
+- Compare scalar writes at float column precision
+- Check only boxes near a move for being in sight #1872 by @YevheniiKotyrlo
+- Keep Unicode shader boundaries compact in preview bundles
+- Check shader boundaries only at generated names
+- Build material pipeline requests once per lookup
+- Build no lamp shadow programs for a scene without one
+- Wake a deferred preview pose when its frame slot opens
+- Trim vertex uploads at the last referenced row
+- Skip directional shadows that cannot reach the camera
+- Keep React Native's style table out of the simulator's startup
+- Share programs between materials in an app run in the simulator
+- Validate animated CSS transforms without computing a style
 
 ### Contributors
 
 - @YevheniiKotyrlo
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.31.0...v3.32.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.32.0...v3.32.1

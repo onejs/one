@@ -139,6 +139,9 @@ export const skiaSourcesSha256 = (engine: string) => treeSha256(join(engine, 'sk
 // under is_canvaskit), so its edits keep their archives; its peach/ headers key them apart
 export const nativeSkiaSourcesSha256 = (engine: string) =>
   treeSha256(join(engine, 'skia'), 'modules/canvaskit/')
+// the web-only half of shared Skia files, which the guest's wasm Skia also compiles
+export const wasmSkiaSourcesSha256 = (engine: string) =>
+  treeSha256(join(engine, 'skia/modules/canvaskit/wasm'))
 export const directWebGpuSha256 = (engine: string) => {
   const hash = createHash('sha256')
   for (const path of [

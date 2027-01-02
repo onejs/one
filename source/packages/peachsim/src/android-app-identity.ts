@@ -1,7 +1,10 @@
 import { compileAndroidStringValue } from './android-string-value'
 import { parseXml, type XmlElement } from './android-xml'
-import type { AndroidPackageManifest } from './androidGradleContract'
-import type { AndroidManifestPermission, NativeAppIdentity } from './native-app-identity'
+import type {
+  AndroidManifestPermission,
+  AndroidPackageManifest,
+} from './androidGradleContract'
+import type { NativeAppIdentity } from './native-app-identity'
 
 function manifestAttributes(manifest: XmlElement) {
   const androidPrefix = Object.entries(manifest.attributes)

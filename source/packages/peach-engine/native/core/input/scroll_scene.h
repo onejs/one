@@ -50,6 +50,8 @@ enum ScrollConfigWord : size_t {
   kScrollSnapAlignment = 46,
   kScrollHasCollapseBand = 51,
   kScrollCollapseStart = 52,
+  // without a collapse band, the offset command opens a swiftui page at its bottom anchor
+  kScrollOpensAtEnd = kScrollCollapseStart,
   kScrollCollapseEnd = 53,
   kScrollSnapCount = 54,
   kScrollRefreshBaseTopInset = 55,
@@ -161,6 +163,12 @@ peach_node scrollContentNode(peach_node scroll);
 peach_node scroll_ancestor(peach_node node, bool local);
 peach_node setKeyboardScrollInset(peach_node previous, peach_node editor, double keyboardTop);
 void revealKeyboardEditor(peach_node editor, double keyboardTop);
+// a model layout reserves the keyboard's final place, so the page's own scroll finds where it will rest.
+// ending it leaves the presented offset where it was. returns the scroll view it holds
+peach_node beginKeyboardModel(peach_node scroll, peach_node editor, double finalTop);
+void endKeyboardModel(peach_node scroll);
+// how far the keyboard's slide takes a scroll view's content, nullopt when it has to be laid out on the way
+std::optional<double> keyboardTravel(peach_node scroll);
 void updateReactKeyboardScroll(int rootSlot, peach_node editor, double keyboardTop, bool settled);
 std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll, bool client);
 // uikit's adjustedContentInset as the controller resolved it: top, left, bottom, right

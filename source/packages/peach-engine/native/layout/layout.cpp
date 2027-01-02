@@ -4674,7 +4674,7 @@ bool ignoresKeyboard(int32_t slot) {
   return std::isfinite(ignored) && (static_cast<int>(ignored) & 2);
 }
 
-double swiftKeyboardInset(int32_t slot, double height) {
+double swiftKeyboardInset(int32_t slot, double height, double resting) {
   if (height <= 0 || !isSwiftKeyboardRoot(slot)) return 0;
   auto fn = peach_layout::controllerHooks().swiftKeyboardInset;
   if (!fn) return 0;
@@ -4683,7 +4683,7 @@ double swiftKeyboardInset(int32_t slot, double height) {
     const float bottom = gSwift.read(slot).padding.bottom;
     return ignoresKeyboard(slot) ? 0 : fn(slot, height, nullptr, std::isfinite(bottom) ? bottom : 0);
   }
-  return fn(slot, height, isSwiftKeyboardRoot, 0);
+  return fn(slot, height, isSwiftKeyboardRoot, resting);
 }
 
 peach_swift::Insets windowRootInsets(YGNodeRef node, double width, double height) {
@@ -4830,7 +4830,6 @@ void placeRoots() {
     const float width = YGNodeLayoutGetWidth(node);
     const float height = YGNodeLayoutGetHeight(node);
     bool unboundedHeight = false;
-    const double keyboardInset = swiftKeyboardInset(slot, height);
     if (YGNodeStyleGetPositionType(node) != YGPositionTypeAbsolute &&
         facebook::yoga::resolveRef(node)->getLayout().cachedLayout.heightSizingMode ==
             facebook::yoga::SizingMode::MaxContent) {
@@ -4853,6 +4852,7 @@ void placeRoots() {
         : peach_swift::Insets{reserved[0], reserved[2], reserved[1], reserved[3]};
     const auto safeBand = windowRoot ? insets
         : peach_swift::Insets{navBand[0], navBand[2], navBand[1], navBand[3]};
+    const double keyboardInset = swiftKeyboardInset(slot, height, insets.bottom);
     const SwiftRootInsets nextRoot{insets, safeBand};
     if (windowRoot || nextRoot != SwiftRootInsets{}) {
       auto [previous, inserted] = gSwiftRootInsets.try_emplace(slot, nextRoot);

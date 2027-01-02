@@ -221,31 +221,38 @@ private final class DirectNativeLabel: UIView {
     accessibilityTraits = titleLabel.text == nil ? .image : .staticText
   }
 
-  private func contentSizes(width: CGFloat) -> (icon: CGSize, gap: CGFloat, title: CGSize) {
+  private func contentFrames(width: CGFloat) -> (icon: CGRect, title: CGRect) {
     let icon = imageView.image?.size ?? .zero
     let gap: CGFloat = icon.width > 0 && titleLabel.text?.isEmpty == false ? 8 : 0
     let available = max(0, width - icon.width - gap)
     var title = titleLabel.text?.isEmpty == false && available > 0
       ? titleLabel.sizeThatFits(CGSize(width: available, height: .greatestFiniteMagnitude)) : .zero
     title.width = min(title.width, available)
-    return (icon, gap, title)
+    // a SwiftUI label sets its symbol and title on one baseline
+    var drop: CGFloat = 0
+    if gap > 0, let baseline = imageView.image?.baselineOffsetFromBottom {
+      let scale = traitCollection.displayScale
+      drop = icon.height - baseline - (titleLabel.font.ascender * scale).rounded() / scale
+    }
+    return (CGRect(origin: CGPoint(x: 0, y: max(0, -drop)), size: icon),
+            CGRect(origin: CGPoint(x: icon.width + gap, y: max(0, drop)), size: title))
   }
 
   func measure(width: CGFloat) -> CGSize {
-    let size = contentSizes(width: width)
-    return CGSize(width: size.icon.width + size.gap + size.title.width, height: max(size.title.height, size.icon.height))
+    let (icon, title) = contentFrames(width: width)
+    return CGSize(width: title.maxX, height: max(icon.maxY, title.maxY))
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let size = contentSizes(width: bounds.width)
+    let (icon, title) = contentFrames(width: bounds.width)
     let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-    imageView.frame = CGRect(x: rtl ? bounds.maxX - size.icon.width : bounds.minX,
-                             y: bounds.midY - size.icon.height / 2,
-                             width: size.icon.width, height: size.icon.height)
-    titleLabel.frame = CGRect(x: rtl ? bounds.minX : bounds.minX + size.icon.width + size.gap,
-                              y: bounds.midY - size.title.height / 2,
-                              width: size.title.width, height: size.title.height)
+    func place(_ frame: CGRect) -> CGRect {
+      CGRect(x: rtl ? bounds.maxX - frame.maxX : bounds.minX + frame.minX, y: bounds.minY + frame.minY,
+             width: frame.width, height: frame.height)
+    }
+    imageView.frame = place(icon)
+    titleLabel.frame = place(title)
   }
 }
 

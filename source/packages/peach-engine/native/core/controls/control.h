@@ -72,6 +72,8 @@ double displayTime();
 // the display tick reached while the current producer frame was preparing its transaction
 double transactionTime(double frameTime);
 bool stepping();
+// draws the controls and search fields a layout just sized, at this frame's clock
+void drawSized(peach_core* core);
 void requestFrame();
 enum class TintDimming { none, vibrant, plain };
 TintDimming tintDimming(peach_node node);

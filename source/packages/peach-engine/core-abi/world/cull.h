@@ -42,6 +42,13 @@ struct IndirectDraw {
 };
 
 using Matrix = std::array<float, 16>;
+using Frustum = std::array<std::array<float, 4>, 6>;
+
+struct ShadowReceivers {
+  ShadowReceivers(const Matrix& projection, float margin);
+  Frustum planes;
+  float margin;
+};
 
 wgpu::Buffer makeBuffer(const wgpu::Device& device, uint64_t size, wgpu::BufferUsage usage);
 wgpu::BindGroup makeBindGroup(const wgpu::Device& device, const wgpu::BindGroupLayout& layout,
@@ -61,7 +68,8 @@ class Culler {
   void patchCandidates(std::span<const Candidate> candidates, uint32_t first, uint32_t end);
   void order(std::span<const uint32_t> indices);
   void beginFrame(RenderPass pass, const Matrix& viewProjection,
-      std::span<const IndirectDraw> draws, float alpha, float mirrorHeight, uint32_t layers);
+      std::span<const IndirectDraw> draws, float alpha, float mirrorHeight,
+      uint32_t layers, const ShadowReceivers* receivers = nullptr);
   void prepareDirect(const Ticks&, const RenderSchema&, std::span<const Candidate>, float alpha);
   uint32_t count(RenderPass pass, uint32_t index) const { return views_[size_t(pass)].counts[index]; }
   void encode(const wgpu::CommandEncoder& encoder, uint32_t parity,

@@ -58,6 +58,8 @@ one build
 wrangler deploy
 ```
 
+To run the build on your machine, use `wrangler dev`. `one serve` runs only Bun, Node and Vercel builds.
+
 The build writes the Worker to `dist/server/server.mjs` and static assets to `dist/assets/`. Bind `dist/assets` as `ASSETS` in `wrangler.jsonc`:
 
 ```json fileName=wrangler.jsonc

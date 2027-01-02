@@ -85,6 +85,7 @@ public:
     double fBaseline = 0.0;
     // Zero indexed line number
     size_t fLineNumber = 0;
+    TextDirection fDirection = TextDirection::kLtr;
 
     // Mapping between text index ranges and the FontMetrics associated with
     // them. The first run will be keyed under start_index. The metrics here

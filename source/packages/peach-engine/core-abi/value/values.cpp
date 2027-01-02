@@ -105,8 +105,9 @@ class ClosureValuesHost final : public ClosureDomHost<ValuesHost> {
 #endif
   }
   void transformChannelsChanged(int slot) override { transformStyleChannelsChanged(core_, slot); }
-  void transformMotion(int slot, peach_motion_property property, std::optional<double> value) override {
+  bool transformMotion(int slot, peach_motion_property property, std::optional<double> value) override {
     transformStyleMotion(core_, slot, property, value);
+    return false;
   }
   bool isObserved(peach_value id) const override {
     const auto found = core_->jsObservedValues.find(id);

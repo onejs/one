@@ -1,3 +1,4 @@
+import { type AppleAlertResponse } from "../../../one-runtime/src/one/apple-alert.ios.js";
 export type AlertAction = {
     id: string;
     label: string;
@@ -15,13 +16,4 @@ export type AlertOptions = {
     actions?: readonly AlertAction[];
     input?: AlertInput;
 };
-type AlertResponse = readonly [
-    id: string,
-    value?: string | {
-        login: string;
-        password: string;
-    }
-];
-
-export declare function presentAlert({ title, message, actions, input, }: AlertOptions): Promise<AlertResponse>;
-export {};
+export declare function presentAlert({ title, message, actions, input, }: AlertOptions): Promise<AppleAlertResponse>;

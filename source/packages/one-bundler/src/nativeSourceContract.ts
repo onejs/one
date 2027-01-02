@@ -2438,6 +2438,7 @@ export function renderSwiftSourceGlue(
     // @main, if any, stays its default view, as on device
     ...(views.length > 0
       ? [
+          'import enum SwiftUICore.PeachTypedViews',
           '@_expose(wasm, "peach_register_views")',
           '@_cdecl("peach_register_views")',
           '@MainActor public func peach_register_views() {',

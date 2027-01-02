@@ -44,7 +44,8 @@ class WaylandTarget {
 
   bool open(GtkWidget* canvas, const WaylandGlobals& globals, const WaylandTarget* shared = nullptr);
   bool attach(peach_core* core, peach_surface surface) const;
-  bool resize(GtkWidget* canvas, int width, int height, double scale);
+  // `margin` is the room the surface has on each side of the canvas
+  bool resize(GtkWidget* canvas, int width, int height, double scale, int margin = 0);
   peach_status present(peach_core* core, peach_surface surface, double time, uint32_t content = 0,
                        bool reducedMotion = false);
   void skinRipple(peach_core* core, peach_surface surface, const char* source, double duration);

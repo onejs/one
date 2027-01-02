@@ -906,21 +906,23 @@ struct Renderer::EnvCache {
   if (boundSky_.Get() != skyView.Get() || boundProbes_.Get() != probeTexture.Get() ||
       boundVolume_.Get() != irradiance.Get() ||
       boundShadow_.Get() != shadow.bindings.Get()) {
-    const wgpu::BindGroupEntry entries[] = {
+    wgpu::BindGroupEntry entries[11] = {
       {.binding = 0, .textureView = shadow.view},
       {.binding = 1, .sampler = resources_.shadowSampler},
       {.binding = 2, .textureView = atlas_},
       {.binding = 3, .buffer = atlasTiles_},
       {.binding = 4, .buffer = environmentFrame_},
       {.binding = 5, .textureView = skyView},
-      {.binding = 6, .textureView = probeTexture},
       {.binding = 7, .sampler = environment.sampler},
-      {.binding = 8, .buffer = volumeFrame_},
-      {.binding = 9, .textureView = irradiance},
-      {.binding = 10, .textureView = distance},
     };
-    const wgpu::BindGroupDescriptor desc{.layout = environment.layout,
-        .entryCount = environment.volumes ? std::size(entries) : 8, .entries = entries};
+    size_t count = 7;
+    if (environment.emptyProbe) entries[count++] = {.binding = 6, .textureView = probeTexture};
+    if (environment.volumes) {
+      entries[count++] = {.binding = 8, .buffer = volumeFrame_};
+      entries[count++] = {.binding = 9, .textureView = irradiance};
+      entries[count++] = {.binding = 10, .textureView = distance};
+    }
+    const wgpu::BindGroupDescriptor desc{.layout = environment.layout, .entryCount = count, .entries = entries};
     environmentGroup_ = resources_.device.CreateBindGroup(&desc);
     boundSky_ = skyView;
     boundProbes_ = probeTexture;
@@ -1639,7 +1641,8 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
     auto at = computesScratch_.end();
     while (at != computesScratch_.begin() && (at - 1)->order > order) --at;
     computesScratch_.insert(at, {&*asset, order, row, slot, !every});
-    reads |= AnyKernel | (asset->depth ? KernelDepth : 0) | (asset->color ? KernelColor : 0);
+    reads |= AnyKernel | (asset->depth ? KernelDepth : 0) | (asset->color ? KernelColor : 0) |
+        (asset->lights ? KernelLights : 0);
   }
   return reads;
 }
@@ -2455,7 +2458,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
       effectsScratch_.insert(at, {&*asset, order, std::min(weight, 1.f),
           {scalar(params, row, 0), scalar(params, row, 1), scalar(params, row, 2), scalar(params, row, 3)}});
       uses |= (asset->depth ? EffectDepth : 0) | (asset->display ? EffectDisplay : 0) |
-          (asset->opaque ? EffectOpaque : 0);
+          (asset->opaque ? EffectOpaque : 0) | (asset->lights ? EffectLights : 0);
     }
   }
   return uses;
@@ -3910,8 +3913,10 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   }
 
   culler_.measure(eye, orthoHeight > 0.f ? -2.f / std::max(orthoHeight, orthoHeight * aspect) : std::abs(projMat.m[5]));
-  const auto beginCull = [&](RenderPass view, const Matrix& matrix, uint32_t layers) {
-    culler_.beginFrame(view, matrix, batches_.draws[size_t(view)], alpha, reflectionHeight, layers);
+  const auto beginCull = [&](RenderPass view, const Matrix& matrix, uint32_t layers,
+                             const ShadowReceivers* receivers = nullptr) {
+    culler_.beginFrame(view, matrix, batches_.draws[size_t(view)], alpha, reflectionHeight,
+        layers, receivers);
   };
   if (camera.layers == UINT32_MAX) {
     beginCull(RenderPass::Main, cameraFrame.projection, camera.layers);
@@ -3926,9 +3931,19 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   const bool reflection = reflectionScale > 0.f;
   if (reflection) beginCull(RenderPass::Reflection, cameraFrame.projection, reflectionLayers);
   if (renderSunShadows && sun) {
+    // cached maps and offscreen light readers can sample outside this camera.
+    std::optional<ShadowReceivers> receivers;
+    if (resources_.directDraws && !reflection && !fog && !sun->hasBounds && !shadow->owner &&
+        !(kernels & KernelLights) && !(effects & EffectLights)) {
+      // PCF samples the diagonal at 1.5 times softness. allow for bilinear taps and rounding.
+      constexpr float reach = 1.5f * std::numbers::sqrt2_v<float>;
+      const float margin = (std::abs(sun->bias) + std::abs(sun->normalBias) +
+          reach * std::abs(sun->softness) + 3) / sun->shadowSize;
+      receivers.emplace(toMatrix(viewProjMat), margin);
+    }
     for (uint32_t cascade = 0; cascade < sun->cascadeCount; ++cascade) {
       beginCull(RenderPass(size_t(RenderPass::NearShadow) + cascade), toMatrix(sun->cascadeMats[cascade]),
-          camera.layers & sun->casters);
+          camera.layers & sun->casters, receivers ? &*receivers : nullptr);
     }
   }
   if (dirtyTiles) beginCull(RenderPass::Atlas, Matrix{}, camera.layers);

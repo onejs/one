@@ -153,7 +153,7 @@ enum Param : uint8_t {
   kAspectRatioContentMode,  // 0 absent, 1 fit, 2 fill
   kDefaultListSectionMarginEdges,
   kDefaultListRowInsetEdges,
-  kPositionX,  // a .position point a geometry reader centers its child on; NaN unset
+  kPositionX,  // .position center in a geometry reader, .offset displacement in a single-child stack; NaN unset
   kPositionY,
   kZStackAlignX,
   kZStackAlignY,
@@ -214,6 +214,11 @@ struct Insets {
   double paddingBottom = 0;
   double paddingLeading = 0;
   double paddingTrailing = 0;
+  // how far each edge already sits outside the safe-area boundary, into the insets above
+  double pastTop = 0;
+  double pastLeading = 0;
+  double pastBottom = 0;
+  double pastTrailing = 0;
   bool operator==(const Insets&) const = default;
 };
 

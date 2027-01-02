@@ -301,6 +301,10 @@ function normalizeRepoPath(
       resolved = abs
     }
   }
+  return relativeRepoPath(realRoot, resolved)
+}
+
+function relativeRepoPath(realRoot: string, resolved: string) {
   const rel = relative(realRoot, resolved).replaceAll('\\', '/')
   if (!rel || rel.startsWith('../') || isAbsolute(rel)) return null
   return rel
@@ -1020,10 +1024,13 @@ export function writeRecordedHostCheck(
 
   const absentSet = new Set<string>()
   for (const rawAbsent of [...(recorded.absent ?? []), ...enclosing.absent]) {
-    const rel = normalizeRepoPath(realRoot, rawAbsent, dirRealpathCache)
-    if (rel && !existsSync(resolve(realRoot, rel))) {
-      absentSet.add(rel)
-    }
+    // perf: a missing import needs only one lookup. if a build produced it
+    // during the scan, the result no longer describes this checkout.
+    const abs = resolve(realRoot, rawAbsent)
+    const rel = relativeRepoPath(realRoot, abs)
+    if (!rel) continue
+    if (existsSync(abs)) return
+    absentSet.add(rel)
   }
 
   const record: RecordedStampRecord = {

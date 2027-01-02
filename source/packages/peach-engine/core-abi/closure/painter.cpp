@@ -51,6 +51,7 @@
 #include "../style/border_style.h"
 #include "../core/css.h"
 #include "../style/paint_style.h"
+#include "../style/shadow_style.h"
 #include "../style/text_style.h"
 #include "../style/transform_style.h"
 #include "../../native/core/style/style_entries.h"
@@ -267,7 +268,7 @@ struct SurfacePaint {
   struct Content {
     peach_node node;
     double revision = -1, bounds = -1;
-    int damage = -1, width = 0, height = 0;
+    int damage = -1, width = 0, height = 0, margin = 0;
     bool exclusionsChanged = false;
   };
   std::map<uint32_t, Content> contents;
@@ -3104,6 +3105,12 @@ peach_status painterFrame(peach_core* core, double time) {
       frame.childY = -geometry[peach_scene::kY];
     }
 #if defined(PEACH_CORE_GPU)
+    if (const auto content = painter.contents.find(backing); content != painter.contents.end() && content->second.margin) {
+      frame.childX += content->second.margin;
+      frame.childY += content->second.margin;
+      // damage is measured from the box, not from the room around it
+      frame.forceFull = true;
+    }
     if (painter.gpu) {
       const bool window = backing == peach_core_gpu::kScrollBacking;
       const auto* scroll = painter.scroll ? &*painter.scroll : nullptr;
@@ -3370,6 +3377,17 @@ peach_status painterFrame(peach_core* core, double time) {
         if (width > 0 && height > 0 &&
             peach_paint::retainedScrollViewport(root, slot, width, height, scale, parent != 1,
                                                followsHost, compositedScroll, *excludedSlots, viewport)) {
+          if (const int margin = parent == 1 ? 0 : painter.contents.at(parent).margin) {
+            const int pixels = std::lround(margin * scale);
+            viewport.x += pixels;
+            viewport.y += pixels;
+            if (auto& front = viewport.foreground) {
+              front->x += pixels;
+              front->y += pixels;
+              front->parentX += margin;
+              front->parentY += margin;
+            }
+          }
           const bool vertical = css ? (css->userAxes & 2) != 0
               : (core->table->integers(slot)[peach_scene::kFlags] & peach_scene::kVerticalScroll) != 0;
           constexpr int maxSide = 8192, maxBytes = 32 * 1024 * 1024;
@@ -3447,10 +3465,13 @@ peach_status painterFrame(peach_core* core, double time) {
   for (auto& [id, content] : painter.contents) {
     const int slot = slotOf(core, content.node);
     const auto* d = core->table->doubles(slot);
-    const int width = std::lround(d[peach_scene::kWidth] * core->active->device.scale);
-    const int height = std::lround(d[peach_scene::kHeight] * core->active->device.scale);
+    int width = std::lround(d[peach_scene::kWidth] * core->active->device.scale);
+    int height = std::lround(d[peach_scene::kHeight] * core->active->device.scale);
     content.exclusionsChanged |= readsExternalExclusions(slot);
     if (width <= 0 || height <= 0) continue;
+    const int room = 2 * std::lround(content.margin * core->active->device.scale);
+    width += room;
+    height += room;
     const bool sameTarget = !scrollExclusionChanged(id) && !content.exclusionsChanged &&
         content.width == width && content.height == height;
     const bool sameContents = content.revision == d[peach_scene::kSubGen] &&
@@ -3820,6 +3841,19 @@ void peach_core_gpu::trim(peach_core* core, peach_surface surface, bool full) {
   const SurfaceScope scope(core, surface);
   if (!scope) return;
   if (auto& gpu = surfacePaint(core).gpu) peach_core_gpu::trim(*gpu, full);
+}
+int peach_core_gpu::fitContentShadow(peach_core* core, peach_surface surface, uint32_t id) {
+  const SurfaceScope scope(core, surface);
+  if (!scope) return 0;
+  auto& contents = surfacePaint(core).contents;
+  const auto content = contents.find(id);
+  if (content == contents.end()) return 0;
+  double reach = 0;
+  for (const auto& shadow : shadowStyleBoxes(core->shadowStyles, core, slotOf(core, content->second.node)))
+    if (!shadow.inset)
+      reach = std::max(reach, std::max(std::abs(shadow.offsetX), std::abs(shadow.offsetY)) + shadow.blur + shadow.spread);
+  // a multiple of four stays on whole pixels at every quarter scale
+  return content->second.margin = int(std::ceil(reach / 4)) * 4;
 }
 #if !defined(__EMSCRIPTEN__)
 bool peach_core_gpu::presentContent(peach_core* core, peach_surface surface, uint32_t id,

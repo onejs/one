@@ -1,3 +1,8 @@
+import {
+  presentAppleAlert,
+  type AppleAlertResponse,
+} from '@one/runtime/one/apple-alert.ios'
+
 export type AlertAction = {
   id: string
   label: string
@@ -18,34 +23,14 @@ export type AlertOptions = {
   input?: AlertInput
 }
 
-type AlertResponse = readonly [
-  id: string,
-  value?: string | { login: string; password: string },
-]
-
-const active = new Map<number, (response: AlertResponse) => void>()
-let nextID = 0
-
-declare global {
-  function __peachCall(op: 'presentAppleAlert', request: number, options: string): boolean
-  var peachAppleAlertResult: (request: number, response: AlertResponse) => void
-}
-
-globalThis.peachAppleAlertResult = (request, response) => {
-  const finish = active.get(request)
-  active.delete(request)
-  finish?.(response)
-}
-
 export function presentAlert({
   title,
   message,
   actions,
   input,
-}: AlertOptions): Promise<AlertResponse> {
+}: AlertOptions): Promise<AppleAlertResponse> {
   return new Promise((resolve, reject) => {
-    const id = ++nextID
-    const options = JSON.stringify({
+    const options = {
       title,
       message,
       type: input?.kind,
@@ -55,11 +40,8 @@ export function presentAlert({
       cancelButtonKey: actions?.find(({ role }) => role === 'cancel')?.id,
       destructiveButtonKey: actions?.find(({ role }) => role === 'destructive')?.id,
       preferredButtonKey: actions?.find(({ preferred }) => preferred)?.id,
-    })
-    active.set(id, resolve)
-    if (!__peachCall('presentAppleAlert', id, options)) {
-      active.delete(id)
-      reject(new Error('The iOS alert has no presenting window'))
     }
+    if (!presentAppleAlert(options, resolve))
+      reject(new Error('The iOS alert has no presenting window'))
   })
 }

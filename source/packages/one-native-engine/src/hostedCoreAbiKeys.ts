@@ -37,6 +37,7 @@ export const HOSTED_PEACH_CORE_ABI_KEYS = [
   'native/style-viewport',
   'native/tags',
   'native/view',
+  'one/apple-alert.ios',
   'one/apple-app-services',
   'one/apple-lifecycle.ios',
   'one/apple-linking.ios',

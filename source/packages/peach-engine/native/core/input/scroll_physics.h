@@ -16,6 +16,9 @@ namespace peach::scroll {
 
 struct Range {
   double min = 0, max = 0;
+  bool draggingOutward(double offset, double delta) const {
+    return (delta > 0 && offset <= min) || (delta < 0 && offset >= max);
+  }
 };
 
 enum class Edge { none, start, end };
@@ -83,6 +86,19 @@ struct MomentumConfig {
   bool snap_to_start = true, snap_to_end = true;
   bool disable_interval_momentum = false, view_aligned_snap = false;
   std::optional<CollapseBand> collapse_band;
+};
+
+// a swift page that shrinks with the keyboard is laid out at its final height first, where the app places
+// it, then drawn still too tall to scroll that far. ios brings it there as it gets short enough, and keeps
+// a page that grows back at its end.
+struct ModelOffset {
+  struct Rest { double target, shown, end; };
+  std::optional<Rest> rest;
+  std::optional<Rest> growing;  // the final layout cut the page's offset to its new end
+  uint64_t grew = 0;            // the layout pass that did. only the pass after it draws that page
+  bool moved = false;  // the final layout placed the page
+  // the offset for a layout that found the page at `before` and left it at `offset`
+  double settle(double before, double offset, double max, double scale, bool final_layout, bool last, uint64_t pass = 0);
 };
 
 struct AndroidFling {

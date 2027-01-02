@@ -1,5 +1,7 @@
 import { observeDeviceMetrics } from '@one/runtime/native/style-viewport'
+import { presentAppleAlert } from '@one/runtime/one/apple-alert.ios'
 import { AppState as appleAppState } from '@one/runtime/one/apple-lifecycle.ios'
+import { appleLinkingIOS } from '@one/runtime/one/apple-linking.ios'
 import { IOS_DYNAMIC_TYPE_SCALES } from '@peach/globals/dynamic-type-scales'
 import RCTDeviceEventEmitter from 'react-native/Libraries/EventEmitter/RCTDeviceEventEmitter'
 import manifest from 'react-native/package.json'
@@ -61,6 +63,37 @@ const hostModules = {
         removeListeners() {},
       },
     }),
+  ...(process.env.VXRN_PLATFORM === 'ios' &&
+    !Object.keys(globalThis.nativeModuleProxy).includes('AlertManager') && {
+      AlertManager: {
+        alertWithArgs(
+          options: object,
+          finish: (
+            button: string,
+            value?: string | { login: string; password: string },
+          ) => void,
+        ) {
+          presentAppleAlert(options, (response) => finish(...response))
+        },
+      },
+    }),
+  ...(process.env.VXRN_PLATFORM === 'ios' &&
+    !Object.keys(globalThis.nativeModuleProxy).includes('LinkingManager') && {
+      LinkingManager: {
+        getInitialURL: appleLinkingIOS.initialURL,
+        openURL: appleLinkingIOS.open,
+        openSettings: appleLinkingIOS.openSettings,
+        // ios answers for the web and turns away a scheme the app has not declared
+        async canOpenURL(url: string) {
+          if (/^https?:/i.test(url)) return true
+          throw new Error(
+            `Unable to open URL: ${url}. Add ${url.split(':')[0]} to LSApplicationQueriesSchemes in your Info.plist.`,
+          )
+        },
+        addListener() {},
+        removeListeners() {},
+      },
+    }),
   ...(process.env.VXRN_PLATFORM === 'android' && {
     // react navigation asks for it on import; without its symbol view it falls back to images
     ReactNavigationMaterialSymbolModule: { isAvailable: () => false },
@@ -88,6 +121,8 @@ if (Object.hasOwn(hostModules, 'AppState') && process.env.VXRN_PLATFORM === 'ios
   appleAppState.subscribe((state) =>
     RCTDeviceEventEmitter.emit('appStateDidChange', { app_state: state }),
   )
+if (Object.hasOwn(hostModules, 'LinkingManager'))
+  appleLinkingIOS.subscribe((url) => RCTDeviceEventEmitter.emit('url', { url }))
 const linkedModule = Reflect.get(globalThis, '__turboModuleProxy')
 export const NativeModules = new Proxy(globalThis.nativeModuleProxy, {
   get(target, name) {
