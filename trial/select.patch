@@ -1,0 +1,501 @@
+diff --git a/packages/one-runtime/src/core/ios/native-core.ts b/packages/one-runtime/src/core/ios/native-core.ts
+index e71070cb..01e0ba9a 100644
+--- a/packages/one-runtime/src/core/ios/native-core.ts
++++ b/packages/one-runtime/src/core/ios/native-core.ts
+@@ -374,7 +374,7 @@ export function createDesktopCore(
+     {
+       supportsInput: supportsNativeInput,
+       configureInput: configureDesktopInput,
+-      ...(platform === 'macos' && { configureSelect: configureNativeSelect }),
++      configureSelect: configureNativeSelect,
+       clearDOMControl: clearNativeInput,
+       ...(platform !== 'windows' && {
+         configurePresentation: configureDesktopPresentation,
+diff --git a/packages/one-runtime/src/core/web/dom-select.ts b/packages/one-runtime/src/core/web/dom-select.ts
+index 8feb9ba5..2373306e 100644
+--- a/packages/one-runtime/src/core/web/dom-select.ts
++++ b/packages/one-runtime/src/core/web/dom-select.ts
+@@ -20,12 +20,12 @@ type Selection = {
+ 
+ const selections = new WeakMap<PeachInstance, Selection>()
+ 
+-function collectOptions(instance: PeachInstance, options: Option[]) {
++function collectOptions(instance: PeachInstance, options: Option[], hidden = false) {
+   for (const child of instance.mounted) {
+     const dom = child.dom
+     if (!dom) continue
+     if (dom.tag === 'optgroup') {
+-      collectOptions(child, options)
++      collectOptions(child, options, hidden || !!dom.props.hidden)
+     } else if (dom.tag === 'option') {
+       const text = domLabel(child)
+       options.push({
+@@ -35,7 +35,7 @@ function collectOptions(instance: PeachInstance, options: Option[]) {
+         value: String(dom.props.value ?? text),
+         disabled: domDisabled(child),
+         selected: !!dom.props.selected,
+-        hidden: !!dom.props.hidden,
++        hidden: hidden || !!dom.props.hidden,
+       })
+     }
+   }
+@@ -131,7 +131,10 @@ export function commitDOMSelect(instance: PeachInstance, dispatchChange: () => v
+   const options = optionsOf(instance)
+   const state = resolve(instance, options)
+   if (!core.configureSelect) return
+-  const shown = options.filter((option) => !option.hidden)
++  // a hidden option stays in the list, disabled, while it is the one the field shows
++  const shown = options
++    .filter((option) => !option.hidden || option.element === state.option)
++    .map((option) => ({ ...option, disabled: option.disabled || option.hidden }))
+   const spec: DOMSelectSpec = {
+     options: shown.map(({ key, label, disabled }) => ({ key, label, disabled })),
+     selection: state.option?.node.toString() ?? '',
+diff --git a/packages/peach-engine/core-abi/core/core.cpp b/packages/peach-engine/core-abi/core/core.cpp
+index b32cca09..4c38b025 100644
+--- a/packages/peach-engine/core-abi/core/core.cpp
++++ b/packages/peach-engine/core-abi/core/core.cpp
+@@ -4094,6 +4094,7 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
+   void setSingleLinePlaceholder(int slot) override { peach_layout::setSingleLinePlaceholder(slot); }
+   void setFieldsetPart(int slot, bool legend) override { peach_layout::setFieldsetPart(slot, legend); }
+   bool setCentersContent(int slot, bool centers) override { return peach_layout::setCentersContent(slot, centers); }
++  bool setUnseenContent(int slot, bool unseen) override { return peach_layout::setUnseenContent(slot, unseen); }
+   bool setOutsideMarker(int slot, bool outside) override { return peach_layout::setOutsideMarker(slot, outside); }
+   void setControlIntrinsicSize(int slot, float width, float height) override {
+     peach_layout::setIntrinsicSize(slot, width, height);
+diff --git a/packages/peach-engine/core-abi/windows/Controls.cpp b/packages/peach-engine/core-abi/windows/Controls.cpp
+index 1e373d69..e4a3f220 100644
+--- a/packages/peach-engine/core-abi/windows/Controls.cpp
++++ b/packages/peach-engine/core-abi/windows/Controls.cpp
+@@ -326,6 +326,26 @@ Controls::Element Controls::create(peach_node node, Control& control) {
+   }
+   if (control.kind == L"checkbox") return CheckBox();
+   if (control.kind == L"radio") return RadioButton();
++  if (control.kind == L"select") {
++    ComboBox select;
++    select.MinWidth(0);
++    select.MinHeight(0);
++    select.HorizontalAlignment(HorizontalAlignment::Stretch);
++    select.VerticalAlignment(VerticalAlignment::Stretch);
++    select.SelectionChanged([this, node](const auto& sender, const auto&) {
++      const auto found = controls_.find(node);
++      if (found == controls_.end() || found->second.updating) return;
++      auto& control = found->second;
++      const int index = sender.template as<ComboBox>().SelectedIndex();
++      if (index < 0 || index >= int(control.options.size()) || index == control.selected) return;
++      control.selected = index;
++      JsonObject event;
++      event.SetNamedValue(L"key", JsonValue::CreateStringValue(to_hstring(control.options[index].key)));
++      event.SetNamedValue(L"eventCount", JsonValue::CreateNumberValue(++control.eventCount));
++      send(node, "selectChange", event);
++    });
++    return select;
++  }
+   if (control.kind == L"toggle") {
+     ToggleSwitch toggle;
+     toggle.Toggled([this, node](const auto& sender, const auto&) {
+@@ -673,6 +693,34 @@ void Controls::checkable(peach_node node, const peach_container::DomCheckable& f
+   button.IsChecked(box_value(field.checked).as<winrt::Windows::Foundation::IReference<bool>>());
+ }
+ 
++void Controls::select(peach_node node, const peach_container::DomSelect& field) {
++  if (!field.mounted) return remove(node);
++  auto& control = mount(node, L"select").first;
++  const auto select = control.element.as<ComboBox>();
++  control.updating = true;
++  control.eventCount = uint32_t(field.acknowledged);
++  control.selected = -1;
++  std::vector<Option> options;
++  for (const auto& option : field.options) {
++    if (option.key == field.selection) control.selected = int(options.size());
++    options.push_back({std::string(option.key), std::string(option.label), option.disabled});
++  }
++  if (control.options != options) {
++    control.options = std::move(options);
++    select.Items().Clear();
++    for (const auto& option : control.options) {
++      ComboBoxItem item;
++      item.Content(box_value(to_hstring(option.label)));
++      item.IsEnabled(!option.disabled);
++      select.Items().Append(item);
++    }
++  }
++  select.SelectedIndex(control.selected);
++  select.IsEnabled(!field.disabled);
++  Automation::AutomationProperties::SetName(select, to_hstring(std::string(field.label)));
++  control.updating = false;
++}
++
+ void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
+   auto [control, created] = mount(node, kind);
+   struct Updating {
+@@ -1005,6 +1053,8 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
+     resourcesChanged |= applyResourceBrush(resources, {
+       L"TextControlForegroundPointerOver",
+       L"TextControlForegroundFocused",
++      L"ComboBoxForegroundFocused",
++      L"ComboBoxForegroundFocusedPressed",
+     }, style.color);
+   }
+   if (!previous || previous->placeholder != style.placeholder) {
+@@ -1058,7 +1108,10 @@ void Controls::layout(peach_core* core, peach_surface surface) {
+       removed.push_back(node);
+       continue;
+     }
+-    if (control.kind == L"text" || control.kind == L"password")
++    if (control.kind == L"select" && control.styleGeneration != generation)
++      control.element.FlowDirection(peach::desktop::computedCssValue(core, node, "direction") == "rtl"
++          ? FlowDirection::RightToLeft : FlowDirection::LeftToRight);
++    if (control.kind == L"text" || control.kind == L"password" || control.kind == L"select")
+       updateFieldStyle(core, node, control, generation);
+     if (control.geometry == next) continue;
+     control.geometry = next;
+@@ -1107,6 +1160,8 @@ void Controls::testInput(peach_node node, const std::optional<std::string>& valu
+     toggle.Toggle();
+   else if (auto selection = peer.GetPattern(PatternInterface::SelectionItem).try_as<Automation::Provider::ISelectionItemProvider>())
+     selection.Select();
++  else if (auto list = peer.GetPattern(PatternInterface::ExpandCollapse).try_as<Automation::Provider::IExpandCollapseProvider>())
++    list.Expand();
+   else throw std::runtime_error("the control does not support a tap");
+ }
+ 
+diff --git a/packages/peach-engine/core-abi/windows/Controls.h b/packages/peach-engine/core-abi/windows/Controls.h
+index 3de5feef..936af6f5 100644
+--- a/packages/peach-engine/core-abi/windows/Controls.h
++++ b/packages/peach-engine/core-abi/windows/Controls.h
+@@ -50,6 +50,12 @@ class Controls {
+     bool ready = false;
+   };
+ 
++  struct Option {
++    std::string key, label;
++    bool disabled;
++    bool operator==(const Option&) const = default;
++  };
++
+   struct Control {
+     winrt::hstring kind;
+     Element element{nullptr};
+@@ -70,6 +76,8 @@ class Controls {
+     std::string submitBehavior;
+     bool updating = false, composing = false, focused = false;
+     std::shared_ptr<WebPage> web;
++    std::vector<Option> options;
++    int selected = -1;
+   };
+ 
+  public:
+@@ -79,6 +87,7 @@ class Controls {
+ 
+   void configure(peach_node node, const winrt::hstring& kind, const JsonObject& props);
+   void checkable(peach_node node, const peach_container::DomCheckable& field);
++  void select(peach_node node, const peach_container::DomSelect& field);
+   void theme(ElementTheme theme);
+   winrt::Windows::Foundation::Size measure(peach_node node);
+   winrt::Windows::Foundation::Size switchSize();
+diff --git a/packages/peach-engine/core-abi/windows/Host.cpp b/packages/peach-engine/core-abi/windows/Host.cpp
+index 7706b1d8..9da5305c 100644
+--- a/packages/peach-engine/core-abi/windows/Host.cpp
++++ b/packages/peach-engine/core-abi/windows/Host.cpp
+@@ -956,6 +956,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
+       if (!reader) throw std::invalid_argument("invalid Windows container record");
+       if (const auto field = peach_container::readDomCheckable(*reader)) {
+         host->controls().checkable(node, *field);
++      } else if (const auto field = peach_container::readDomSelect(*reader)) {
++        host->controls().select(node, *field);
+       } else if (const auto iframe = peach_container::readIFrame(*reader)) {
+         JsonObject source, frame;
+         source.SetNamedValue(L"html", JsonValue::CreateStringValue(to_hstring(std::string(iframe->html))));
+diff --git a/packages/peach-engine/core-abi/windows/run.ts b/packages/peach-engine/core-abi/windows/run.ts
+index c270fa5b..59326735 100644
+--- a/packages/peach-engine/core-abi/windows/run.ts
++++ b/packages/peach-engine/core-abi/windows/run.ts
+@@ -137,6 +137,11 @@ host.onEvent((node, name, payload) => {
+       globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+       return
+     }
++    if (name === 'selectChange') {
++      const id = Number(node)
++      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'change', payload)
++      return
++    }
+     if (name === 'switchChange') {
+       const parsed: unknown = JSON.parse(payload)
+       if (
+diff --git a/packages/peach-engine/native/core/containers/desktop_record.h b/packages/peach-engine/native/core/containers/desktop_record.h
+index c4bd9750..68eb21de 100644
+--- a/packages/peach-engine/native/core/containers/desktop_record.h
++++ b/packages/peach-engine/native/core/containers/desktop_record.h
+@@ -2,6 +2,8 @@
+ 
+ #include "container_record.h"
+ 
++#include <vector>
++
+ namespace peach_container {
+ 
+ // packages/one-runtime/src/core/ios/dom-presentation.ts
+@@ -31,6 +33,35 @@ inline std::optional<DesktopPresentation> readDesktopPresentation(Reader& reader
+ }
+ 
+ // packages/one-runtime/src/core/native/dom-input.ts
++struct DomSelect {
++  struct Option {
++    std::string_view key, label;
++    bool disabled;
++  };
++  bool mounted, disabled;
++  std::string_view selection, label;
++  double acknowledged;
++  std::vector<Option> options;
++};
++
++inline std::optional<DomSelect> readDomSelect(Reader& reader) {
++  if (reader.kind() != kDomSelect) return std::nullopt;
++  DomSelect field{};
++  field.mounted = reader.flag();
++  if (field.mounted) {
++    field.selection = reader.stringOr("");
++    field.label = reader.stringOr("");
++    field.disabled = reader.flag();
++    field.acknowledged = reader.number();
++    const auto count = reader.count();
++    for (uint32_t index = 0; index < count && reader.ok(); ++index) {
++      const auto key = reader.stringOr(""), label = reader.stringOr("");
++      field.options.push_back({key, label, reader.flag()});
++    }
++  }
++  return reader.ok() ? std::optional(std::move(field)) : std::nullopt;
++}
++
+ struct DomCheckable {
+   bool mounted, radio, checked, disabled;
+   Color tint;
+diff --git a/packages/peach-engine/native/core/css/css_host.h b/packages/peach-engine/native/core/css/css_host.h
+index 6ff15bfd..359f450f 100644
+--- a/packages/peach-engine/native/core/css/css_host.h
++++ b/packages/peach-engine/native/core/css/css_host.h
+@@ -150,6 +150,7 @@ class CssHost : public DomTree {
+   virtual void setSingleLinePlaceholder(int slot) = 0;
+   virtual void setFieldsetPart(int slot, bool legend) = 0;
+   virtual bool setCentersContent(int slot, bool centers) = 0;
++  virtual bool setUnseenContent(int slot, bool unseen) = 0;
+   virtual bool setOutsideMarker(int slot, bool outside) = 0;
+   virtual void setControlIntrinsicSize(int slot, float width, float height) = 0;
+   virtual bool setInlineStaticPosition(int slot, bool enabled) = 0;
+diff --git a/packages/peach-engine/native/core/css/css_style.cpp b/packages/peach-engine/native/core/css/css_style.cpp
+index b0d9951f..df5956a0 100644
+--- a/packages/peach-engine/native/core/css/css_style.cpp
++++ b/packages/peach-engine/native/core/css/css_style.cpp
+@@ -1612,6 +1612,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
+       host.setFieldsetPart(node.slot, tag == "legend");
+     if (element->html && (tag == "button" || tag == "input"))
+       context.layout |= host.setCentersContent(node.slot, tag == "button" || style->document.isInputButton(*element));
++    if (element->html && tag == "select") context.layout |= host.setUnseenContent(node.slot, true);
+     const auto& text = after.text();
+     if (text.nativeDark || (before && before->text().nativeDark))
+       host.setNativeColorScheme(node.slot, text.nativeDark, text.followsColorSchemePreference());
+diff --git a/packages/peach-engine/native/core/style/cascade/computed_style.cpp b/packages/peach-engine/native/core/style/cascade/computed_style.cpp
+index 3cef2b24..da521455 100644
+--- a/packages/peach-engine/native/core/style/cascade/computed_style.cpp
++++ b/packages/peach-engine/native/core/style/cascade/computed_style.cpp
+@@ -432,7 +432,8 @@ std::string_view defaultDisplay(std::string_view tag, bool input) {
+   static constexpr std::string_view block[] = {
+     "address", "article", "aside", "blockquote", "body", "details", "dialog", "div", "dl", "dt", "dd",
+     "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+-    "header", "hgroup", "hr", "html", "main", "menu", "nav", "ol", "p", "pre", "section", "summary", "ul",
++    "header", "hgroup", "hr", "html", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre",
++    "section", "summary", "ul",
+   };
+   static constexpr std::pair<std::string_view, std::string_view> table[] = {
+     {"table", "table"}, {"tbody", "table-row-group"}, {"thead", "table-header-group"},
+@@ -442,7 +443,7 @@ std::string_view defaultDisplay(std::string_view tag, bool input) {
+   for (const auto& [name, display] : table)
+     if (tag == name) return display;
+   if (tag == "head" || tag == "style" || tag == "script" || tag == "template" ||
+-      tag == "option" || tag == "optgroup" || tag == "title" || tag == "source" ||
++      tag == "datalist" || tag == "title" || tag == "source" ||
+       tag == "link" || tag == "meta") return "none";
+   if (input || tag == "button" || tag == "textarea" || tag == "select" || tag == "progress") return "inline-block";
+   if (tag == "li") return "list-item";
+@@ -945,6 +946,18 @@ const std::vector<AuthoredValue>& browserSheet(std::string_view tag) {
+     {"#material-button #material-button-disabled", "font", "500 14px/20px system-ui"},
+     {"#material-button", "color", "-android-button-text"},
+     {"#material-button-disabled", "color", "-android-disabled-text"},
++    // applied after the page's own: unseen options that make a select as wide as the longest,
++    // with room for its arrow and insets
++    {"#option #optgroup", "visibility", "hidden"},
++    {"#option #optgroup", "position", "static"},
++    {"#option #optgroup", "height", "0"},
++    {"#option #optgroup", "min-height", "0"},
++    {"#option #optgroup", "margin", "0"},
++    {"#option #optgroup", "border-width", "0"},
++    {"#option #optgroup", "padding", "0"},
++    {"#option #optgroup", "overflow", "clip"},
++    {"#option", "padding", "0 44px 0 0"},
++    {"#option", "white-space", "nowrap"},
+   };
+   static const auto sheet = [] {
+     std::unordered_map<std::string_view, std::vector<AuthoredValue>> byTag;
+@@ -1107,6 +1120,9 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
+     }
+     break;
+   }
++  if (hints_.tag == "option" || hints_.tag == "optgroup")
++    for (const auto& rule : browserSheet(hints_.tag == "option" ? "#option" : "#optgroup"))
++      declarations.push_back({&rule, std::nullopt});
+   std::optional<AuthoredValue> svgColor;
+   if ((hints_.svgPresentationMask & (uint64_t(1) << kSvgColorBit)) &&
+       (inputs_.functions.attributeText || inputs_.functions.attribute)) {
+@@ -3591,7 +3607,8 @@ void Compute::finish() {
+     result.animatedMask = source(maskSource_, "mask");
+   }
+   if (hints_.uikitSwitch) keepSwitchSize();
+-  if (hints_.hidden || hints_.collapseWhitespace || inputType_ == "hidden" ||
++  // a select shows a hidden option while it is the chosen one
++  if ((hints_.hidden && hints_.tag != "option") || hints_.collapseWhitespace || inputType_ == "hidden" ||
+       (hints_.generated && !hints_.placeholder && !result.generatedContent))
+     setKeyword("display", "none");
+   result.containerType = containerType_;
+diff --git a/packages/peach-engine/native/core/style/cascade/document.cpp b/packages/peach-engine/native/core/style/cascade/document.cpp
+index 68262b8e..b39e5099 100644
+--- a/packages/peach-engine/native/core/style/cascade/document.cpp
++++ b/packages/peach-engine/native/core/style/cascade/document.cpp
+@@ -132,7 +132,12 @@ bool StyleDocument::isInputButton(const Element& element) const {
+   return cssEqual(type, "button") || cssEqual(type, "submit") || cssEqual(type, "reset");
+ }
+ 
++bool StyleDocument::isOption(const Element& element) const {
++  return element.html && element.generated == GeneratedPseudo::None && atoms_.text(element.tagKey) == "option";
++}
++
+ std::string_view StyleDocument::buttonLabel(const Element& element) const {
++  if (isOption(element)) return element.attribute(labelAttribute_).value_or(std::string_view{});
+   if (!isInputButton(element)) return {};
+   if (const auto value = element.attribute(valueAttribute_)) return *value;
+   const auto type = element.attribute(typeAttribute_).value_or(std::string_view{});
+@@ -701,7 +706,7 @@ void StyleDocument::mark(Slot slot, bool rematch) {
+   element.rematch |= rematch;
+   const bool generatedContent = hasGeneratedRules(GeneratedPseudo::Before) ||
+       hasGeneratedRules(GeneratedPseudo::After);
+-  const bool labelled = rematch && isInputButton(element);
++  const bool labelled = rematch && (isInputButton(element) || isOption(element));
+   if (rematch && element.generated == GeneratedPseudo::None &&
+       (generatedContent || labelled || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
+     const auto generated = generatedChildren(element.node);
+diff --git a/packages/peach-engine/native/core/style/cascade/document.h b/packages/peach-engine/native/core/style/cascade/document.h
+index 602f5f7f..64fc9ef8 100644
+--- a/packages/peach-engine/native/core/style/cascade/document.h
++++ b/packages/peach-engine/native/core/style/cascade/document.h
+@@ -208,6 +208,7 @@ public:
+   // an input button's label, which html draws from its value; empty elsewhere
+   std::string_view buttonLabel(const Element&) const;
+   bool isButton(const Element&) const;
++  bool isOption(const Element& element) const;
+   bool isInputButton(const Element&) const;
+   void retire(Node node);
+   void retireBatch(std::span<Node> nodes);
+@@ -481,6 +482,7 @@ private:
+   bool hasInheritedState_ = false;
+   uint64_t disabledRevision_ = 0;
+   const Atom typeAttribute_ = atoms_.intern("type");
++  const Atom labelAttribute_ = atoms_.intern("label");
+   const Atom editableAttribute_ = atoms_.intern("contenteditable");
+   // the elements below hold entries of all three, so these outlive them
+   AttributeValues attributeValues_;
+diff --git a/packages/peach-engine/native/layout/block_layout.cpp b/packages/peach-engine/native/layout/block_layout.cpp
+index 758736ad..b3664bff 100644
+--- a/packages/peach-engine/native/layout/block_layout.cpp
++++ b/packages/peach-engine/native/layout/block_layout.cpp
+@@ -981,6 +981,7 @@ class Layout {
+     // as in blink, a block that clips gives an inline-block around it the
+     // baseline at its bottom margin edge (css 2 10.8.1)
+     if (s.clips) laid.baseline = laid.height + m.bottom;
++    else if (s.unseenContent) laid.baseline = NAN;
+     laid.top.add(m.top);
+     laid.top.add(top);
+     laid.bottom.add(m.bottom);
+@@ -1045,7 +1046,7 @@ class Layout {
+       flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
+                    pending, waiting, baseline, nullptr, !s.clips);
+     return {width + extra, height + p.top + p.bottom + b.top + b.bottom, {}, {}, false,
+-            s.clips ? NAN : baseline};
++            s.clips || s.unseenContent ? NAN : baseline};
+   }
+ 
+   // adds an inline-level box and its descendants to a run. measuring gives
+diff --git a/packages/peach-engine/native/layout/block_layout.h b/packages/peach-engine/native/layout/block_layout.h
+index 7ef209c8..e783e19b 100644
+--- a/packages/peach-engine/native/layout/block_layout.h
++++ b/packages/peach-engine/native/layout/block_layout.h
+@@ -125,6 +125,7 @@ struct Style {
+   bool singleLinePlaceholder = false;
+   // a button centers its content in its height (html, button layout)
+   bool centersContent = false;
++  bool unseenContent = false;
+   // starts a block formatting context: overflow other than visible, display
+   // flow-root, which the root element of a web page has, or inline-block
+   bool independent = false;
+diff --git a/packages/peach-engine/native/layout/layout.cpp b/packages/peach-engine/native/layout/layout.cpp
+index 4f9302fd..f1b3b3ec 100644
+--- a/packages/peach-engine/native/layout/layout.cpp
++++ b/packages/peach-engine/native/layout/layout.cpp
+@@ -2774,6 +2774,7 @@ std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
+ std::unordered_set<int32_t> gOutsideMarkers;
+ std::unordered_set<int32_t> gSingleLinePlaceholders;
+ std::unordered_set<int32_t> gCenteredContents;
++std::unordered_set<int32_t> gUnseenContents;
+ std::unordered_set<int32_t> gLegends;
+ std::unordered_map<int32_t, float> gFieldsets;
+ uint32_t gBlockStamp = 0;
+@@ -2985,6 +2986,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
+     s.collapseVisibility = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_collapse;
+     s.singleLinePlaceholder = !gSingleLinePlaceholders.empty() && gSingleLinePlaceholders.contains(slot);
+     s.centersContent = !gCenteredContents.empty() && gCenteredContents.contains(slot);
++    s.unseenContent = !gUnseenContents.empty() && gUnseenContents.contains(slot);
+     const auto role = tableRole(block);
+     const bool hostLeaf = (gTextMeasures[slot].policy & (kMeasureText | peach_layout::kMeasureHost)) ==
+         peach_layout::kMeasureHost;
+@@ -3771,7 +3773,7 @@ void blockInsets(YGNodeConstRef node, double (&inset)[4]) {
+ 
+ float blockBaseline(YGNodeConstRef node, float width, float height) {
+   const int32_t slot = slotOf(node);
+-  if (isEmptyBlockLeaf(slot)) return height;
++  if (isEmptyBlockLeaf(slot) || gUnseenContents.contains(slot)) return height;
+   if (canRetainBlockSize(node)) retainedBlockMetrics(slot).baseline = true;
+   const MeasuringRoot measuring(slot);
+   double inset[4];
+@@ -5476,6 +5478,12 @@ bool setCentersContent(int32_t slot, bool centers) {
+   return changed;
+ }
+ 
++bool setUnseenContent(int32_t slot, bool unseen) {
++  const bool changed = unseen ? gUnseenContents.insert(slot).second : gUnseenContents.erase(slot) != 0;
++  if (changed) inlineContentChanged(slot);
++  return changed;
++}
++
+ InlineTransformChildren inlineTransformChildren(int32_t slot) {
+   if (YGNodeStyleGetDisplay(gNodes[slot]) == YGDisplayContents)
+     return InlineTransformChildren::Contents;
+@@ -5699,6 +5707,7 @@ void retireCssElement(int32_t slot) {
+   gOutsideMarkers.erase(slot);
+   gSingleLinePlaceholders.erase(slot);
+   gCenteredContents.erase(slot);
++  gUnseenContents.erase(slot);
+   gLegends.erase(slot);
+   gFieldsets.erase(slot);
+ }
+diff --git a/packages/peach-engine/native/layout/layout.h b/packages/peach-engine/native/layout/layout.h
+index 622cf33c..19abe995 100644
+--- a/packages/peach-engine/native/layout/layout.h
++++ b/packages/peach-engine/native/layout/layout.h
+@@ -171,6 +171,8 @@ bool setInlineStaticPosition(int32_t slot, bool enabled);
+ void setSingleLinePlaceholder(int32_t slot);
+ void setFieldsetPart(int32_t slot, bool legend);
+ bool setCentersContent(int32_t slot, bool centers);
++// the content gives the box its width but no baseline, as a select's options do
++bool setUnseenContent(int32_t slot, bool unseen);
+ bool setFixedContainingBlock(int32_t slot, bool establishes);
+ void setSizeContainment(int32_t slot, uint8_t axes);
+ void setIntrinsicSize(int32_t slot, float width, float height);
