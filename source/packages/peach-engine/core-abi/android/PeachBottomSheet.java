@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
@@ -34,11 +35,11 @@ final class PeachBottomSheet extends FrameLayout {
   private int previousWidth;
   private int previousHeight;
 
-  final FrameLayout content;
+  final OneNativeBackdropGroup content;
 
   PeachBottomSheet(PeachActivity activity, Context context, long inputRoot, BiConsumer<String, String> emit) {
     super(context);
-    content = new FrameLayout(context);
+    content = new OneNativeBackdropGroup(context);
     this.activity = activity;
     this.emit = emit;
     this.inputRoot = inputRoot;

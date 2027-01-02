@@ -53,6 +53,8 @@ import androidx.collection.MutableLongObjectMap;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
 import com.google.android.material.button.MaterialButton;
+import dev.onejs.onenative.OneNativeBackdrop;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -268,7 +270,7 @@ public final class PeachMount {
     }
   }
 
-  private static final class Box extends dev.onejs.onenative.OneNativeBackdropGroup implements PeachBackground.Content {
+  private static final class Box extends OneNativeBackdropGroup implements PeachBackground.Content {
     final PeachContentClip clip = new PeachContentClip(this);
 
     Box(Context context) { super(context); }
@@ -287,7 +289,7 @@ public final class PeachMount {
 
   // these place their children by their margins alone, so one that keeps its size moves with no layout pass
   private static boolean placesByMargins(FrameLayout container) {
-    return container instanceof Box || (container != null && container.getClass() == FrameLayout.class);
+    return container instanceof Box || (container != null && container.getClass() == OneNativeBackdropGroup.class);
   }
 
   // what these draw follows their size alone
@@ -296,11 +298,11 @@ public final class PeachMount {
         || view instanceof PeachText.InlineLabel || view instanceof PeachText.ParagraphLabel;
   }
 
-  static final class ScrollMarker extends FrameLayout {
+  static final class ScrollMarker extends OneNativeBackdropGroup {
     ScrollMarker(Context context) { super(context); }
   }
 
-  private static final class GPUCanvasHost extends FrameLayout {
+  private static final class GPUCanvasHost extends OneNativeBackdropGroup {
     final PeachTextureView surface;
     private final LongSupplier core;
     private final long node;
@@ -410,7 +412,7 @@ public final class PeachMount {
     abstract void configure(KotlinSourceProps props);
     abstract void dispose();
     // the frame layout that holds react children over the native view
-    FrameLayout childContainer() { return null; }
+    OneNativeBackdropGroup childContainer() { return null; }
     // a view group places react children itself, sometimes in another window
     boolean placesChildren() { return false; }
     void placeChild(View child, int index) {}
@@ -533,14 +535,14 @@ public final class PeachMount {
     }
   }
 
-  static final class ReservedRegionsView extends FrameLayout {
-    final FrameLayout content;
+  static final class ReservedRegionsView extends OneNativeBackdropGroup {
+    final OneNativeBackdropGroup content;
     final Runnable dispose;
 
     ReservedRegionsView(View provider, Runnable dispose) {
       super(provider.getContext());
       this.dispose = dispose;
-      content = new FrameLayout(getContext());
+      content = new OneNativeBackdropGroup(getContext());
       setClipChildren(false);
       addView(provider, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
       addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -548,16 +550,16 @@ public final class PeachMount {
   }
 
   static final class EffectView {
-    final FrameLayout view;
+    final OneNativeBackdropGroup view;
     final Consumer<byte[]> update;
     // runs after each mount lays out the effect's children
     final Runnable mounted;
 
-    EffectView(FrameLayout view, Consumer<byte[]> update) {
+    EffectView(OneNativeBackdropGroup view, Consumer<byte[]> update) {
       this(view, update, () -> {});
     }
 
-    EffectView(FrameLayout view, Consumer<byte[]> update, Runnable mounted) {
+    EffectView(OneNativeBackdropGroup view, Consumer<byte[]> update, Runnable mounted) {
       this.view = view;
       this.update = update;
       this.mounted = mounted;
@@ -583,7 +585,7 @@ public final class PeachMount {
     double backgroundWidth, backgroundHeight;
     float blurSigma;
     PeachBackground background;
-    dev.onejs.onenative.OneNativeBackdrop backdrop;
+    OneNativeBackdrop backdrop;
     ViewFeedback systemButton;
     int systemButtonRevision;
     int scrollShift, appliedScrollShift;
@@ -599,7 +601,8 @@ public final class PeachMount {
     long scrollSampleTime;
     int scrollSampleX, scrollSampleY;
     int scrollMountTravelX, scrollMountTravelY;
-    final FrameLayout children;
+    // a blur in a group of One's is kept, so whatever holds a page's elements is one
+    final OneNativeBackdropGroup children;
     final EffectView effect;
     int revision;
     int interfaceStyle;
@@ -626,11 +629,11 @@ public final class PeachMount {
           || (sideways != null && ((PlainScroll) sideways).motion().coasting));
     }
 
-    Node(View view, FrameLayout children) {
+    Node(View view, OneNativeBackdropGroup children) {
       this(view, children, null);
     }
 
-    Node(View view, FrameLayout children, EffectView effect) {
+    Node(View view, OneNativeBackdropGroup children, EffectView effect) {
       this.view = view;
       this.children = children;
       this.effect = effect;
@@ -1322,7 +1325,7 @@ public final class PeachMount {
         ViewGroup nativeScroll = cssScroll != 0 ? null : activity.createNativeScrollView(context, handle, horizontal);
         if (nativeScroll != null) {
           // peach dispatches js touches at the root while the native scroll view intercepts.
-          FrameLayout touchContent = new FrameLayout(context) {
+          OneNativeBackdropGroup touchContent = new OneNativeBackdropGroup(context) {
             @Override public boolean onTouchEvent(MotionEvent event) { return true; }
           };
           nativeScroll.addView(touchContent, new FrameLayout.LayoutParams(
@@ -1332,7 +1335,7 @@ public final class PeachMount {
           if (options != null) applyScrollOptions((NativeScrollView) nativeScroll, options);
           return new Node(nativeScroll, touchContent);
         }
-        FrameLayout content = cssScroll != 0 ? new PeachScrollContent(context) : new FrameLayout(context);
+        OneNativeBackdropGroup content = cssScroll != 0 ? new PeachScrollContent(context) : new OneNativeBackdropGroup(context);
         class Horizontal extends HorizontalScrollView implements PlainScroll {
           final PlainScrollDrag drag = new PlainScrollDrag(handle, true, cssScroll != 0);
           @Override public PlainScrollDrag motion() { return drag; }
@@ -2969,6 +2972,8 @@ public final class PeachMount {
       faded = new RectF((float) Math.floor(ink[0] * metrics.density) - 1, (float) Math.floor(ink[1] * metrics.density) - 1,
           (float) Math.ceil(ink[2] * metrics.density) + 1, (float) Math.ceil(ink[3] * metrics.density) + 1);
     view.setAlpha(faded == null ? opacity : 1);
+    if (view instanceof OneNativeBackdropGroup)
+      ((OneNativeBackdropGroup) view).fadedAway = faded != null && opacity <= 0;
     boolean styledBackground = faded != null || radii != null || backgroundRevision != 0
         || (outlineWidth > 0 && Color.alpha(outlineColor) > 0);
     if (publishedDensity != metrics.density) node.background = null;
@@ -2996,7 +3001,7 @@ public final class PeachMount {
       node.backgroundHeight = height;
     }
     if (node.background != null && node.background.backdropEffect != null) {
-      if (node.backdrop == null) node.backdrop = new dev.onejs.onenative.OneNativeBackdrop(view);
+      if (node.backdrop == null) node.backdrop = new OneNativeBackdrop(view);
       node.backdrop.setEffect(node.background.backdropEffect);
       node.background.backdrop = node.backdrop;
     } else if (node.backdrop != null) {

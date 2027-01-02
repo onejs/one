@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.tabs.TabLayout;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -296,13 +297,13 @@ final class PeachTabs extends FrameLayout {
   private boolean imeCoversBar;
   private int barHeight;
 
-  final FrameLayout content;
+  final OneNativeBackdropGroup content;
 
   PeachTabs(Context context, Runnable takeTouch, PeachImageLoader images,
       LongFunction<View> mountedView, PeachText.TypefaceResolver typefaces, BiConsumer<String, String> emit) {
     super(context);
     this.typefaces = typefaces;
-    content = new FrameLayout(context);
+    content = new OneNativeBackdropGroup(context);
     addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     this.images = images;
     this.emit = emit;

@@ -8,9 +8,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.os.Build
 import android.view.View
-import android.widget.FrameLayout
 
-class OneNativeMaskView(context: Context) : FrameLayout(context) {
+internal class OneNativeMaskView(context: Context) : OneNativeBackdropGroup(context) {
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     // fabric owns mask and content bounds, including flattened descendants.

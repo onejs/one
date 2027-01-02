@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.widget.FrameLayout;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 import java.util.function.BiConsumer;
 
 abstract class PeachDOMPresentation extends FrameLayout {
@@ -65,7 +66,7 @@ abstract class PeachDOMPresentation extends FrameLayout {
   }
 
   final PeachActivity activity;
-  final FrameLayout content;
+  final OneNativeBackdropGroup content;
   private final BiConsumer<String, String> emit;
 
   PeachDOMPresentation(PeachActivity activity, Context context, long inputRoot, BiConsumer<String, String> emit) {
