@@ -35,7 +35,7 @@ struct Typography {
     std::optional<peach_paragraph_program::Color> backgroundColor;
     double backgroundRadius = 0, backgroundPadding = 0;
 
-    bool swiftUIText = false, uikitLabel = false, coreTextLine = false, composeText = false,
+    bool swiftUIText = false, exactLineHeight = false, uikitLabel = false, coreTextLine = false, composeText = false,
          androidTextView = false, caseSensitiveForms = false, textKitLeadingAbove = false,
          uikitLabelCenteredShrink = false, fieldLine = false, textKitCodeBackground = false;
     std::optional<double> lineAscent, lineLeading, minimumScaleFactor, hyphenationFactor;

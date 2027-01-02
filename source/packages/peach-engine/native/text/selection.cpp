@@ -23,6 +23,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 
 extern "C" uintptr_t peach_scene_slots_lanes(int);
 extern "C" const double* peach_paint_selection_record(uint64_t node);
@@ -44,7 +45,12 @@ bool peach_text_input::prepareSelectionGeometry(uint64_t node) {
 #endif
 namespace {
 namespace para = skia::textlayout;
-struct Rect { double x, y, width, height; };
+struct Rect {
+  double x, y, width, height;
+  bool rtl = false;
+  double leading() const { return rtl ? x + width : x; }
+  double trailing() const { return rtl ? x : x + width; }
+};
 struct Range { int slot, start, end, depth; };
 std::u16string text;
 std::vector<double> options(30), output;
@@ -120,8 +126,8 @@ const double* prepare(uint64_t node) {
   style.x = inlineField ? 0 : value(slot, peach_scene::kX);
   style.textStyle(t);
   style.input = fieldOwner >= 0;
-  const auto* field = peach_paint::styleFacts(slot).key(peach_paint::paintField("_fieldLine"));
-  style.field = field && field->value.truthy();
+  // the record spans a single-line field without marking it a text view
+  style.field = record[33] > 0 && !record[34];
   style.placeholder = facts.flags & peach_paint::kNodePlaceholder;
   style.readonly = record[12];
   style.hidden = facts.flags & peach_paint::kNodeSelectionHidden;
@@ -143,14 +149,47 @@ struct Paragraph {
     ordinary()->getLineMetrics(result);
     return result;
   }
-  std::vector<Rect> rects(int start, int end) const {
+  std::optional<para::LineMetrics> lineAt(int pos) const {
+    if (attributed) {
+      for (const auto& line : record()->lines())
+        if (line.fStartIndex <= size_t(pos) && size_t(pos) < line.fEndIncludingNewline) return line;
+      return {};
+    }
+    para::LineMetrics line;
+    if (!ordinary()->getLineMetricsAt(ordinary()->getLineNumberAtUTF16Offset(pos), &line)) return {};
+    return line;
+  }
+  // a text view highlights each line a selection goes on from to the edge its paragraph ends at (RAN, iOS 27.0)
+  void fillLines(std::vector<Rect>& rects, int start, int end) const {
+    const double width = options[14];
+    if (!(width > 0) || !std::isfinite(width)) return;
+    const auto all = lines();
+    for (size_t i = 0; i + 1 < all.size() && size_t(end) > all[i + 1].fStartIndex; ++i) {
+      const auto& line = all[i];
+      if (line.fEndIncludingNewline <= size_t(start)) continue;
+      double y = std::round((line.fBaseline - line.fAscent) * options[11]) / options[11] - options[15];
+      const bool rtl = line.fDirection == para::TextDirection::kRtl;
+      double edge = rtl ? width : 0;
+      // its letters round to their own top, and one line keeps one top
+      const double middle = line.fHeight / 2;
+      for (const auto& rect : rects) {
+        if (std::abs(rect.y - y) >= middle) continue;
+        edge = rtl ? std::min(edge, rect.x) : std::max(edge, rect.x + rect.width);
+        y = rect.y;
+      }
+      const double left = rtl ? 0 : edge, right = rtl ? edge : width;
+      if (right > left) rects.push_back({left, y, right - left, options[6], rtl});
+    }
+    std::stable_sort(rects.begin(), rects.end(), [](const Rect& a, const Rect& b) { return a.y < b.y; });
+  }
+  std::vector<Rect> rects(int start, int end, bool fills = false) const {
     if (!pointer) return {};
     start = std::max(0, start);
     end = std::max(start, end);
     std::vector<Rect> result;
     const auto metrics = options[0] ? lines() : std::vector<para::LineMetrics>{};
     size_t index = 0;
-    auto append = [&](double left, double top, double right, double bottom) {
+    auto append = [&](double left, double top, double right, double bottom, para::TextDirection direction) {
       const double clamped = options[15] > 0
           ? std::round(top * options[11]) / options[11] - options[15] : std::max(0.0, top);
       while (index + 1 < metrics.size() && top >= metrics[index + 1].fBaseline - metrics[index + 1].fAscent) ++index;
@@ -158,16 +197,18 @@ struct Paragraph {
           options[0] ? index * options[1] + (index > 0 ? options[2] : 0) : clamped,
           right - left,
           options[6] > 0 ? options[6]
-          : options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped});
+          : options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped,
+          direction == para::TextDirection::kRtl});
     };
     const auto heightStyle = options[15] > 0 ? para::RectHeightStyle::kMax : para::RectHeightStyle::kTight;
     if (attributed) {
       for (const auto& r : record()->rects(start, end, heightStyle, para::RectWidthStyle::kTight))
-        append(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right), static_cast<float>(r.bottom));
+        append(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right), static_cast<float>(r.bottom), r.direction);
     } else {
       for (const auto& r : ordinary()->getRectsForRange(start, end, heightStyle, para::RectWidthStyle::kTight))
-        append(r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom());
+        append(r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom(), r.direction);
     }
+    if (fills && options[15] > 0) fillLines(result, start, end);
     // a text view's spans are taller than its lines, so each line starts where the last one ended.
     if (options[15] > 0 && result.size() > 1) {
       double lineY = result.front().y;
@@ -188,6 +229,13 @@ struct Paragraph {
         lineBottom = std::max(lineBottom, result[i].y + result[i].height);
       }
     }
+    // filled lines touch, so an edge between two pixels would show as a seam
+    if (fills && options[15] > 0)
+      for (auto& rect : result) {
+        const double bottom = std::round((rect.y + rect.height) * options[11]) / options[11];
+        rect.y = std::round(rect.y * options[11]) / options[11];
+        rect.height = bottom - rect.y;
+      }
     return result;
   }
   std::vector<Rect> graphemeRects(int index, bool previous) const {
@@ -212,12 +260,20 @@ void handles(const Paragraph& paragraph, int start, int end) {
   const auto last = paragraph.graphemeRects(std::max(start, end), true);
   if (!first.empty()) {
     const auto& r = first.front();
-    output[0] = 1; output[1] = r.x + (ios ? 1 : 0);
+    output[0] = 1; output[1] = r.leading() + (ios ? 1 : 0);
     output[2] = readonly || ios ? r.y - offset + (ios && !span ? -2.0 / 3 : 0) : r.y + r.height + offset;
   }
   if (!last.empty()) {
     const auto& r = last.back();
-    output[3] = 1; output[4] = r.x + r.width;
+    output[3] = 1; output[4] = r.trailing();
+    // a selection that starts in right-to-left text ends at the left of its last line (RAN, iOS 27.0)
+    const int from = std::min(start, end), to = std::max(start, end);
+    const auto begins = ios ? paragraph.lineAt(from) : std::nullopt;
+    if (begins && begins->fDirection == para::TextDirection::kRtl) {
+      const auto ends = paragraph.lineAt(to - 1);
+      for (const auto& rect : paragraph.rects(ends ? std::max(from, static_cast<int>(ends->fStartIndex)) : from, to))
+        output[4] = std::min(output[4], rect.x);
+    }
     output[5] = r.y + r.height + offset + (ios && !span ? 4.0 / 3 : 0);
   }
 }
@@ -239,6 +295,40 @@ int hitHandle(double x, double y) {
   }
   return 0;
 }
+// a caret keeps to the letter beside it that reads the paragraph's way, and starts a line at the edge the
+// paragraph starts from (RAN, iOS 27.0)
+double caretX(const Paragraph& paragraph, int pos, const Rect& beside) {
+  if (pos >= static_cast<int>(text.size())) return beside.trailing();
+  const auto line = paragraph.lineAt(pos);
+  if (!line) return beside.leading();
+  const bool rtl = line->fDirection == para::TextDirection::kRtl;
+  if (beside.rtl == rtl) return beside.leading();
+  if (static_cast<size_t>(pos) == line->fStartIndex) return line->fLeft + (rtl ? line->fWidth : 0);
+  const auto before = paragraph.graphemeRects(pos, true);
+  return !before.empty() && before.back().rtl == rtl ? before.back().trailing() : beside.leading();
+}
+// where the letters of a line read both ways, a tap goes to the nearest caret
+std::optional<int> nearestCaret(const Paragraph& paragraph, int pos, double x) {
+  const auto line = paragraph.lineAt(pos);
+  if (!line) return {};
+  const int start = static_cast<int>(line->fStartIndex);
+  const int end = std::min(static_cast<int>(line->fEndIndex), static_cast<int>(text.size()));
+  const auto rects = paragraph.rects(start, end);
+  const bool rtl = line->fDirection == para::TextDirection::kRtl;
+  if (std::none_of(rects.begin(), rects.end(), [&](const Rect& rect) { return rect.rtl != rtl; })) return {};
+  int nearest = pos;
+  double distance = INFINITY;
+  for (int at = start; at <= end;) {
+    const auto beside = paragraph.graphemeRects(at, at == end);
+    if (!beside.empty()) {
+      const double caret = at == end ? beside.back().trailing() : caretX(paragraph, at, beside.front());
+      if (std::abs(caret - x) < distance) { distance = std::abs(caret - x); nearest = at; }
+    }
+    if (at == end) break;
+    at = std::max(at + 1, grapheme(at).second);
+  }
+  return nearest;
+}
 void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
   const int length = static_cast<int>(text.size());
   pos = std::clamp(pos, 0, length);
@@ -258,7 +348,7 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
     const auto rects = paragraph.graphemeRects(pos, pos == length);
     if (rects.empty()) { output = {0}; return; }
     const auto& r = pos < length ? rects.front() : rects.back();
-    x = r.x + (pos < length ? 0 : r.width); top = r.y; height = r.height;
+    x = caretX(paragraph, pos, r); top = r.y; height = r.height;
     if (pos == length && pos > 0 && text[pos - 1] == u'\n') {
       const size_t at = static_cast<size_t>(pos);
       const auto lines = paragraph.lines();
@@ -419,14 +509,18 @@ EMSCRIPTEN_KEEPALIVE const double* peach_selection_query(uint64_t node,
   const double* record = prepare(node);
   if (!record) return output.data();
   const Paragraph paragraph{static_cast<uintptr_t>(record[0]), record[1] != 0};
-  if (operation == 0) rectOutput(paragraph.rects(std::min(start, end), std::max(start, end)));
+  if (operation == 0) rectOutput(paragraph.rects(std::min(start, end), std::max(start, end), x != 0));
   else if (operation == 1 || operation == 2) rectOutput(paragraph.graphemeRects(start, operation == 2));
   else if (operation == 3) {
     if (!paragraph.pointer || !std::isfinite(x) || !std::isfinite(y)) { output = {0}; return output.data(); }
     const int pos = paragraph.attributed ? paragraph.record()->position(x, y).position : paragraph.ordinary()->getGlyphPositionAtCoordinate(x, y).position;
+    if (const auto nearest = text.empty() ? std::nullopt : nearestCaret(paragraph, std::min<int>(pos, text.size() - 1), x)) {
+      output = {static_cast<double>(*nearest)};
+      return output.data();
+    }
     const auto [first, last] = grapheme(pos);
     const auto rects = paragraph.rects(first, last);
-    output = {static_cast<double>(pos <= first || pos >= last ? pos : rects.empty() || x < rects.front().x + rects.front().width / 2 ? first : last)};
+    output = {static_cast<double>(pos <= first || pos >= last ? pos : rects.empty() || (x < rects.front().x + rects.front().width / 2) != rects.front().rtl ? first : last)};
   } else if (operation == 4 || operation == 5) {
     const auto& facts = peach_paint::nodeFacts(static_cast<uint32_t>(node));
     const auto clampIndex = [](double value) {

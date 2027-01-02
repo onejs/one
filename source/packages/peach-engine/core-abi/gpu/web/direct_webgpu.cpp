@@ -1022,15 +1022,20 @@ Ref renderPipeline(const WGPURenderPipelineDescriptor& source) {
 }  // namespace
 
 extern "C" void peach_webgpu_bootstrap() {
-#define CACHE(index, key, object) \
-  if (__builtin_wasm_table_grow(values, bootstrapValue(key, sizeof(key) - 1, object), 1) != \
-      int(index)) __builtin_trap();
-#define CACHE_OBJECT(name) CACHE(Value::name, #name, true)
-#define CACHE_KEY(name) CACHE(uint32_t(Value::count) + uint32_t(Key::name), #name, false)
-#define CACHE_TABLE(name, key) CACHE(Value::name, key, true)
-  DIRECT_OBJECTS(CACHE_OBJECT)
-  DIRECT_ENUMS(CACHE_TABLE)
-  DIRECT_KEYS(CACHE_KEY)
+  // perf: iterate packed names to shrink the WebGPU startup code in world.wasm.
+#define NAME(name) #name "\0"
+#define TABLE(name, key) key "\0"
+  static constexpr char names[] = DIRECT_OBJECTS(NAME) DIRECT_ENUMS(TABLE) DIRECT_KEYS(NAME);
+#undef TABLE
+#undef NAME
+  uint32_t index = 0;
+  for (const char* key = names; *key; ++index) {
+    const size_t length = std::strlen(key);
+    const bool object = index < uint32_t(Value::count);
+    if (__builtin_wasm_table_grow(values, bootstrapValue(key, length, object), 1) != int(index))
+      __builtin_trap();
+    key += length + 1;
+  }
   heapPages = __builtin_wasm_memory_size(0);
   for (uint32_t index = 0; index < maxColorAttachments; ++index) {
     attachmentEntries[index] = retain<void*>(getIndex(value(Value::attachments), index));
@@ -1038,10 +1043,6 @@ extern "C" void peach_webgpu_bootstrap() {
   }
   for (uint32_t count = 0; count <= maxColorAttachments; ++count)
     colorLists[count] = retain<void*>(getIndex(value(Value::colorArrays), count));
-#undef CACHE_TABLE
-#undef CACHE_KEY
-#undef CACHE_OBJECT
-#undef CACHE
 }
 
 extern "C" void* peach_webgpu_import(Ref object) { return retain<void*>(object); }

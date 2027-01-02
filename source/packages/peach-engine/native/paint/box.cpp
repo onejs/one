@@ -529,11 +529,11 @@ SkPath buildSquirclePath(double x, double y, double w, double h, const Radii& r,
     return path;
 }
 
-// one path per geometry. graphite keys a clip or fill mask of a path this
-// long by the path's generation id, so a path rebuilt each frame rasterizes
-// its mask again each frame
-struct SquircleKeyHash {
-    size_t operator()(const std::array<double, 9>& key) const noexcept {
+// perf: graphite keys clip and fill masks by path generation id. reusing the
+// same path avoids rasterizing stationary corners and inset shadows every frame.
+struct BoxPathHash {
+    template <size_t N>
+    size_t operator()(const std::array<double, N>& key) const noexcept {
         uint64_t h = 14695981039346656037ull;
         for (double v : key) {
             uint64_t bits = 0;
@@ -541,17 +541,27 @@ struct SquircleKeyHash {
             h ^= bits;
             h *= 1099511628211ull;
         }
-        return static_cast<size_t>(h);
+        return static_cast<size_t>(h ^ (h >> 32));
     }
 };
 
-SkPath squirclePath(double x, double y, double w, double h, const Radii& r, double amount) {
-    static std::unordered_map<std::array<double, 9>, SkPath, SquircleKeyHash> built;
-    const std::array<double, 9> key = {x, y, w, h, r.tl, r.tr, r.br, r.bl, amount};
+template <size_t N>
+using BoxPaths = std::unordered_map<std::array<double, N>, SkPath, BoxPathHash>;
+
+template <size_t N, typename Build>
+SkPath cachedBoxPath(BoxPaths<N>& built, const std::array<double, N>& key, Build build) {
     const auto found = built.find(key);
     if (found != built.end()) return found->second;
     if (built.size() >= 512) built.clear();
-    return built.emplace(key, buildSquirclePath(x, y, w, h, r, amount)).first->second;
+    return built.emplace(key, build()).first->second;
+}
+
+BoxPaths<16> insetShadowPaths;
+
+SkPath squirclePath(double x, double y, double w, double h, const Radii& r, double amount) {
+    static BoxPaths<9> built;
+    return cachedBoxPath(built, {x, y, w, h, r.tl, r.tr, r.br, r.bl, amount},
+                         [&] { return buildSquirclePath(x, y, w, h, r, amount); });
 }
 
 // returns the number of path draws, for the render profile's counter
@@ -1776,9 +1786,14 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
                     const auto placement = SkMatrix::RectToRectOrIdentity(
                             casterSrc, dst.makeOffset(-offsetX, -offsetY));
                     canvas->clipShader(caster->makeShader(linear, placement), SkClipOp::kDifference);
+                    // perf: keep the padded mask's non-AA rect. clipping the source to the image
+                    // after pixel snapping creates an extra edge pipeline on first slider paint.
+                    paint.setShader(mask->makeShader(linear, SkMatrix::RectToRectOrIdentity(src, dst)));
+                    canvas->drawRect(dst, paint);
+                } else {
+                    canvas->drawImageRect(mask, src, dst, linear,
+                                          &paint, SkCanvas::kFast_SrcRectConstraint);
                 }
-                canvas->drawImageRect(mask, src, dst, linear,
-                                      &paint, SkCanvas::kFast_SrcRectConstraint);
             }
             left += dstW[i];
         }
@@ -1788,8 +1803,8 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
 
 // the shadow core animation casts for a layer's shadow* props from the
 // shadowPath react native sets (the box itself), through shadowMask's point
-// grid, anchored at the shadow box's origin. the caster's footprint is
-// clipped out, which its opaque fill covers anyway. a `motion` draw (geometry
+// grid, anchored at the shadow box's origin. `hole` clips the caster's
+// footprint out, which its opaque fill covers anyway. a `motion` draw (geometry
 // changing under the caller's hold) rounds the mask's corner radii to whole
 // texels and each axis's mask to a whole texel, stretching its band (or a
 // bandless axis's whole mask) by the fraction, so a resize or corner morph reuses a few masks where
@@ -1798,15 +1813,16 @@ EMSCRIPTEN_KEEPALIVE void peach_box_layer_shadow(SkCanvas* canvas, float r, floa
                                                  float a, double squircle, double sigma,
                                                  double x, double y, double w, double h,
                                                  double tl, double tr, double br, double bl,
-                                                 double offsetX, double offsetY, int motion, double grid) {
+                                                 double offsetX, double offsetY, int motion, double grid,
+                                                 bool hole) {
     if (w <= 0 || h <= 0) return;
     const Radii radii = clampRadii(w, h, {tl, tr, br, bl});
     const double pad = std::ceil(3 * sigma) + 1;
     const bool pointMask = !motion && squircle == 1 && radii.tl > 0 && radii.tl == radii.tr &&
             radii.tl == radii.br && radii.tl == radii.bl &&
             2 * std::ceil(w + 2 * pad) * std::ceil(h + 2 * pad) <= kShadowMaskBudget * grid * grid;
-    SkAutoCanvasRestore restore(canvas, !pointMask);
-    if (!pointMask) clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
+    SkAutoCanvasRestore restore(canvas, hole && !pointMask);
+    if (hole && !pointMask) clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, x, y, w, h, radii, offsetX, offsetY,
                          motion, nullptr, pointMask ? 1 / grid : 0);
 }
@@ -2020,24 +2036,27 @@ EMSCRIPTEN_KEEPALIVE void peach_box_shadow_inset(SkCanvas* canvas, float r, floa
     } else {
         canvas->clipRRect(ellipticalRRect(x, y, w, h, corners), SkClipOp::kIntersect, true);
     }
-    const double innerX = x + offsetX + spread;
-    const double innerY = y + offsetY + spread;
-    const double innerW = std::max(0.0, w - spread * 2);
-    const double innerH = std::max(0.0, h - spread * 2);
     const double pad = std::max({blurRadius, std::abs(offsetX), std::abs(offsetY)}) * 3 + 50;
-    SkPathBuilder ring;
-    ring.addRect(xywh(x - pad, y - pad, w + pad * 2, h + pad * 2), SkPathDirection::kCW);
-    if (innerW > 0 && innerH > 0) {
-        const auto spreadCorner = [spread](Corner corner) -> Corner {
-            return {peach_box::spreadRadius(corner.width, -spread),
-                    peach_box::spreadRadius(corner.height, -spread)};
-        };
-        ring.addRRect(ellipticalRRect(innerX, innerY, innerW, innerH,
-            {spreadCorner(corners.tl), spreadCorner(corners.tr),
-             spreadCorner(corners.br), spreadCorner(corners.bl)}), SkPathDirection::kCW);
-    }
-    ring.setFillType(SkPathFillType::kEvenOdd);
-    canvas->drawPath(ring.detach(), paint);
+    const auto ring = cachedBoxPath(insetShadowPaths, {
+        x, y, w, h, corners.tl.width, corners.tl.height, corners.tr.width, corners.tr.height,
+        corners.br.width, corners.br.height, corners.bl.width, corners.bl.height,
+        offsetX, offsetY, spread, pad,
+    }, [&] {
+        SkPathBuilder path(SkPathFillType::kEvenOdd);
+        path.addRect(xywh(x - pad, y - pad, w + pad * 2, h + pad * 2), SkPathDirection::kCW);
+        const double innerW = w - spread * 2, innerH = h - spread * 2;
+        if (innerW > 0 && innerH > 0) {
+            const auto spreadCorner = [spread](Corner corner) -> Corner {
+                return {peach_box::spreadRadius(corner.width, -spread),
+                        peach_box::spreadRadius(corner.height, -spread)};
+            };
+            path.addRRect(ellipticalRRect(x + offsetX + spread, y + offsetY + spread, innerW, innerH,
+                {spreadCorner(corners.tl), spreadCorner(corners.tr),
+                 spreadCorner(corners.br), spreadCorner(corners.bl)}), SkPathDirection::kCW);
+        }
+        return path.detach();
+    });
+    canvas->drawPath(ring, paint);
     canvas->restore();
 }
 
@@ -2739,6 +2758,7 @@ void peach_box::clipContinuousDifference(SkCanvas* canvas, double x, double y, d
 }
 
 extern "C" void peach_box_clear_shadow_masks() {
+    insetShadowPaths.clear();
     gShadowMasks.clear();
     gShadowMaskBytes = 0;
 }

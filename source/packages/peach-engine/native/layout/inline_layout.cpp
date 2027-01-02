@@ -71,7 +71,7 @@ bool sameFace(const Face& a, const Face& b) {
         face.letterSpacing, face.wordSpacing, face.textIndent.unit, face.verticalAlign,
         face.verticalOffset, face.whiteSpace, face.align, face.alignLast, face.clips, face.ellipsizes,
         face.leadingAbove, face.deviceScale, face.wrapStyle, face.hyphens,
-        face.lineClamp, face.wordBreak, face.overflowWrap, face.families);
+        face.lineClamp, face.wordBreak, face.overflowWrap, face.families, face.systemWeight, face.systemTracking);
   };
   const auto sameLength = [](double x, double y) {
     return x == y || (std::isnan(x) && std::isnan(y));
@@ -2142,7 +2142,25 @@ class Paragraphs final : public Engine {
           bytes += static_cast<uint32_t>(text.size());
           built.text += text;
           withStyle(item.node, *faces[index], [&](const TextStyle& value) {
-            builder->addText(value, std::move(text));
+            const Face& face = *faces[index];
+            size_t at = 0;
+            for (const auto& run : source_.faceRuns(face, text)) {
+              TextStyle style = value;
+              if (!run.family.empty()) {
+                auto families = *face.families;
+                families.insert(families.begin(), SkString(run.family));
+                style.setFontFamilies(std::move(families));
+                style.setFontSize(static_cast<SkScalar>(face.fontSize * run.scale));
+                // the outlines carry the weight, which skia would otherwise add again
+                style.setFontStyle(SkFontStyle(SkFontStyle::kNormal_Weight, SkFontStyle::kNormal_Width,
+                                               value.getFontStyle().slant()));
+                style.setFontArguments(std::nullopt);
+                style.setLetterSpacing(static_cast<SkScalar>(face.letterSpacing - face.systemTracking + run.tracking));
+              }
+              builder->addText(style, text.substr(at, run.end - at));
+              at = run.end;
+            }
+            if (!at) builder->addText(value, std::move(text));
           });
         }
       } else if (item.kind == InlineItem::kAtomicInline) {

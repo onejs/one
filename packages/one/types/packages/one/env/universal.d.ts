@@ -137,6 +137,8 @@ declare global {
   var HTMLTextAreaElement: ElementInterface<HTMLTextAreaElement>
   var HTMLDialogElement: ElementInterface<HTMLDialogElement>
   var HTMLCanvasElement: ElementInterface<HTMLCanvasElement>
+  var SVGElement: ElementInterface<SVGElement>
+  var NodeList: ElementInterface<DOM.NodeList<Node>>
   var MediaQueryList: { readonly prototype: MediaQueryList }
   var Storage: { readonly prototype: Storage }
   var Range: { new(): Range }

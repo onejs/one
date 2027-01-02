@@ -42,6 +42,7 @@ public:
     sk_sp<TextureProxy> findOrCreateEntry(uint32_t stackRecordID,
                                           const ClipStack::ElementList*,
                                           const Rect& deviceBounds,
+                                          SkIRect scissor,
                                           SkIRect* inOutBounds,
                                           SkIPoint* outPos,
                                           SkPoint* outShift);
@@ -65,8 +66,9 @@ private:
         sk_sp<TextureProxy> findOrCreateEntry(Recorder* recorder,
                                               const skgpu::UniqueKey&,
                                               const ClipStack::ElementList*,
-                                              SkIRect maskDeviceBounds,
+                                              SkIRect& maskDeviceBounds,
                                               SkIRect keyBounds,
+                                              bool useWholeEntry,
                                               SkIPoint* outPos);
         // Adds to DrawAtlas but not the cache
         sk_sp<TextureProxy> addToAtlas(Recorder* recorder,

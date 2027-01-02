@@ -37,17 +37,14 @@ function normalizeRequest(input: RequestInfo | URL): { url: string; method: stri
   return { url: String(input), method: 'GET' }
 }
 
-function stripQuery(url: string): string {
-  const idx = url.indexOf('?')
-  return idx >= 0 ? url.slice(0, idx) : url
-}
-
-function rowToResponse(row: {
+interface CacheEntry {
   status: number
   status_text: string
   headers_json: string
   body: Uint8Array
-}): Response {
+}
+
+function rowToResponse(row: CacheEntry): Response {
   const headers: [string, string][] = JSON.parse(row.headers_json)
   return new Response(new Uint8Array(row.body), {
     status: row.status,
@@ -101,86 +98,60 @@ class DuoCache {
     for (const req of requests) await this.add(req)
   }
 
-  async match(
-    request: RequestInfo | URL,
-    options?: { ignoreSearch?: boolean; ignoreMethod?: boolean },
-  ): Promise<Response | undefined> {
-    const matches = await this.matchAll(request, options)
-    return matches[0]
+  // perf: use the primary key for native artifact lookups. scanning every
+  // cached Wasm body for one request made a cold launch quadratic.
+  private matching(request?: RequestInfo | URL, options?: CacheQueryOptions) {
+    let where = 'cache_name = ?'
+    const args = [this.name]
+    if (request !== undefined) {
+      const { url, method } = normalizeRequest(request)
+      if (options?.ignoreSearch) {
+        where += " AND substr(url, 1, instr(url || '?', '?') - 1) = ?"
+        args.push(url.split('?', 1)[0]!)
+      } else {
+        where += ' AND url = ?'
+        args.push(url)
+      }
+      if (!options?.ignoreMethod) {
+        where += ' AND method = ?'
+        args.push(method)
+      }
+    }
+    return { where, args }
   }
 
-  async matchAll(
-    request?: RequestInfo | URL,
-    options?: { ignoreSearch?: boolean; ignoreMethod?: boolean },
-  ): Promise<Response[]> {
-    const rows = db()
-      .query<
-        {
-          url: string
-          method: string
-          status: number
-          status_text: string
-          headers_json: string
-          body: Uint8Array
-        },
-        [string]
-      >(
-        'SELECT url, method, status, status_text, headers_json, body FROM cache_entries WHERE cache_name = ?',
+  async match(request: RequestInfo | URL, options?: CacheQueryOptions) {
+    return (await this.matchAll(request, options))[0]
+  }
+
+  async matchAll(request?: RequestInfo | URL, options?: CacheQueryOptions) {
+    const { where, args } = this.matching(request, options)
+    return db()
+      .query<CacheEntry, string[]>(
+        'SELECT status, status_text, headers_json, body FROM cache_entries WHERE ' +
+          where,
       )
-      .all(this.name)
-    if (request === undefined) return rows.map(rowToResponse)
-    const target = normalizeRequest(request)
-    const targetUrl = options?.ignoreSearch ? stripQuery(target.url) : target.url
-    return rows
-      .filter((row) => {
-        if (!options?.ignoreMethod && row.method !== target.method) return false
-        const candidateUrl = options?.ignoreSearch ? stripQuery(row.url) : row.url
-        return candidateUrl === targetUrl
-      })
+      .all(...args)
       .map(rowToResponse)
   }
 
-  async delete(
-    request: RequestInfo | URL,
-    options?: { ignoreSearch?: boolean; ignoreMethod?: boolean },
-  ): Promise<boolean> {
-    const target = normalizeRequest(request)
-    if (!options?.ignoreSearch && !options?.ignoreMethod) {
-      const result = db()
-        .query(
-          'DELETE FROM cache_entries WHERE cache_name = ? AND url = ? AND method = ?',
-        )
-        .run(this.name, target.url, target.method)
-      return result.changes > 0
-    }
-    const targetUrl = options.ignoreSearch ? stripQuery(target.url) : target.url
-    const rows = db()
-      .query<{ url: string; method: string }, [string]>(
-        'SELECT url, method FROM cache_entries WHERE cache_name = ?',
-      )
-      .all(this.name)
-    let deleted = false
-    for (const row of rows) {
-      if (!options.ignoreMethod && row.method !== target.method) continue
-      const candidateUrl = options.ignoreSearch ? stripQuery(row.url) : row.url
-      if (candidateUrl === targetUrl) {
-        db()
-          .query(
-            'DELETE FROM cache_entries WHERE cache_name = ? AND url = ? AND method = ?',
-          )
-          .run(this.name, row.url, row.method)
-        deleted = true
-      }
-    }
-    return deleted
+  async delete(request: RequestInfo | URL, options?: CacheQueryOptions) {
+    if (request === undefined) throw new TypeError('Cache.delete requires a request')
+    const { where, args } = this.matching(request, options)
+    return (
+      db()
+        .query('DELETE FROM cache_entries WHERE ' + where)
+        .run(...args).changes > 0
+    )
   }
 
-  async keys(): Promise<Request[]> {
+  async keys(request?: RequestInfo | URL, options?: CacheQueryOptions) {
+    const { where, args } = this.matching(request, options)
     return db()
-      .query<{ url: string; method: string }, [string]>(
-        'SELECT url, method FROM cache_entries WHERE cache_name = ?',
+      .query<{ url: string; method: string }, string[]>(
+        'SELECT url, method FROM cache_entries WHERE ' + where,
       )
-      .all(this.name)
+      .all(...args)
       .map((row) => new Request(row.url, { method: row.method }))
   }
 }
@@ -213,7 +184,7 @@ class DuoCacheStorage {
 
   async match(
     request: RequestInfo | URL,
-    options?: { cacheName?: string; ignoreSearch?: boolean; ignoreMethod?: boolean },
+    options?: MultiCacheQueryOptions,
   ): Promise<Response | undefined> {
     if (options?.cacheName) {
       if (!(await this.has(options.cacheName))) return undefined

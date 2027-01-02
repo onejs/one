@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -96,6 +97,7 @@ struct GlassBackdrop {
         double factor = 0, tap = 0, x = 0, y = 0;
         int width = 0, height = 0, depth = 0, atlasWidth = 0, atlasHeight = 0;
         uint64_t generation = 0;
+        uint64_t lastSubmit = 0;
         double rects[peach_glass_input::kMaxLevels * 4] = {};
         // `twice` holds level 0 at double its size while a texel spans more than four pixels
         WGPUTexture level0 = nullptr, atlas = nullptr, twice = nullptr;
@@ -141,10 +143,18 @@ class GlassProgram {
             procs_.textureRelease(entry.texture);
         }
         fieldPool_.clear();
+        for (PooledPyramidTex& entry : pyramidPool_) {
+            procs_.textureViewRelease(entry.view);
+            procs_.textureRelease(entry.texture);
+        }
+        pyramidPool_.clear();
+        pyramidPoolBytes_ = 0;
         if (scratchView_) procs_.textureViewRelease(scratchView_);
         if (scratch_) procs_.textureRelease(scratch_);
         if (boxView_) procs_.textureViewRelease(boxView_);
         if (box_) procs_.textureRelease(box_);
+        for (WGPUTexture texture : retired_) procs_.textureRelease(texture);
+        retired_.clear();
         if (dummyView_) procs_.textureViewRelease(dummyView_);
         if (dummy_) procs_.textureRelease(dummy_);
         if (sampler_) procs_.samplerRelease(sampler_);
@@ -155,6 +165,29 @@ class GlassProgram {
     }
     GlassProgram(const GlassProgram&) = delete;
     GlassProgram& operator=(const GlassProgram&) = delete;
+
+    // perf: on WebKit, wgpuTextureRelease alone leaves GPU textures pinned until
+    // JSC GC. defer textureDestroy until afterSubmit() runs strictly after queue
+    // submission, so multi-encode batches on one encoder never destroy a texture in use.
+    void retireTexture(WGPUTexture texture, bool destroyNow = false) {
+        if (!texture) return;
+        if (destroyNow) {
+            procs_.textureDestroy(texture);
+            procs_.textureRelease(texture);
+        } else {
+            retired_.push_back(texture);
+        }
+    }
+
+    // destroys every texture retired during the submitted command batch
+    void afterSubmit() {
+        ++submitSeq_;
+        for (WGPUTexture texture : retired_) {
+            procs_.textureDestroy(texture);
+            procs_.textureRelease(texture);
+        }
+        retired_.clear();
+    }
 
     // writes the uniforms every glass encoded since the last flush; the caller flushes once
     // per frame, before it submits what they encoded
@@ -189,6 +222,18 @@ class GlassProgram {
                 ++it;
             }
         }
+        for (auto it = pyramidPool_.begin(); it != pyramidPool_.end();) {
+            if (it->retiredAt != submitSeq_ && ++it->idle >= kPyramidPoolIdle) {
+                forgetBindGroups(it->view);
+                procs_.textureViewRelease(it->view);
+                procs_.textureDestroy(it->texture);
+                procs_.textureRelease(it->texture);
+                pyramidPoolBytes_ -= static_cast<size_t>(it->width) * it->height * 4;
+                it = pyramidPool_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     // what a backdrop's pyramids hold goes with it
@@ -203,18 +248,23 @@ class GlassProgram {
         for (PooledField& entry : fieldPool_) {
             forgetBindGroups(entry.view);
             procs_.textureViewRelease(entry.view);
-            if (destroy && entry.texture) procs_.textureDestroy(entry.texture);
-            procs_.textureRelease(entry.texture);
+            retireTexture(entry.texture, destroy);
         }
         fieldPool_.clear();
+        for (PooledPyramidTex& entry : pyramidPool_) {
+            forgetBindGroups(entry.view);
+            procs_.textureViewRelease(entry.view);
+            retireTexture(entry.texture, destroy);
+        }
+        pyramidPool_.clear();
+        pyramidPoolBytes_ = 0;
         if (scratchView_) {
             forgetBindGroups(scratchView_);
             procs_.textureViewRelease(scratchView_);
             scratchView_ = nullptr;
         }
         if (scratch_) {
-            if (destroy) procs_.textureDestroy(scratch_);
-            procs_.textureRelease(scratch_);
+            retireTexture(scratch_, destroy);
             scratch_ = nullptr;
         }
         scratchW_ = scratchH_ = 0;
@@ -224,11 +274,11 @@ class GlassProgram {
             boxView_ = nullptr;
         }
         if (box_) {
-            if (destroy) procs_.textureDestroy(box_);
-            procs_.textureRelease(box_);
+            retireTexture(box_, destroy);
             box_ = nullptr;
         }
         boxW_ = boxH_ = 0;
+        if (destroy) afterSubmit();
     }
 
     // the uniform layout of `effect` for `shape`, where the packer reads its offsets
@@ -451,8 +501,11 @@ class GlassProgram {
         const int maxH = std::max(1, static_cast<int>(std::ceil(h0 / divisor)));
         const int needW = static_cast<int>(std::ceil((backdrop.width - 2 * margin) / factor)) + pad;
         const int needH = static_cast<int>(std::ceil((backdrop.height - 2 * margin) / factor)) + pad;
-        const int w = std::min(maxW, std::max(step, (needW + step - 1) & ~(step - 1)));
-        const int h = std::min(maxH, std::max(step, (needH + step - 1) & ~(step - 1)));
+        // perf: quantize variable-blur pyramid dimensions to 128px (or step if larger) so
+        // animating drawers/sheets do not reallocate 6 pyramid textures every 32px of motion.
+        const int unit = std::max(step, 128);
+        const int w = std::min(maxW, std::max(step, (needW + unit - 1) & ~(unit - 1)));
+        const int h = std::min(maxH, std::max(step, (needH + unit - 1) & ~(unit - 1)));
         const double tap = divisor > 1 ? std::sqrt(std::max(0.0, std::min(2 - 4 / factor, 1.0)))
                                        : in[kVariableBlurCapture + 3];
         open(encoder);
@@ -953,7 +1006,7 @@ class GlassProgram {
         if (!box_ || boxW_ != w || boxH_ != h) {
             forgetBindGroups(boxView_);
             if (boxView_) procs_.textureViewRelease(boxView_);
-            if (box_) procs_.textureRelease(box_);
+            retireTexture(box_);
             box_ = texture(w, h, target_, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst |
                                                   WGPUTextureUsage_RenderAttachment);
             boxView_ = procs_.textureCreateView(box_, nullptr);
@@ -996,7 +1049,7 @@ class GlassProgram {
         if (!scratch_ || scratchW_ < w || scratchH_ < h) {
             forgetBindGroups(scratchView_);
             if (scratchView_) procs_.textureViewRelease(scratchView_);
-            if (scratch_) procs_.textureRelease(scratch_);
+            retireTexture(scratch_);
             scratchW_ = std::max(scratchW_, w);
             scratchH_ = std::max(scratchH_, h);
             scratch_ = texture(scratchW_, scratchH_, target_, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst);
@@ -1023,23 +1076,39 @@ class GlassProgram {
                    entry.width == width && entry.height == height && entry.depth == depth;
         });
         if (found == pyramids.end()) {
-            GlassBackdrop::Pyramid made;
-            made.factor = factor;
-            made.tap = tap;
-            made.depth = depth;
-            made.x = x;
-            made.y = y;
-            made.width = width;
-            made.height = height;
-            made.generation = backdrop.generation - 1;
-            if (pyramids.size() >= 2) {
-                releasePyramid(pyramids.front());
-                pyramids.erase(pyramids.begin());
+            // perf: reuse a prior-batch pyramid with matching texture geometry in place when
+            // only capture offset/factor/tap moved, avoiding 6 GPU texture reallocations per frame.
+            const bool needTwice = factor > 4;
+            found = std::find_if(pyramids.begin(), pyramids.end(), [&](const GlassBackdrop::Pyramid& entry) {
+                return entry.generation != backdrop.generation && entry.lastSubmit != submitSeq_ &&
+                       entry.level0 != nullptr && entry.width == width && entry.height == height &&
+                       entry.depth == depth && static_cast<bool>(entry.twice != nullptr) == needTwice;
+            });
+            if (found != pyramids.end()) {
+                found->factor = factor;
+                found->tap = tap;
+                found->x = x;
+                found->y = y;
+            } else {
+                GlassBackdrop::Pyramid made;
+                made.factor = factor;
+                made.tap = tap;
+                made.depth = depth;
+                made.x = x;
+                made.y = y;
+                made.width = width;
+                made.height = height;
+                made.generation = backdrop.generation - 1;
+                if (pyramids.size() >= 2) {
+                    releasePyramid(pyramids.front());
+                    pyramids.erase(pyramids.begin());
+                }
+                pyramids.push_back(made);
+                found = std::prev(pyramids.end());
             }
-            pyramids.push_back(made);
-            found = std::prev(pyramids.end());
         }
         GlassBackdrop::Pyramid& p = *found;
+        p.lastSubmit = submitSeq_;
         if (p.generation == backdrop.generation) return &p;
         p.generation = backdrop.generation;
 
@@ -1062,19 +1131,15 @@ class GlassProgram {
         p.atlasHeight = atlasH;
         const bool atlasNew = !p.level0;
         if (atlasNew) {
-            p.level0 = target(p.width, p.height, WGPUTextureFormat_RGBA8Unorm);
-            p.level0View = procs_.textureCreateView(p.level0, nullptr);
-            p.atlas = target(atlasW, atlasH, WGPUTextureFormat_RGBA8Unorm);
-            p.atlasView = procs_.textureCreateView(p.atlas, nullptr);
+            std::tie(p.level0, p.level0View) = takePyramidTex(p.width, p.height);
+            std::tie(p.atlas, p.atlasView) = takePyramidTex(atlasW, atlasH);
             if (factor > 4) {
-                p.twice = target(2 * p.width, 2 * p.height, WGPUTextureFormat_RGBA8Unorm);
-                p.twiceView = procs_.textureCreateView(p.twice, nullptr);
+                std::tie(p.twice, p.twiceView) = takePyramidTex(2 * p.width, 2 * p.height);
             }
             for (int i = 1; i + 1 < p.depth; i++) {
-                WGPUTexture level = target(std::max(1, p.width >> i), std::max(1, p.height >> i),
-                                           WGPUTextureFormat_RGBA8Unorm);
+                auto [level, view] = takePyramidTex(std::max(1, p.width >> i), std::max(1, p.height >> i));
                 p.levels.push_back(level);
-                p.levelViews.push_back(procs_.textureCreateView(level, nullptr));
+                p.levelViews.push_back(view);
             }
         }
 
@@ -1149,33 +1214,44 @@ class GlassProgram {
         return &p;
     }
 
+    std::pair<WGPUTexture, WGPUTextureView> takePyramidTex(int w, int h) {
+        for (auto it = pyramidPool_.begin(); it != pyramidPool_.end(); ++it) {
+            if (it->width == w && it->height == h && it->retiredAt != submitSeq_) {
+                auto out = std::make_pair(it->texture, it->view);
+                pyramidPoolBytes_ -= static_cast<size_t>(w) * h * 4;
+                pyramidPool_.erase(it);
+                return out;
+            }
+        }
+        WGPUTexture tex = target(static_cast<uint32_t>(w), static_cast<uint32_t>(h), WGPUTextureFormat_RGBA8Unorm);
+        WGPUTextureView view = procs_.textureCreateView(tex, nullptr);
+        return {tex, view};
+    }
+
+    void returnPyramidTex(WGPUTexture& tex, WGPUTextureView& view, int w, int h, bool destroy) {
+        if (!tex) return;
+        forgetBindGroups(view);
+        const size_t bytes = static_cast<size_t>(w) * h * 4;
+        if (!destroy && view && bytes > 0 && pyramidPoolBytes_ + bytes <= kMaxPyramidPoolBytes) {
+            pyramidPool_.push_back({tex, view, w, h, submitSeq_, 0});
+            pyramidPoolBytes_ += bytes;
+        } else {
+            if (view) procs_.textureViewRelease(view);
+            retireTexture(tex, destroy);
+        }
+        tex = nullptr;
+        view = nullptr;
+    }
+
     void releasePyramid(GlassBackdrop::Pyramid& p, bool destroy = false) {
-        forgetBindGroups(p.level0View);
-        forgetBindGroups(p.atlasView);
-        if (p.twiceView) {
-            forgetBindGroups(p.twiceView);
-            procs_.textureViewRelease(p.twiceView);
-            if (destroy) procs_.textureDestroy(p.twice);
-            procs_.textureRelease(p.twice);
+        returnPyramidTex(p.level0, p.level0View, p.width, p.height, destroy);
+        returnPyramidTex(p.atlas, p.atlasView, p.atlasWidth, p.atlasHeight, destroy);
+        returnPyramidTex(p.twice, p.twiceView, 2 * p.width, 2 * p.height, destroy);
+        for (size_t i = 0; i < p.levels.size(); i++) {
+            const int lw = std::max(1, p.width >> static_cast<int>(i + 1));
+            const int lh = std::max(1, p.height >> static_cast<int>(i + 1));
+            returnPyramidTex(p.levels[i], p.levelViews[i], lw, lh, destroy);
         }
-        for (WGPUTextureView view : p.levelViews) forgetBindGroups(view);
-        if (p.level0View) procs_.textureViewRelease(p.level0View);
-        if (p.atlasView) procs_.textureViewRelease(p.atlasView);
-        for (WGPUTextureView view : p.levelViews) procs_.textureViewRelease(view);
-        if (p.level0) {
-            if (destroy) procs_.textureDestroy(p.level0);
-            procs_.textureRelease(p.level0);
-        }
-        if (p.atlas) {
-            if (destroy) procs_.textureDestroy(p.atlas);
-            procs_.textureRelease(p.atlas);
-        }
-        for (WGPUTexture level : p.levels) {
-            if (destroy) procs_.textureDestroy(level);
-            procs_.textureRelease(level);
-        }
-        p.level0View = p.atlasView = p.twiceView = nullptr;
-        p.level0 = p.atlas = p.twice = nullptr;
         p.levelViews.clear();
         p.levels.clear();
     }
@@ -1394,7 +1470,18 @@ class GlassProgram {
         bool busy = false, used = false;
         int idle = 0;
     };
-    static constexpr int kFieldPoolIdle = 600;
+    struct PooledPyramidTex {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+        int width = 0, height = 0;
+        uint64_t retiredAt = 0;
+        int idle = 0;
+    };
+    // perf: evict unused SDF field and pyramid pool targets after ~1.5s of active frames
+    // so closed screens release GPU memory promptly while active animations keep reusing them.
+    static constexpr int kFieldPoolIdle = 90;
+    static constexpr int kPyramidPoolIdle = 90;
+    static constexpr size_t kMaxPyramidPoolBytes = 16 * 1024 * 1024;
 
     const Procs& procs_;
     WGPUDevice device_;
@@ -1405,6 +1492,10 @@ class GlassProgram {
     WGPUTextureView dummyView_ = nullptr;
     std::vector<Field> fields_;
     std::vector<PooledField> fieldPool_;
+    std::vector<PooledPyramidTex> pyramidPool_;
+    size_t pyramidPoolBytes_ = 0;
+    uint64_t submitSeq_ = 1;
+    std::vector<WGPUTexture> retired_;
     WGPUTexture scratch_ = nullptr;
     WGPUTextureView scratchView_ = nullptr;
     uint32_t scratchW_ = 0, scratchH_ = 0;

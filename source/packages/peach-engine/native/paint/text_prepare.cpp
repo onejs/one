@@ -44,6 +44,35 @@ extern "C" int peach_is_constrained_memory();
 PEACH_LEGACY_HOST_IMPORT(int, peach_host_rasterize_emoji,
                          (const char16_t* text, int len, int strike, uint8_t* dst, int dstCap),
                          (text, len, strike, dst, dstCap))
+#elif defined(SK_BUILD_FOR_MAC)
+#include "include/ports/SkCFObject.h"
+#include <CoreText/CoreText.h>
+
+// perf: draw only the requested strike into the shared emoji cache. opening the
+// entire system face through HarfBuzz would retain it for the life of the app.
+extern "C" int peach_host_rasterize_emoji(const char16_t* text, int len, int strike, uint8_t* dst, int dstCap) {
+    const auto drawn = SkImageInfo::Make(strike, strike, kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+    if (dstCap != int(drawn.computeMinByteSize())) return 0;
+    auto pixels = SkData::MakeZeroInitialized(size_t(dstCap));
+    const sk_cfp<CGColorSpaceRef> space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+    const sk_cfp<CGContextRef> context(CGBitmapContextCreate(pixels->writable_data(), strike, strike, 8,
+        drawn.minRowBytes(), space.get(), kCGImageAlphaPremultipliedLast));
+    const sk_cfp<CTFontRef> font(CTFontCreateWithName(CFSTR("Apple Color Emoji"), strike, nullptr));
+    if (!context || !font) return 0;
+    const sk_cfp<CFStringRef> chars(CFStringCreateWithCharactersNoCopy(nullptr,
+        reinterpret_cast<const UniChar*>(text), len, kCFAllocatorNull));
+    const sk_cfp<CFMutableAttributedStringRef> run(CFAttributedStringCreateMutable(nullptr, 0));
+    CFAttributedStringReplaceString(run.get(), CFRangeMake(0, 0), chars.get());
+    CFAttributedStringSetAttribute(run.get(), CFRangeMake(0, len), kCTFontAttributeName, font.get());
+    const sk_cfp<CTLineRef> line(CTLineCreateWithAttributedString(run.get()));
+    const auto bounds = CTLineGetImageBounds(line.get(), context.get());
+    if (CGRectIsEmpty(bounds)) return 0;
+    CGContextSetTextPosition(context.get(), std::round(strike / 2.0 - CGRectGetMidX(bounds)),
+                            std::round(strike / 2.0 - CGRectGetMidY(bounds)));
+    CTLineDraw(line.get(), context.get());
+    return SkPixmap(drawn, pixels->data(), drawn.minRowBytes())
+        .readPixels(drawn.makeAlphaType(kUnpremul_SkAlphaType), dst, drawn.minRowBytes());
+}
 #endif
 
 namespace peach_paint { bool paintClips(int slot); }
@@ -200,7 +229,7 @@ sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view tex
     return surface->makeImageSnapshot();
 }
 
-#if defined(__EMSCRIPTEN__) || defined(PEACH_GUEST)
+#if defined(__EMSCRIPTEN__) || defined(PEACH_GUEST) || defined(SK_BUILD_FOR_MAC)
 sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, double dpr,
                                      bool system, bool bitmap, double* rasterOut) {
     if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
@@ -459,7 +488,7 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
     if (held == cache.entries.end()) {
         double raster[8]{};
         sk_sp<SkImage> image;
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+#if (defined(__EMSCRIPTEN__) || defined(SK_BUILD_FOR_MAC)) && !defined(PEACH_GUEST)
         if (!textPlatform().android) {
             image = rasterizeHostIosEmoji(text, size, dpr, system, false, raster);
         }
@@ -562,7 +591,7 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (inputs.clipToHostBounds ? g::kHostClip : 0) |
             (inputs.swiftPlaceholder ? g::kSwiftPlaceholder : 0) |
             (style.uikitLabel ? g::kLabel : 0) |
-            (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip ? g::kOverflowLines : 0);
+            (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip && !style.exactLineHeight ? g::kOverflowLines : 0);
     return {double(flags),width,height,layoutWidth,inputs.rasterScale,inputs.pad.left,inputs.pad.top,inputs.offsetY,
             inputs.letterSpacing,double(paragraphAlignment(style.textAlign, direction)),0,0,0,0,0};
 }

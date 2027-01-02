@@ -8,7 +8,7 @@
 namespace peach::world {
 namespace {
 struct Frame {
-  std::array<std::array<float, 4>, 6> planes;
+  Frustum planes;
   float alpha;
   float mirrorHeight;
   uint32_t count;
@@ -32,6 +32,11 @@ std::array<float, 4> plane(const Matrix& vp, int axis, float side, bool clipDept
   const float len = std::hypot(out[0], out[1], out[2]);
   if (len > 0) for (auto& value : out) value /= len;
   return out;
+}
+
+Frustum frustum(const Matrix& vp) {
+  return {plane(vp, 0, 1), plane(vp, 0, -1), plane(vp, 1, 1), plane(vp, 1, -1),
+      plane(vp, 2, 1, true), plane(vp, 2, -1)};
 }
 
 void read3(const Column* col, uint32_t row, float out[3]) {
@@ -61,6 +66,9 @@ void mix3(const Column* a, const Column* b, uint32_t row, float t, float out[3])
   const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
   return device.CreateBindGroup(&desc);
 }
+
+ShadowReceivers::ShadowReceivers(const Matrix& projection, float margin)
+    : planes(frustum(projection)), margin(margin) {}
 
 Culler::Culler(const wgpu::Device& device, wgpu::StringView shader) : device_(device) {
   wgpu::ShaderSourceWGSL source;
@@ -140,14 +148,44 @@ void Culler::prepareDirect(const Ticks& ticks, const RenderSchema& schema,
 }
 
 void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const IndirectDraw> draws,
-    float alpha, float mirrorHeight, uint32_t layers) {
+    float alpha, float mirrorHeight, uint32_t layers, const ShadowReceivers* receivers) {
   auto& view = views_[size_t(pass)];
   if (!count_ || draws.empty()) return;
-  Frame frame{{plane(vp, 0, 1), plane(vp, 0, -1), plane(vp, 1, 1), plane(vp, 1, -1),
-      plane(vp, 2, 1, true), plane(vp, 2, -1)}, alpha, mirrorHeight, count_, capacity_, uint32_t(pass), layers};
+  Frame frame{frustum(vp), alpha, mirrorHeight, count_, capacity_, uint32_t(pass), layers};
   const auto queue = device_.GetQueue();
   if (!direct_.empty()) {
     view.counts.assign(draws.size(), 0);
+    // perf: a directional shadow can only reach the screen from inside the camera
+    // planes that face the light. add them to the cascade to skip offscreen draws.
+    // six cascade planes, k camera planes facing the light and at most k * (6 - k) edges.
+    std::array<std::array<float, 4>, 18> planes;
+    auto last = std::copy(frame.planes.begin(), frame.planes.end(), planes.begin());
+    if (receivers) {
+      const auto& toLight = frame.planes[5];
+      const float margin = 2.f * receivers->margin / std::hypot(vp[0], vp[4], vp[8]);
+      const auto facing = [&](const auto& p) {
+        return p[0] * toLight[0] + p[1] * toLight[1] + p[2] * toLight[2];
+      };
+      for (auto p : receivers->planes) {
+        const float a = facing(p);
+        if (!(a > .0001f)) continue;
+        // perf: project each silhouette edge along the light. a positive combination
+        // of its two planes still contains the frustum. lean it out for rounding.
+        for (const auto& q : receivers->planes) {
+          const float b = facing(q);
+          if (!(b < 0)) continue;
+          std::array<float, 4> edge;
+          for (int i = 0; i < 4; ++i) edge[i] = a * q[i] + (.0001f - b) * p[i];
+          const float length = std::hypot(edge[0], edge[1], edge[2]);
+          if (!(length > .001f) || !(facing(edge) > 0)) continue;
+          for (float& v : edge) v /= length;
+          edge[3] += margin;
+          *last++ = edge;
+        }
+        p[3] += margin;
+        *last++ = p;
+      }
+    }
     const uint32_t passMask = 1u << frame.pass;
     uint32_t maxWritten = 0;
     for (const auto& bound : direct_) {
@@ -166,7 +204,8 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
       }
       if (!(pass == RenderPass::Main && item.order != UINT32_MAX) && bound.radius >= 0) {
         bool culled = false;
-        for (const auto& p : frame.planes) {
+        const auto end = (item.passes & kMayHide) ? last : planes.begin() + frame.planes.size();
+        for (const auto& p : std::span(planes.begin(), end)) {
           if (p[0] * bound.x + p[1] * y + p[2] * bound.z + p[3] < -bound.radius) { culled = true; break; }
         }
         if (culled) continue;

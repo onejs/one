@@ -4,6 +4,7 @@ import { Scene } from 'one/game'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { VoyageControls } from '../components/VoyageControls'
 import { levels } from '../game/levels'
+import { applySound, useSettings } from '../game/settings'
 import { createTidekeep } from '../game/tidekeep'
 
 export default function Title() {
@@ -13,6 +14,8 @@ export default function Title() {
     createTidekeep({ level: 1, seed: 7, showcase: true }),
   )
   const [ready, setReady] = useState(false)
+  const options = useSettings()
+  useEffect(() => applySound(world), [world, options.sound])
   useLayoutEffect(() => {
     if (One.platform === 'ios') One.LaunchScreen.preventAutoHide()
   }, [])
@@ -31,7 +34,7 @@ export default function Title() {
       <Scene.View
         world={world}
         cameras={camera}
-        quality={Scene.quality.high}
+        quality={Scene.quality[options.graphics]}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
         onReady={() => setReady(true)}
       />

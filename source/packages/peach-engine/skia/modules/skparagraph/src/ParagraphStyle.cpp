@@ -30,11 +30,11 @@ ParagraphStyle::ParagraphStyle() {
     fFakeMissingFontStyles = true;
 }
 
-TextAlign ParagraphStyle::effective_align() const {
+TextAlign ParagraphStyle::effective_align(TextDirection direction) const {
     if (fTextAlign == TextAlign::kStart) {
-        return (fTextDirection == TextDirection::kLtr) ? TextAlign::kLeft : TextAlign::kRight;
+        return (direction == TextDirection::kLtr) ? TextAlign::kLeft : TextAlign::kRight;
     } else if (fTextAlign == TextAlign::kEnd) {
-        return (fTextDirection == TextDirection::kLtr) ? TextAlign::kRight : TextAlign::kLeft;
+        return (direction == TextDirection::kLtr) ? TextAlign::kRight : TextAlign::kLeft;
     } else {
         return fTextAlign;
     }

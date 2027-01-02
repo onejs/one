@@ -203,6 +203,7 @@ extern "C" int peach_browser_tree_compose_borrowed(
 extern "C" int peach_browser_tree_compose_surface(
         int handle, WGPUCommandEncoder encoder, WGPUTexture target, double epoch,
         int preserveTarget, int forceRetained);
+extern "C" void peach_browser_tree_after_submit();
 
 // a wrapped texture's release: graphite drops its last use of the texture
 // only after every recording, picture and command buffer that samples it is
@@ -2093,6 +2094,8 @@ extern "C" int peach_frame_graphite_submit_and_present(
     if (present.presented >= 0 && present.commands && submission.submitted) {
         gFrameDevice->queue.Submit(1, &present.commands);
     }
+    present.commands = nullptr;
+    peach_browser_tree_after_submit();
     if (present.presented < 0 || !submission.submitted) gFrameDevice->forgetPresentedCanvases();
     gFrameDevice->lastPresentCopies = (present.presented >= 0 && submission.submitted)
             ? present.copies : 0;
@@ -2106,11 +2109,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_frame_graphite_present_batch(
     int copied = 0;
     const int presentedMask = encodePresentBatch(mask, visibleMask, epochMs, commands, copied);
     if (presentedMask < 0) {
+        commands = nullptr;
+        peach_browser_tree_after_submit();
         return presentedMask;
     }
     if (commands) {
         gFrameDevice->queue.Submit(1, &commands);
     }
+    commands = nullptr;
+    peach_browser_tree_after_submit();
     gFrameDevice->lastPresentCopies = copied;
     return presentedMask;
 }

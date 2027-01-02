@@ -1,5 +1,4 @@
 import './tidekeep.css'
-import { One } from 'one'
 import { useResource, useWorldEvent, type World } from 'one/game'
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import bellArt from '../assets/tower-bell.png'
@@ -8,9 +7,8 @@ import harpoonArt from '../assets/tower-harpoon.png'
 import lanternArt from '../assets/tower-lantern.png'
 import * as C from '../game/components'
 import { clearReward, towers, upgradeCost, waves } from '../game/rules'
+import { haptics } from '../game/settings'
 import { towerSpec } from '../game/tidekeep'
-
-type GameWorld = ReturnType<typeof World.create>
 
 export const portraits = [lanternArt, harpoonArt, coralArt, bellArt]
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ')
@@ -21,7 +19,7 @@ export function Status({
   onSpeed,
   onPause,
 }: {
-  world: GameWorld
+  world: World
   speed: number
   onSpeed: () => void
   onPause: () => void
@@ -85,7 +83,7 @@ export function Status({
   )
 }
 
-function Dock({ world }: { world: GameWorld }) {
+function Dock({ world }: { world: World }) {
   const build = useResource(world, C.BuildSelection)
   const getAffordability = () => {
     const coins = world.get(C.Coins)
@@ -117,7 +115,7 @@ function Dock({ world }: { world: GameWorld }) {
             )}
             onClick={() => {
               world.set(C.BuildSelection, selected ? -1 : kind)
-              One.Haptics.selection()
+              haptics.selection()
             }}
           >
             <img className="slot-art" src={portraits[kind]} alt="" />
@@ -137,7 +135,7 @@ function Inspector({
   world,
   focus,
 }: {
-  world: GameWorld
+  world: World
   focus: { tower: number; kind: number; level: number }
 }) {
   const coins = useResource(world, C.Coins)
@@ -188,7 +186,7 @@ function Inspector({
           aria-label={`Sell for ${refund} coins`}
           onClick={() => {
             world.send(C.Sell, { tower: focus.tower })
-            One.Haptics.impact('light')
+            haptics.impact('light')
           }}
         >
           Sell
@@ -200,7 +198,7 @@ function Inspector({
   )
 }
 
-export function Controls({ world }: { world: GameWorld }) {
+export function Controls({ world }: { world: World }) {
   const wave = useResource(world, C.Wave)
   const running = Boolean(useResource(world, C.Running))
   const focus = useResource(world, C.Focus)
@@ -217,7 +215,7 @@ export function Controls({ world }: { world: GameWorld }) {
         className={cls('cta', running && 'cta-hidden')}
         onClick={() => {
           world.send(C.SendWave, {})
-          One.Haptics.impact('heavy')
+          haptics.impact('heavy')
         }}
       >
         {wave < 0 ? 'Begin the first night' : `Begin night ${wave + 2}`}
@@ -234,7 +232,7 @@ export function Controls({ world }: { world: GameWorld }) {
 type Banner = { key: number; title: string; detail?: string; warning?: boolean }
 
 /** the big moments: night falls, dawn breaks, the tide rises */
-export function Banners({ world }: { world: GameWorld }) {
+export function Banners({ world }: { world: World }) {
   const [banner, setBanner] = useState<Banner | null>(null)
   const [hint, setHint] = useState(0)
   useWorldEvent(world, C.WaveStarted, ({ wave }) => {
@@ -327,7 +325,7 @@ export function EndCard({
   onRestart,
   onLeave,
 }: {
-  world: GameWorld
+  world: World
   onRestart: () => void
   onLeave: () => void
 }) {

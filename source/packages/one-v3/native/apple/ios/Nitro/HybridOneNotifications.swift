@@ -440,7 +440,7 @@ public final class OneNotificationsCenter: NSObject, UNUserNotificationCenterDel
   private var listeners: Listeners?
   private var storedResponse: NativeNotificationResponse?
   private var storedPendingResponses: [NativeNotificationResponse] = []
-  private var pendingCompletions: [String: (Int) -> Void] = [:]
+  private var pendingCompletions: [String: (PresentationReply) -> Void] = [:]
   var pushToken: String?
   var pendingPushTokens: [Promise<NativePushToken>] = []
 
@@ -536,22 +536,32 @@ public final class OneNotificationsCenter: NSObject, UNUserNotificationCenterDel
 
   func present(requestId: String, options: UNNotificationPresentationOptions) {
     guard let completion = pendingCompletions.removeValue(forKey: requestId) else { return }
-    completion(Int(options.rawValue))
+    completion(Self.reply(options))
   }
 
-  // c++ interop imports the options block as Int. bind the selector explicitly
-  // so a Swift overlay using the option set also sees the optional delegate.
+  // Apple's c++ interop imports the options block as Int. our Swift overlay declares
+  // the option set, and a method that does not match it conflicts with the async form.
+  #if arch(wasm32) || arch(wasm64)
+  public typealias PresentationReply = UNNotificationPresentationOptions
+  private static func reply(_ options: UNNotificationPresentationOptions) -> PresentationReply { options }
+  #else
+  public typealias PresentationReply = Int
+  private static func reply(_ options: UNNotificationPresentationOptions) -> PresentationReply {
+    Int(options.rawValue)
+  }
+  #endif
+
   @objc(userNotificationCenter:willPresentNotification:withCompletionHandler:)
   public func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-    withCompletionHandler completionHandler: @escaping (Int) -> Void
+    withCompletionHandler completionHandler: @escaping (PresentationReply) -> Void
   ) {
     // delegate callbacks may arrive off the main queue.
     DispatchQueue.main.async {
       guard let listeners = self.currentListeners() else {
         // nobody listens: show immediately instead of waiting out the
         // timeout below.
-        completionHandler(Int(UNNotificationPresentationOptions([.banner, .list, .sound, .badge]).rawValue))
+        completionHandler(Self.reply([.banner, .list, .sound, .badge]))
         return
       }
       let requestId = UUID().uuidString

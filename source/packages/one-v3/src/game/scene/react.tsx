@@ -417,6 +417,21 @@ export function View({
           if (world.needsFrame || !armWake()) wake()
         }
         let lastStep = -Infinity
+        // perf: a preview slot can open between display ticks. resume a
+        // capped view then to avoid waiting another refresh for a new pose.
+        const resume = () => {
+          if (
+            !live ||
+            frame === undefined ||
+            views.count !== 1 ||
+            world.paused ||
+            qualityRef.current.frameRate === 'display'
+          ) {
+            return
+          }
+          cancelAnimationFrame(frame)
+          tick()
+        }
         const tick = (time = performance.now()) => {
           if (!live) return
           // perf: skipping a pose forces two full transform uploads on the
@@ -429,7 +444,7 @@ export function View({
             !world.paused &&
             readiness === 'fired' &&
             time - lastStep < 50 &&
-            player.backpressured()
+            player.backpressured(resume)
           if (defer || !tickDue(time)) {
             frame = requestAnimationFrame(tick)
             return

@@ -35,6 +35,7 @@ import { NativeActivityIndicator } from '../ios/native-activity-indicator'
 import { NativeMask, NativeBlur, NativeEdgeFade } from '../ios/native-effects'
 import { NativeInputAccessory } from '../ios/native-input-accessory'
 import { nativeKeyboardViews } from '../ios/native-keyboard-views'
+import { NativeModal } from '../ios/native-modal'
 import { NativeCamera, NativePictureInPicture } from '../ios/native-one-hosts'
 import { NativeRefreshControl } from '../ios/native-refresh-control'
 import { NativeScrollScope } from '../ios/native-scroll-scope'
@@ -155,6 +156,12 @@ export function supportedNativeComponent(name: string) {
   }
   if (name === 'RNSScrollViewMarker') return NativeScrollScope
   if (name === 'PullToRefreshView') return NativeRefreshControl
+  if (
+    process.env.VXRN_PLATFORM === 'ios' &&
+    (name === 'ModalHostView' || name === 'RCTModalHostView')
+  ) {
+    return NativeModal
+  }
   if (name === 'RCTImageView') return NativeImage
   if (
     process.env.PEACH_BROWSER_HOST !== '1' &&

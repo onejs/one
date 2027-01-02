@@ -2976,7 +2976,9 @@ public:
                                     (portalBoxes ? touchesAny(*portalBoxes, entry, dpr)
                                                  : (portal && touches(*portal, entry, dpr)));
             if (sourceHits || portalHits) {
-                if (entry.inputs.empty()) it = erase(cache, it);
+                // perf: a still-pending crop went unused on the previous hit.
+                // release its textures instead of checking hidden glass every paint.
+                if (entry.pending || entry.inputs.empty()) it = erase(cache, it);
                 else { it->second.pending = true; ++it; }
                 invalidated++;
             } else {

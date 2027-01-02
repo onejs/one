@@ -38,6 +38,7 @@ import {
   captureProofGlobRoots,
   captureProofResolutionDirectories,
 } from './proof-resolution-inputs.ts'
+import type { Metafile } from 'esbuild'
 
 export type BuildInputResolution = {
   phase: 'node' | 'vite' | 'metro' | 'jest'
@@ -667,6 +668,33 @@ export function libraryResolvedEntries(packageRoot: string): Record<string, stri
       'json5',
     ].map((name) => [name, require.resolve(name)]),
   )
+}
+
+// bundled, a dynamic import of a CommonJS package carries only `default`; run from
+// source, bun fills in the names too, so the missing one shows up only once released.
+export function namedCommonJsImports(metafile: Metafile, root = process.cwd()): string[] {
+  const refused: string[] = []
+  for (const [input, { format, imports }] of Object.entries(metafile.inputs)) {
+    if (format !== 'esm') continue
+    for (const { path, kind, original } of imports) {
+      if (kind !== 'dynamic-import' || !original) continue
+      if (metafile.inputs[path]?.format !== 'cjs') continue
+      const names = readFileSync(resolve(root, input), 'utf8')
+        .split(/await import\(\s*/)
+        .flatMap((before, index, parts) =>
+          parts[index + 1]?.slice(1).startsWith(`${original}'`)
+            ? (/\{([^{}]*)\}\s*=\s*$/.exec(before)?.[1]?.split(',') ?? [])
+            : [],
+        )
+        .map((name) => name.trim())
+        .filter((name) => name && !/^default\b/.test(name))
+      if (names.length)
+        refused.push(
+          `${input}: { ${names.join(', ')} } is undefined once bundled; import ${original} statically or read it from .default`,
+        )
+    }
+  }
+  return refused
 }
 
 export function packageResolutionDirectories(
@@ -1384,3 +1412,13 @@ export function requireViteBuildInputs(
   const record = readViteBuildInputs(outDir, recordName)
   requireBuildInputsCurrent(record, record.root, repositoryRoot)
 }
+
+// the files a project's own jest loads. they bundle without the compiler's embedded assets.
+export const JEST_DRIVER_ENTRIES = [
+  'index.ts',
+  'jest-preset.cjs',
+  'jest-config.cjs',
+  'jest-environment.cjs',
+  'jest-setup-after-env.cjs',
+  'jest-transform.cjs',
+]

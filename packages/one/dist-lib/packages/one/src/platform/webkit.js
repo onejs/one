@@ -1,1 +1,1 @@
-function t(){let e=globalThis.navigator?.userAgent??"";return/\bAppleWebKit\//.test(e)&&!/\b(?:Chrome|HeadlessChrome|Chromium)\//.test(e)}export{t as isWebKit};
+function t(){let e=globalThis.navigator?.userAgent??"";return/\bAppleWebKit\//.test(e)&&!/\b(?:Chrome|HeadlessChrome|Chromium)\//.test(e)}function r(e){return t()||e.adapterInfo?.architecture==="apple"}export{t as isWebKit,r as isWebKitDevice};

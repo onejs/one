@@ -11,6 +11,7 @@ import {
 } from 'react'
 /** @jsxRuntime classic */
 /** @jsx createElement */
+// perf: the style table that also has this pulls 30 react native files and 17 KB into the simulator's startup.
 import processFontVariationSettings from 'react-native/Libraries/StyleSheet/processFontVariationSettings'
 import { NativeViewContext } from './native-view-context'
 import { TextAncestorContext } from './text-ancestor-context'

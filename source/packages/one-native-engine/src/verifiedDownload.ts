@@ -182,6 +182,8 @@ export async function downloadToFile(
     started?(file: string): void
     wrote?(written: number): void
     pace?(): Promise<void>
+    /** what to call the file when a slow download says how far it is. */
+    label?: string
   },
 ): Promise<void> {
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
@@ -202,6 +204,10 @@ export async function downloadToFile(
       handle = await fs.promises.open(tmp, 'w')
       follower?.started?.(tmp)
       let written = 0
+      const total = res.headers.get('content-encoding')
+        ? 0
+        : Number(res.headers.get('content-length'))
+      let told = Date.now()
       for (;;) {
         await follower?.pace?.()
         signal?.throwIfAborted()
@@ -218,16 +224,18 @@ export async function downloadToFile(
         }
         written += value.byteLength
         follower?.wrote?.(written)
+        if (follower?.label && total && Date.now() - told >= 10_000) {
+          told = Date.now()
+          const mb = (bytes: number) => Math.round(bytes / 1e6)
+          process.stderr.write(
+            `  ${follower.label}: ${mb(written)} of ${mb(total)} MB downloaded\n`,
+          )
+        }
       }
       await handle.close()
       handle = undefined
-      if (!res.headers.get('content-encoding')) {
-        const header = res.headers.get('content-length')
-        const expected = header ? Number(header) : Number.NaN
-        if (Number.isFinite(expected) && expected > 0 && written !== expected) {
-          throw new Error(`incomplete download (${written}/${expected} bytes): ${url}`)
-        }
-      }
+      if (total && written !== total)
+        throw new Error(`incomplete download (${written}/${total} bytes): ${url}`)
       completed = true
       await publishDownload(tmp, destPath, signal)
       return
@@ -326,8 +334,9 @@ export interface VerifiedTarball {
   prepare?(dir: string): Promise<void>
   // throws unless the unpacked tree, at the staging dir it is passed, may land
   verify?(dir: string): void | Promise<void>
-  // check again under the lock before downloading, and before exchanging a damaged tree
-  repair?: { intact(): boolean; exchange(staged: string): void }
+  // check again under the lock before downloading, and before exchanging a damaged tree.
+  // an exchange that answers false leaves the tree to be moved aside.
+  repair?: { intact?(): boolean; exchange(staged: string): boolean | void }
   extractZip?(archive: string, dir: string): Promise<void>
   // leading path components to drop, as `tar --strip-components`
   stripComponents?: number
@@ -349,7 +358,7 @@ export async function installVerifiedTarball(tarball: VerifiedTarball): Promise<
   await withRuntimeInstallLock(
     destDir,
     async () => {
-      if (tarball.repair?.intact()) return
+      if (tarball.repair?.intact?.()) return
       if (!presentAtStart && fs.existsSync(path.join(destDir, installedMarker))) {
         await tarball.verify?.(destDir)
         return
@@ -394,6 +403,7 @@ async function installVerifiedTarballLocked(
     },
     wrote: (written: number) => unpackings.at(-1)?.wrote(written),
     pace: tarball.pace,
+    label,
   }
   const stop = () => {
     for (const unpacking of unpackings) void unpacking.stop()
@@ -407,7 +417,7 @@ async function installVerifiedTarballLocked(
           archivePath,
           signal,
           headers,
-          zip ? { pace: tarball.pace } : follower,
+          zip ? { pace: tarball.pace, label } : follower,
         )
       const actual = await digestFile(
         archivePath,
@@ -454,10 +464,8 @@ async function installVerifiedTarballLocked(
         await tarball.verify?.(destDir)
         return
       }
-      if (tarball.repair) {
-        if (!tarball.repair.intact()) tarball.repair.exchange(tmpDir)
-        return
-      }
+      const { repair } = tarball
+      if (repair && (repair.intact?.() || repair.exchange(tmpDir) !== false)) return
       // replace the existing tree (a forced reinstall, or a broken one) by moving
       // it aside first. if another installer lands its verified copy in between,
       // that copy has the same digest, so keep it.

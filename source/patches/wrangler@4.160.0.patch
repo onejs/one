@@ -1,5 +1,5 @@
 diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
-index 6a5b3a9..e4441ad 100644
+index 6a5b3a9..955b73a 100644
 --- a/wrangler-dist/cli.js
 +++ b/wrangler-dist/cli.js
 @@ -147141,7 +147141,8 @@
@@ -73,7 +73,26 @@ index 6a5b3a9..e4441ad 100644
  
  // ../deploy-helpers/src/deploy/helpers/jwt.ts
  var decodeJwtPayload, isJwtExpired;
-@@ -170804,6 +170834,7 @@
+@@ -170417,13 +170447,14 @@
+       logger.info(
+         `\u{1F300} Found ${numberFilesToUpload} new or modified static asset${numberFilesToUpload > 1 ? "s" : ""} to upload. Proceeding with upload...`
+       );
+-      const manifestLookup = Object.entries(manifest);
++      // searching the whole manifest for each new file took 6 seconds for 9,700 of 61,000.
++      const manifestLookup = /* @__PURE__ */ new Map();
++      for (const entry of Object.entries(manifest))
++        if (!manifestLookup.has(entry[1].hash)) manifestLookup.set(entry[1].hash, entry);
+       let assetLogCount = 0;
+       const assetBuckets = initializeAssetsResponse.buckets.map((bucket) => {
+         return bucket.map((fileHash) => {
+-          const manifestEntry = manifestLookup.find(
+-            (file3) => file3[1].hash === fileHash
+-          );
++          const manifestEntry = manifestLookup.get(fileHash);
+           if (manifestEntry === void 0) {
+             throw new FatalError(
+               `A file was requested that does not appear to exist.`,
+@@ -170804,6 +170835,7 @@
        const files = await fs$1.readdir(dir2, { recursive: true });
        logReadFilesFromDirectory(dir2, files);
        const manifest = {};
@@ -81,7 +100,7 @@ index 6a5b3a9..e4441ad 100644
        const { assetsIgnoreFunction, assetsIgnoreFilePresent } = await createAssetsIgnoreFunction(dir2).catch((error64) => {
          if (error64 instanceof InvalidAssetsIgnoreError) {
            throw new UserError(error64.message, {
-@@ -170845,13 +170876,14 @@
+@@ -170845,13 +170877,14 @@
                  { telemetryMessage: "Asset too large" }
                );
              }
@@ -100,7 +119,7 @@ index 6a5b3a9..e4441ad 100644
        return manifest;
      }, "buildAssetManifest");
      __name(logAssetUpload, "logAssetUpload");
-@@ -186936,7 +186968,7 @@
+@@ -186936,7 +186969,7 @@
      // The one switch for local observability: this env var tells Miniflare core
      // to attach the trace collector to each user worker.
      unsafeObservability: getLocalObservabilityEnabledFromEnv(),
@@ -109,3 +128,24 @@ index 6a5b3a9..e4441ad 100644
      telemetry: getMetricsConfig({ sendMetrics: config2.sendMetrics }),
      // The way we run Miniflare instances with wrangler dev is that there are two:
      //  - one holding the proxy worker,
+@@ -301699,7 +301732,7 @@
+                 path: filepath,
+                 contentType: (0, import_mime2.getType)(name2) || "application/octet-stream",
+                 sizeInBytes: filestat.size,
+-                hash: hashFile(filepath)
++                hash: ""
+               });
+             }
+           })
+@@ -301707,6 +301740,11 @@
+         return fileMap2;
+       }, "walk");
+       const fileMap = await walk(directory);
++      const entries = [...fileMap.values()];
++      const hashes = await hashFiles(entries.map((entry) => entry.path));
++      entries.forEach((entry, index) => {
++        entry.hash = hashes[index];
++      });
+       if (fileMap.size > fileCountLimit) {
+         throw new FatalError(
+           `Error: Pages only supports up to ${fileCountLimit.toLocaleString()} files in a deployment for your current plan. Ensure you have specified your build output directory correctly.`,

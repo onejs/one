@@ -33,7 +33,11 @@ import {
   sanitizerLinkFlags,
 } from '../build/cpp-checks'
 import { macRuntimeFacades, oneRuntimeSdkBindings } from '../build/one-ios-sdk-bindings'
-import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
+import {
+  minimumOneMacOS as deploymentTarget,
+  nativeSkiaLibraries,
+  nativeSkiaTree,
+} from '../closure/nativeSkia'
 import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 import { writeSkiaICUSources } from '../closure/skiaICU'
 import { drawingBindingSources } from '../drawing/binding-sources'
@@ -57,7 +61,6 @@ import {
 } from './swift-packages'
 import { buildMacOneServices } from './swift-services'
 
-const deploymentTarget = '26.0'
 const here = dirname(fileURLToPath(import.meta.url))
 const abi = dirname(here)
 const repo = resolve(abi, '../../..')
@@ -219,6 +222,7 @@ const closureCorePromise = runAsync(
   [join(abi, 'closure/build.ts'), 'native', 'library'],
   {
     ...process.env,
+    MACOSX_DEPLOYMENT_TARGET: deploymentTarget,
     PEACH_CLOSURE_OUT: coreOutput,
     ...(sanitize ? { PEACH_SANITIZE: sanitize } : {}),
     PEACH_CLOSURE_NO_EXPORTS: '1',

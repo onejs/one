@@ -641,7 +641,9 @@ const R2_MAX_BODY_DEADLINE_MS = 300_000
 // keep short idle stalls distinct from whole-body deadlines so large immutable
 // readbacks complete at realistic throughput while throttled sockets still retry.
 function r2BodyDeadlineMs(timeoutMs: number, contentLength: number | null): number {
-  if (!contentLength || contentLength <= 0) return timeoutMs
+  // R2 sends a gzipped object without its length. the stall check still ends a dead socket.
+  if (contentLength === null) return R2_MAX_BODY_DEADLINE_MS
+  if (contentLength <= 0) return timeoutMs
   const stallMs = Math.min(timeoutMs, 25_000)
   const sized = stallMs + Math.ceil((contentLength / R2_MIN_BODY_BYTES_PER_SEC) * 1000)
   return Math.max(timeoutMs, Math.min(R2_MAX_BODY_DEADLINE_MS, sized))
@@ -906,20 +908,25 @@ async function requestR2(options: {
       } else {
         const lengthHeader = response.headers.get('content-length')
         const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN
-        const bodyDeadlineMs = r2BodyDeadlineMs(
-          timeoutMs,
-          Number.isFinite(parsedLength) ? parsedLength : null,
-        )
-        deadlineTimer = setTimeout(
-          () =>
-            controller.abort(
-              new DOMException(
-                `R2 request for ${label} exceeded ${bodyDeadlineMs}ms (${received} bytes received)`,
-                'TimeoutError',
+        const headerLength = Number.isFinite(parsedLength) ? parsedLength : null
+        const bodyStartedAt = Date.now()
+        let bodyDeadlineMs = r2BodyDeadlineMs(timeoutMs, headerLength)
+        const deadlineStepMs = Math.min(1000, Math.max(1, timeoutMs))
+        const armDeadline = () => {
+          if (deadlineTimer) clearTimeout(deadlineTimer)
+          const remainingMs = Math.max(0, bodyDeadlineMs - (Date.now() - bodyStartedAt))
+          deadlineTimer = setTimeout(
+            () =>
+              controller.abort(
+                new DOMException(
+                  `R2 request for ${label} exceeded ${bodyDeadlineMs}ms (${received} bytes received)`,
+                  'TimeoutError',
+                ),
               ),
-            ),
-          bodyDeadlineMs,
-        )
+            remainingMs,
+          )
+        }
+        armDeadline()
         const chunks: Buffer[] = []
         reader = response.body?.getReader()
         while (reader) {
@@ -929,6 +936,21 @@ async function requestR2(options: {
           if (chunk.done) break
           received += chunk.value.byteLength
           chunks.push(Buffer.from(chunk.value))
+          // bun strips or sends compressed content-length on encoded streams;
+          // grow the whole-body budget with received bytes so healthy large
+          // transfers finish while throttled sockets still time out.
+          const earnedDeadlineMs = r2BodyDeadlineMs(
+            timeoutMs,
+            Math.max(headerLength ?? 0, received),
+          )
+          if (
+            earnedDeadlineMs >= bodyDeadlineMs + deadlineStepMs ||
+            (earnedDeadlineMs > bodyDeadlineMs &&
+              earnedDeadlineMs === R2_MAX_BODY_DEADLINE_MS)
+          ) {
+            bodyDeadlineMs = earnedDeadlineMs
+            armDeadline()
+          }
         }
         return {
           bytes: Buffer.concat(chunks, received),

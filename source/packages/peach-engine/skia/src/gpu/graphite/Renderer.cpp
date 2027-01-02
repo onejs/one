@@ -81,6 +81,11 @@ std::optional<SkIRect> RenderStep::getScissor(const DrawParams& params,
     }
 
     Rect drawBounds = params.drawBounds();
+    // perf: batch adjacent rounded controls with different hard pixel clips. The L1
+    // step clips each instance. Keep the hardware scissor for large clipped draws.
+    if (fRenderStepID == RenderStepID::kAnalyticRRectL1 && params.canClipRRectInShader()) {
+        return currentScissor == deviceBounds ? std::nullopt : std::optional<SkIRect>(deviceBounds);
+    }
     if (params.geometry().isShape() && params.geometry().shape().inverted()) {
         // For inverse filled shapes, the scissor is able to be handled in unique ways.
         if (fFlags & Flags::kInverseFillsScissor) {

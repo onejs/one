@@ -891,7 +891,7 @@ peach_status Desktop::paint(double time) {
   if (status != PEACH_OK) return status;
   if (scrollNode_) updateScrollbars(scrollNode_);
   const auto dialog = paintPresentations(time);
-  controls.layout(core_, surface_, dialog);
+  controls.layout(core_, surface_, dialog, presentationContents());
   // the accessibility walk reads every mounted node; screen readers need no more than 10 Hz of it
   if (!accessibilitySource_)
     accessibilitySource_ = g_timeout_add(100, [](gpointer data) -> gboolean {

@@ -90,7 +90,8 @@ inline constexpr int kControllerLaunchProgress = kAppTwoGeneration + 1;
 inline constexpr int kControllerAppOpacity = kControllerLaunchProgress + 1;
 inline constexpr int kInspectMode = kControllerAppOpacity + 1;
 inline constexpr int kPermissionOverlay = kInspectMode + 1;
-inline constexpr int kWords = kPermissionOverlay + 1;
+inline constexpr int kFrontActivity = kPermissionOverlay + 1;  // peach_shell::Activity
+inline constexpr int kWords = kFrontActivity + 1;
 inline constexpr int32_t kServiceWakeByte = kDataByte + kWords * sizeof(double);
 }  // namespace shell
 

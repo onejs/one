@@ -25,8 +25,10 @@ constexpr size_t kLaneBytes = kLanes * sizeof(double);
 constexpr std::string_view kGuestBitmapPrefix = "peach-guest-bitmap:";
 constexpr std::string_view kSharedRasterPrefix = "peach-raster:";
 constexpr std::string_view kPresentedPanel = "peach-presented-panel:";
+constexpr std::string_view kPresentedTop = "peach-presented-panel:top";
 // the same with the shell's keyboard on it, which is above the app and not in its surface
 constexpr std::string_view kShellKeyboard = "peach-presented-panel:shell-keyboard";
+constexpr std::string_view kAppKeyboard = "peach-presented-panel:app-keyboard";
 
 struct View : peach_leaf_record::View {
   const double* lanes() const { return reinterpret_cast<const double*>(bytes); }

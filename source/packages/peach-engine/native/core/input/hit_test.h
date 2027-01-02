@@ -95,6 +95,8 @@ constexpr uint32_t kGestureMenuPrepare = 1u << 17;
 constexpr uint32_t kGestureMenuItem = 1u << 18;
 constexpr uint32_t kGestureTabBarPan = 1u << 19;
 constexpr uint32_t kGestureBothAxes = 1u << 20;
+constexpr uint32_t kGestureSheetContent = 1u << 21;
+constexpr uint32_t kGestureSheetExpands = 1u << 22;
 
 // the press, long press and touch handler props a touch's targets are found
 // over (pointer_targets): a press candidate's priority in the low three bits

@@ -77,7 +77,7 @@ interface WorldInput {
 }
 
 export interface NativeScene extends WorldInput {
-  backpressured?: () => boolean
+  backpressured?: (resume?: () => void) => boolean
   (op: 0, width: number, height: number, targets: Targets): void
   (op: 1, settings: Float32Array, cameras: Uint32Array, acknowledged: boolean): void
   (op: 2): Float64Array

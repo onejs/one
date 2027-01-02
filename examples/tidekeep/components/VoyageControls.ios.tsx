@@ -1,4 +1,5 @@
 import { iOS } from 'one/ios'
+import { SettingsMenu } from './SettingsMenu.ios'
 import type { VoyageControlsProps } from './voyageControlsContract'
 
 export function VoyageControls({
@@ -21,19 +22,22 @@ export function VoyageControls({
         ))}
       </iOS.Picker>
       <p className="tide-subtitle">{level.subtitle}</p>
-      <iOS.Button
-        label="Light the lamp"
-        style={{ width: '100%', maxWidth: 400, height: 56 }}
-        swiftStyle={{
-          buttonStyle: 'glassProminent',
-          controlSize: 'extraLarge',
-          buttonSizing: 'flexible',
-          tint: '#ffd27a',
-          foregroundStyle: '#2a1c08',
-          colorScheme: 'dark',
-        }}
-        onPress={onStart}
-      />
+      <div className="launch">
+        <iOS.Button
+          label="Light the lamp"
+          style={{ flex: 1, height: 56 }}
+          swiftStyle={{
+            buttonStyle: 'glassProminent',
+            controlSize: 'extraLarge',
+            buttonSizing: 'flexible',
+            tint: '#ffd27a',
+            foregroundStyle: '#2a1c08',
+            colorScheme: 'dark',
+          }}
+          onPress={onStart}
+        />
+        <SettingsMenu />
+      </div>
     </>
   )
 }

@@ -45,6 +45,8 @@ struct ParagraphInputs {
     std::string hyphenationLocale;
     double hyphenationFactor = 0;
     bool hasNestedText = false, attributed = false, clipToHostBounds = false;
+    // skparagraph's direction of each paragraph, where they differ
+    std::vector<uint32_t> directions;
     bool swiftPlaceholder = false;
     bool skipPairKerning = false;
     TextInsets pad;

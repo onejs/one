@@ -50,6 +50,8 @@ class SourceBacking {
     refresh_ = refresh;
     presentedCard_ = presentedCard;
   }
+  // a compositor holds the last displayed frame and copies kPresentedPanel images from it
+  static bool hasPresentedFrame() { return presentedCard_; }
   static bool canUsePresentedCard(peach_node host, bool fullScreen) {
     return presentedCard_ && presentedCard_(host, fullScreen);
   }

@@ -121,6 +121,7 @@ bool crop_inverse_rrect(const ClipStack::Element& element, const Rect& deviceBou
 sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
                                                         const ClipStack::ElementList* elementList,
                                                         const Rect& deviceBounds,
+                                                        SkIRect scissor,
                                                         SkIRect* inOutBounds,
                                                         SkIPoint* outPos,
                                                         SkPoint* outShift) {
@@ -136,15 +137,10 @@ sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
     maskKey = GenerateClipMaskKey(stackRecordID, elementList, maskDeviceBounds,
                                   /*includeBounds=*/false, &keyBounds, &usesPathKey);
 
-    sk_sp<TextureProxy> atlasProxy;
-    if (usesPathKey) {
-        atlasProxy = fPathKeyAtlasMgr.findOrCreateEntry(fRecorder, maskKey, elementList,
-                                                        maskDeviceBounds, keyBounds, outPos);
-    } else {
-        atlasProxy = fSaveRecordKeyAtlasMgr.findOrCreateEntry(fRecorder, maskKey, elementList,
-                                                              maskDeviceBounds, keyBounds, outPos);
-    }
-    if (atlasProxy) {
+    auto& atlas = usesPathKey ? fPathKeyAtlasMgr : fSaveRecordKeyAtlasMgr;
+    if (auto atlasProxy = atlas.findOrCreateEntry(fRecorder, maskKey, elementList, maskDeviceBounds,
+                                                   keyBounds, maskDeviceBounds.contains(scissor),
+                                                   outPos)) {
         return atlasProxy;
     }
 
@@ -267,18 +263,24 @@ sk_sp<TextureProxy> ClipAtlasManager::DrawAtlasMgr::findOrCreateEntry(
             Recorder* recorder,
             const skgpu::UniqueKey& maskKey,
             const ClipStack::ElementList* elementList,
-            SkIRect maskDeviceBounds,
+            SkIRect& maskDeviceBounds,
             SkIRect keyBounds,
+            bool useWholeEntry,
             SkIPoint* outPos) {
     MaskHashEntry* entry = fMaskCache.find(maskKey);
     while (entry) {
         // If this entry is large enough to contain the clip, use it
         if (entry->fBounds.contains(keyBounds)) {
             SkIPoint topLeft = entry->fLocator.topLeft();
-            // We need to adjust the returned outPos to reflect the subset we're using
-            SkIPoint subsetRelativePos = keyBounds.topLeft() - entry->fBounds.topLeft();
-            *outPos = SkIPoint::Make(topLeft.x() + kEntryPadding + subsetRelativePos.x(),
-                                     topLeft.y() + kEntryPadding + subsetRelativePos.y());
+            *outPos = SkIPoint::Make(topLeft.x() + kEntryPadding, topLeft.y() + kEntryPadding);
+            // perf: adjacent controls can share the same clip uniform when their scissor
+            // confines all samples to the requested subset. otherwise keep its padding.
+            if (useWholeEntry) {
+                maskDeviceBounds = entry->fBounds.makeOffset(maskDeviceBounds.topLeft() -
+                                                              keyBounds.topLeft());
+            } else {
+                *outPos += keyBounds.topLeft() - entry->fBounds.topLeft();
+            }
             fDrawAtlas->setLastUseToken(entry->fLocator,
                                         recorder->priv().tokenTracker()->nextFlushToken());
             return fDrawAtlas->getProxies()[entry->fLocator.pageIndex()];

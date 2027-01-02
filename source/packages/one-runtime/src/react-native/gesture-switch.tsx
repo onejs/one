@@ -66,6 +66,7 @@ export const Switch = forwardRef<unknown, SwitchProps>(function Switch(props, re
         onTint: processColor(props.trackColor?.true),
         offTint: processColor(props.trackColor?.false),
         thumbTint: processColor(props.thumbColor),
+        background: processColor(props.ios_backgroundColor),
         label: props.accessibilityLabel,
         hint: props.accessibilityHint,
         identifier: props.testID,

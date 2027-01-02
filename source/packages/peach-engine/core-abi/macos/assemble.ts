@@ -110,6 +110,7 @@ export function assembleMacOSApp({
   notifications,
   calendar,
   audio,
+  locationUsage,
   faceUsage,
   trackingUsage,
   cameraUsage,
@@ -142,6 +143,7 @@ export function assembleMacOSApp({
   notifications?: NativeAppManifest['notifications']
   calendar?: NativeAppManifest['calendar']
   audio?: NativeAppManifest['audio']
+  locationUsage?: string
   faceUsage?: string
   trackingUsage?: NonNullable<NonNullable<NativeAppManifest['ios']>['infoPlist']>[string]
   cameraUsage?: string
@@ -223,6 +225,7 @@ export function assembleMacOSApp({
       NSMicrophoneUsageDescription: audio?.microphone ?? speech?.microphone,
     }),
     ...(speech && { NSSpeechRecognitionUsageDescription: speech.recognition }),
+    ...(locationUsage && { NSLocationUsageDescription: locationUsage }),
     ...(faceUsage && { NSFaceIDUsageDescription: faceUsage }),
     ...(typeof trackingUsage === 'string' && {
       NSUserTrackingUsageDescription: trackingUsage,

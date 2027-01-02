@@ -443,7 +443,7 @@ class Renderer {
   const RenderOutput* findOutput(uint32_t id) const;
   void requestAsset(uint32_t id);
   EffectTargets& ensureEffectTargets(const RenderTargets& targets);
-  enum EffectUses : uint32_t { EffectDepth = 1, EffectDisplay = 2, EffectOpaque = 4 };
+  enum EffectUses : uint32_t { EffectDepth = 1, EffectDisplay = 2, EffectOpaque = 4, EffectLights = 8 };
   uint32_t collectEffects(const Tick& tick, const View& camera, const Vec3& eye, bool linear);
   struct ShadowMap;
   // which of the effect targets holds the graded image, when 'taa' still has to draw it
@@ -531,7 +531,7 @@ class Renderer {
     float time, exposure;
   };
   void drawOpaqueEffects(const wgpu::CommandEncoder& encoder, const CameraStage& stage, FrameStats& stats);
-  enum KernelReads : uint32_t { AnyKernel = 1, KernelDepth = 2, KernelColor = 4 };
+  enum KernelReads : uint32_t { AnyKernel = 1, KernelDepth = 2, KernelColor = 4, KernelLights = 8 };
   uint32_t collectKernels(const Tick& tick, uint32_t camera, uint64_t frame);
   void encodeKernels(const Ticks& ticks, float alpha, float time, const wgpu::CommandEncoder& encoder,
       const CameraStage* stage);

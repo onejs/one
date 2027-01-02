@@ -173,6 +173,16 @@ public:
 
     // Optional stroke parameters if the geometry is stroked instead of filled
     bool isStroke() const { return fStroke.has_value(); }
+    bool canClipRRectInShader() const {
+        if (this->isStroke() || !fGeometry.isShape() || !fGeometry.shape().isRRect() ||
+            fGeometry.shape().inverted()) {
+            return false;
+        }
+        const SkRRect& rr = fGeometry.shape().rrect();
+        const SkVector radius = rr.getSimpleRadii();
+        return (rr.isSimple() || rr.isOval()) && radius.x() == radius.y() &&
+               fDrawBounds.makeOutset(2.f).contains(fTransformedShapeBounds);
+    }
     const StrokeStyle& strokeStyle() const {
         SkASSERT(this->isStroke());
         return *fStroke;

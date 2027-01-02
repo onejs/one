@@ -140,7 +140,8 @@ class ValuesHost : public DomTree {
   // sets or clears one transform list entry's value; true when it changed
   virtual bool transformChannel(int slot, size_t index, std::optional<double> value) = 0;
   virtual void transformChannelsChanged(int slot) = 0;
-  virtual void transformMotion(int slot, peach_motion_property, std::optional<double> value) = 0;
+  // true when the host needs transformChannelsChanged to present the new motion.
+  virtual bool transformMotion(int slot, peach_motion_property, std::optional<double> value) = 0;
   virtual bool isObserved(peach_value) const { return false; }
   virtual void observedValuesChanged() {}
   virtual bool anchorsOnFrame() const { return false; }

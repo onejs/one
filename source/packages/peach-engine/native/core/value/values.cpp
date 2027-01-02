@@ -326,7 +326,10 @@ void publishValues(ValuesHost& host) {
       }
       const auto property = peach_motion_property(reader.field & 0xffu);
       if (!(isMotionField(reader.field)) || property > PEACH_MOTION_ROTATE_Z) continue;
-      host.transformMotion(target, property, value.data.number[0]);
+      // perf: present a node's x, y and rotation together. flushing each
+      // property rebuilt its transform and layer style several times per frame.
+      if (host.transformMotion(target, property, value.data.number[0]))
+        changedTransforms.push_back(target);
     }
   }
   std::sort(changedTransforms.begin(), changedTransforms.end());
@@ -937,8 +940,9 @@ peach_status valueUnbind(ValuesHost& host, peach_node node, uint32_t field, bool
         cancelPresentation(host, node, *motion);
         owned = motion->owned;
         motions->erase(motion);
-        if (restoreTransform && property <= PEACH_MOTION_ROTATE_Z)
-          host.transformMotion(target, property, std::nullopt);
+        if (restoreTransform && property <= PEACH_MOTION_ROTATE_Z &&
+            host.transformMotion(target, property, std::nullopt))
+          host.transformChannelsChanged(target);
       }
     }
   }

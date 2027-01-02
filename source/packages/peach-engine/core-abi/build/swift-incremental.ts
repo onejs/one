@@ -24,6 +24,53 @@ export const swiftModuleSuffixes = [
   '-Swift.h',
 ]
 
+// bumped when objects kept from earlier builds can no longer be trusted
+export const swiftObjectsFormat = 2
+
+// what a file declares as `some`, with the code that decides the type behind it
+function opaqueDeclarations(source: string) {
+  const found: { name: string; local: boolean; code: string }[] = []
+  let declared = { name: '', local: false }
+  for (const match of source.matchAll(
+    /(private\s(?:[ \t]*\w+[ \t]+)*?)?\b(?:func|var)\s+`?(\w+)|(?:->|:)\s*some\s[^{}]*/g,
+  )) {
+    if (match[2]) declared = { name: match[2], local: !!match[1] }
+    else if (declared.name) {
+      const start = match.index + match[0].length
+      let end = start
+      let depth = 0
+      do {
+        if (source[end] === '{') depth++
+        else if (source[end] === '}') depth--
+      } while (depth > 0 && ++end < source.length)
+      found.push({ ...declared, code: source.slice(start, end) })
+    }
+  }
+  return found
+}
+
+// swift compiles the type behind `some` into its callers, and its incremental build leaves them
+// alone when only that type changed. adds each file that names one, through other `some` code too
+export function withOpaqueCallers(
+  sources: ReadonlyMap<string, string>,
+  changed: Iterable<string>,
+) {
+  const files = new Set(changed)
+  const declarations = [...sources].flatMap(([file, source]) =>
+    opaqueDeclarations(source).map((entry) => ({ ...entry, file })),
+  )
+  const reached = new Set(declarations.filter(({ file }) => files.has(file)))
+  for (const { name, local, file: owner } of reached) {
+    // every view has a body, which only a direct read compiles in
+    const use = new RegExp(name === 'body' ? '\\)\\.body\\b' : `\\b${name}\\b`)
+    if (!local)
+      for (const [file, source] of sources) if (use.test(source)) files.add(file)
+    for (const entry of declarations)
+      if ((!local || entry.file === owner) && use.test(entry.code)) reached.add(entry)
+  }
+  return files
+}
+
 export async function incrementalSwiftObjects(
   toolchain: SwiftToolchain,
   state: string,
@@ -40,16 +87,15 @@ export async function incrementalSwiftObjects(
   const outputMap: Record<string, { object?: string; 'swift-dependencies': string }> = {
     '': { 'swift-dependencies': join(state, name + '.priors') },
   }
+  const texts = new Map<string, string>()
+  const changed: string[] = []
   const files = sources.map(({ source, file }) => {
     const input = join(state, 'sources', file)
     const output = join(state, 'objects', file)
-    const bytes = readFileSync(source)
-    for (const condition of sdkConditions(bytes.toString('utf8')))
-      conditions.add(condition)
-    if (!existsSync(input) || !readFileSync(input).equals(bytes)) {
-      mkdirSync(dirname(input), { recursive: true })
-      writeFileSync(input, bytes)
-    }
+    const text = readFileSync(source, 'utf8')
+    for (const condition of sdkConditions(text)) conditions.add(condition)
+    texts.set(input, text)
+    if (!existsSync(input) || readFileSync(input, 'utf8') !== text) changed.push(input)
     mkdirSync(dirname(output), { recursive: true })
     const object = output + '.o'
     outputMap[input] = { object, 'swift-dependencies': output + '.swiftdeps' }
@@ -60,6 +106,11 @@ export async function incrementalSwiftObjects(
       previous: statSync(object, { throwIfNoEntry: false })?.mtimeMs,
     }
   })
+  // callers go first, so a build that stops here still finds the change next time
+  for (const input of [...withOpaqueCallers(texts, changed)].reverse()) {
+    mkdirSync(dirname(input), { recursive: true })
+    writeFileSync(input, texts.get(input)!)
+  }
   const map = join(state, 'output-file-map.json')
   writeFileSync(map, JSON.stringify(outputMap))
   const prefix = join(state, name)
@@ -136,6 +187,7 @@ export async function incrementalSwiftModule(
   const state = join(directory, 'swift-incremental', name)
   const interopHash = createHash('sha256').update(
     JSON.stringify([
+      swiftObjectsFormat,
       swiftCompilerFlags(toolchain, '-O'),
       readFileSync(join(toolchain.sdkPath, 'SDKSettings.json'), 'utf8'),
       flags,

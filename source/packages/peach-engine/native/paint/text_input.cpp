@@ -19,6 +19,7 @@
 #include "../core/style/visual_style.h"
 #include "../paint/boundary_policy.h"
 #include "../text/font_extras.h"
+#include "../text/paragraph_build.h"
 #include "../text/typography.h"
 #include "../text/attributed_paragraph.h"
 #include "../pointer_lane.h"
@@ -197,7 +198,7 @@ static void paintHandles(SkCanvas* canvas, double x, double y,
     if (p[5]) drawKnob(x + p[6], y + p[7]);
   }
   if (p[8]) {
-    const double hx = x + p[9] + p[11];
+    const double hx = x + (p[13] ? p[14] : p[9] + p[11]);
     const double inset = iosInput ? 1 : 0;
     if (p[16]) {
       canvas->save();
@@ -276,6 +277,13 @@ uint64_t editingPaintKey(int slot) {
 bool isField(int slot) {
   return slot >= 0 && (peach_paint::nodeFacts(slot).flags & peach_paint::kNodeTextInput);
 }
+// a field's own text. a background view or an icon can come before it
+static int textChild(int field) {
+  int child = integer(field, peach_scene::kFirstChild);
+  while (child >= 0 && peach_paint::nodeFacts(child).kind != peach_paint::paintField("text"))
+    child = integer(child, peach_scene::kNextSibling);
+  return child;
+}
 int textFieldOwner(int paragraph) {
   if (isField(paragraph)) return paragraph;
   if (peach_paint::nodeFacts(paragraph).kind != peach_paint::paintField("text")) return -1;
@@ -303,10 +311,14 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   const auto& props = nodeProps(fieldOwner);
   const auto& selection = props.get("selectionColor");
 #ifdef PEACH_STANDALONE_PAINT
+  const bool guestLine = false;
   const float* guestTint = nullptr;
 #else
-  const auto* guestTint = input && peach_uikit::ownsEditor(peach_scene_node_handle(fieldOwner))
-      ? visualTintColor(fieldOwner, dark) : nullptr;
+  const auto editor = input ? peach_scene_node_handle(fieldOwner) : PEACH_NODE_NONE;
+  const bool guest = input && peach_uikit::ownsEditor(editor);
+  const auto* guestTint = guest ? visualTintColor(fieldOwner, dark) : nullptr;
+  // a React Native text view carries no multiline prop, only its control record does
+  const bool guestLine = input && peach_uikit::ownsLineEditor(editor);
 #endif
   const bool tinted = guestTint || (selection.kind != kNull && selection.kind != kUndefined);
   peach_text_style_read(slot, dark);
@@ -315,7 +327,9 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
       ? std::string(reinterpret_cast<const char*>(peach_text_family_ptr(slot)), t[kTOutFontFamilyLen]) : "";
   const bool swift = policyTrue(policyStyle(slot, "_swiftUIText")) ||
       (!input && policyTrue(policyStyle(slot, "selectable")));
+  // a UIKit text field draws its text in a child
   const bool field = (fieldOwner == slot && !props.get("multiline").truthy()) ||
+      (guestLine && !layoutStyleFlag(fieldOwner, peach_style_store::field("_textKitLeadingAbove"))) ||
       policyTrue(policyStyle(slot, "_fieldLine"));
   const bool readonly = ios && swift;
   const auto& registry = fontRegistry();
@@ -402,7 +416,7 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   out[31] = pad[0]; out[32] = pad[2];
   if (ios && input) {
     if (field) setSelectionSpan(out, kTextFieldSpan);
-    else if (props.get("multiline").truthy() ||
+    else if (props.get("multiline").truthy() || policyStyle(slot, "_textViewBlock").truthy() ||
              layoutStyleFlag(fieldOwner, peach_style_store::field("_textKitLeadingAbove")))
       setSelectionSpan(out, kTextViewSpan);
   }
@@ -438,7 +452,23 @@ void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, do
   paint.setAntiAlias(false);
   canvas->drawRect(SkRect::MakeLTRB(left, bottom - 2, right, lineBottom), paint);
 }
-static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, const double* record) {
+#ifndef PEACH_STANDALONE_PAINT
+// where centred or trailing text starts in a box wider than it
+static double alignedStart(int slot, bool dark) {
+  peach_text::SelectionStyle style;
+  peach_text_style_read(slot, dark);
+  style.textStyle(peach_style_store::outputBuffer());
+  if (style.rtl || !peach_text::physicalTextAlignment(style.align, false)) return 0;
+  auto inputs = peach_text::paragraphInputs(slot, peach_core_scene::sceneDevice().scale);
+  const double width = std::max(0.0, inputs.width - inputs.pad.left - inputs.pad.right);
+  const auto* built = peach_text::ensureParagraph(slot, width, inputs);
+  if (!built) return 0;
+  const double line = built->attributed ? built->attributed->longestLine() : built->paragraph->getLongestLine();
+  return line > 0 && line < width
+      ? inputs.pad.left + peach_text::singleLineClipOffset(style.align, false, width, line) : 0;
+}
+#endif
+static std::optional<CaretPaint> engineCaret(int slot, uint64_t node, int owner, const double* record) {
   if (!isFocused(owner) || !peach_scene_node_valid(cursorNode) || (record && record[14]))
     return std::nullopt;
 #ifndef PEACH_STANDALONE_PAINT
@@ -470,7 +500,7 @@ static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, 
     } else if (selection.kind != peach_paint::kNull && selection.kind != peach_paint::kUndefined) {
       propColor(selection, dark, tint);
     }
-    int placeholder = integer(slot, peach_scene::kFirstChild);
+    int placeholder = textChild(slot);
     if (placeholder < 0) placeholder = peach_core_scene::sceneSlots().placeholderChild(slot);
     const bool nativeTextView = device.personality == PEACH_PERSONALITY_IOS &&
         peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_textKitLeadingAbove"));
@@ -488,7 +518,7 @@ static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, 
               ? style[peach_style_store::kTOutLineHeight] : peach_text::iosSystemLineHeight(size);
           if (height > 1.5 * line) height = line;
         }
-        return paint(number(placeholder, peach_scene::kX) + 1,
+        return paint(number(placeholder, peach_scene::kX) + std::max(1.0, alignedStart(placeholder, dark)),
                      number(placeholder, peach_scene::kY), height, tint);
       }
     }
@@ -520,6 +550,20 @@ static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, 
   }
 #endif
   return std::nullopt;
+}
+
+static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, const double* record) {
+  auto caret = engineCaret(slot, node, owner, record);
+#ifndef PEACH_STANDALONE_PAINT
+  if (const auto authored = caret ? authoredCaret(cursorNode) : std::nullopt) {
+    const auto& [dx, dy, height] = *authored;
+    if (height <= 0) return std::nullopt;
+    (*caret)[0] += dx;
+    (*caret)[1] += dy;
+    (*caret)[2] = height;
+  }
+#endif
+  return caret;
 }
 
 void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, double y,
@@ -581,7 +625,7 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
   const int end = std::max(facts.selectionStart, facts.selectionEnd);
   if (stage == PaintStage::highlight || stage == PaintStage::readonlyHighlight) {
     if (readonly != (stage == PaintStage::readonlyHighlight)) return;
-    const double* rects = peach_selection_query(node, 0, start, end, 0, 0);
+    const double* rects = peach_selection_query(node, 0, start, end, 1, 0);
     paintHighlight(canvas, x, y, record[19], record[20], record[21], record[22],
                    (readonly || iosInput) && record[33] == 0 ? 1 : 0, rects[0], rects + 1);
     return;
@@ -709,10 +753,7 @@ bool layoutCaretRect(double* rect) {
   int slot = owner;
   auto caret = caretLanes(owner);
   if (caret.empty()) {
-    for (slot = integer(owner, peach_scene::kFirstChild); slot >= 0;
-         slot = integer(slot, peach_scene::kNextSibling)) {
-      if (peach_paint::nodeFacts(slot).kind == peach_paint::paintField("text")) break;
-    }
+    slot = peach_text_input::textChild(owner);
     if (slot < 0) return false;
     caret = caretLanes(slot);
   }

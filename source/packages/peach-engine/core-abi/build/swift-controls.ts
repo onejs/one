@@ -21,6 +21,7 @@ import {
   incrementalSwiftObjects,
   linkSwiftObjects,
   swiftModuleSuffixes,
+  swiftObjectsFormat,
 } from './swift-incremental'
 import { relocate, swiftCompilerFlags, type SwiftToolchain } from './swift-module'
 
@@ -105,6 +106,7 @@ export async function swiftControls(
   const variant = createHash('sha256')
     .update(
       JSON.stringify([
+        swiftObjectsFormat,
         version,
         sdkSettings,
         compiler,

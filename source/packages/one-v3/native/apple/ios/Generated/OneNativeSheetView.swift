@@ -66,14 +66,13 @@ extension EnvironmentValues {
 }
 
 extension View {
-  // the sheet's material shows through a stack and a scroll container in its content
+  // the sheet's material shows through a stack in its content. a list is left alone: ios
+  // clears it while the sheet rests partway and gives it back its ground at full height
   @ViewBuilder func oneNativeSheetContentBackground(_ sheet: Bool) -> some View {
-    if !sheet {
-      self
-    } else if #available(iOS 18.0, *) {
-      containerBackground(.clear, for: .navigation).scrollContentBackground(.hidden)
+    if sheet, #available(iOS 18.0, *) {
+      containerBackground(.clear, for: .navigation)
     } else {
-      scrollContentBackground(.hidden)
+      self
     }
   }
 }

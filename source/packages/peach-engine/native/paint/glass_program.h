@@ -1002,16 +1002,7 @@ class GlassPrograms {
             return held_.image->makeSubset(surface_->baseRecorder(),
                                            crop.makeOffset(-held_.crop.topLeft()), {});
         if (inLayer()) return captureLayers(crop, layers_.size());
-#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-        // snapSpecial copies the top device into budgeted scratch storage. a
-        // saveLayer can replace that device while the backdrop still reads the root.
-        if (peach_graphite_reuses_glass_captures(surface_->recorder())) {
-            auto canvas = surface_->getCanvas();
-            if (peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
-                return peach_backdrop::snapshot(canvas, crop);
-        }
-#endif
-        return peach_surface_snapshot::snapshot(surface_, crop);
+        return peach_backdrop::rootSnapshot(surface_, crop);
     }
     sk_sp<SkImage> sharp(int x, int y, int w, int h, const Operation& op) {
         if (!surface_ || w <= 0 || h <= 0) return nullptr;

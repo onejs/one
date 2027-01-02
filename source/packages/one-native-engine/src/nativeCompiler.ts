@@ -36,10 +36,12 @@ import {
 } from '../../one-v3/src/build/ios/iosAppShell'
 import { nativeAssetPlugin } from './assets'
 import { desktopReactNativeFile } from './desktopReactNativeResolve'
-import { nativeFlowSource, nativeFlowTransform } from './hostFlow'
+import { hasFlowSyntax, nativeFlowSource, nativeFlowTransform } from './hostFlow'
 import {
   animatedHeaderContext,
   animatedHeaderImport,
+  expoVectorIcons,
+  isReactNavigation7,
   resolveHostPackage,
   resolveMotionImport,
   resolveReactNativeManifest,
@@ -78,6 +80,7 @@ const desktopControls = {
   Toggle: 'Toggle.macos.tsx',
 }
 const desktopControlsId = '@one/internal/desktop-controls'
+const fontVariations = 'react-native/Libraries/StyleSheet/processFontVariationSettings'
 
 const oneAppleControls = new Map(
   Object.entries(onePackage.exports).filter(([name]) => name.startsWith('./ios/')),
@@ -130,6 +133,13 @@ export function coreNativeCompiler({
   const rn = reactNativeManifest && dirname(reactNativeManifest)
   const nativeOptions = oneOptions?.native || undefined
   const plain = nativeOptions?.reactNative === false
+  const fromReactNative =
+    !plain && reactNativeManifest ? createRequire(reactNativeManifest) : undefined
+  const installed = fromReactNative?.('react-native/package.json')
+  const hasAssetRegistry = Boolean(installed?.exports?.['./asset-registry'])
+  const assetRegistry = hasAssetRegistry
+    ? 'react-native/asset-registry'
+    : '@react-native/assets-registry/registry'
   const desktopOne =
     !plain && (platform === 'macos' || platform === 'linux')
       ? modulePath(dirname(projectRequire.resolve('one/package.json')))
@@ -222,6 +232,24 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const plugin = {
     name: 'core-native-host',
     resolve(specifier, importer) {
+      // the host and generated images must use the same dependencies as the app's React Native.
+      if (fromReactNative) {
+        const dependency =
+          importer.startsWith(abi + '/') &&
+          specifier.match(/^(@react-native\/[^/]+|abort-controller)(?:\/|$)/)?.[1]
+        if (
+          specifier === assetRegistry ||
+          (dependency && installed.dependencies?.[dependency])
+        )
+          return { kind: 'file', path: modulePath(fromReactNative.resolve(specifier)) }
+        // react native 0.81 has no font variations, so its text ignores them.
+        if (
+          specifier === fontVariations &&
+          rn &&
+          !existsSync(join(rn, 'Libraries/StyleSheet/processFontVariationSettings.js'))
+        )
+          return { kind: 'virtual', id: fontVariations }
+      }
       if (specifier === 'react-dom')
         return {
           kind: 'file',
@@ -472,6 +500,14 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         }
       if (animatedHeaderImport.test(specifier))
         return { kind: 'file', path: animatedHeaderContext(projectRequire) }
+      const expoIcons = expoVectorIcons(specifier, projectRequire)
+      if (expoIcons) return { kind: 'file', path: expoIcons }
+      if (
+        specifier === './native-stack-version' &&
+        importer === join(here, 'native-stack.tsx') &&
+        isReactNavigation7(projectRequire)
+      )
+        return { kind: 'file', path: join(here, 'native-stack-version-7.ts') }
       if (
         (platform === 'ios' || platform === 'android') &&
         importer.includes('/@react-navigation/elements/') &&
@@ -578,6 +614,13 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       }
       return undefined
     },
+    load: {
+      filter: /\/processFontVariationSettings$/,
+      run(_id, _environment, kind) {
+        if (kind === 'virtual')
+          return { loader: 'js', contents: 'export default () => undefined' }
+      },
+    },
   } satisfies CompilerPlugin
   const flowStrip: CompilerPlugin = {
     name: 'core-native-flow',
@@ -586,6 +629,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       run(module, id) {
         if (typeof module.contents !== 'string')
           throw new Error(`expected text source: ${id}`)
+        if (!hasFlowSyntax(module.contents, id)) return module
         transformFlow ??= nativeFlowTransform(
           projectRequire,
           dependencyRequire === projectRequire ? undefined : dependencyRequire,
@@ -613,6 +657,12 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     bunPlugins: oneOptions?.bun?.plugins,
     conditions: conditions.length ? conditions : undefined,
     define: {
+      ...(fromReactNative && {
+        __ONE_RN_ASSET_REGISTRY__: String(hasAssetRegistry),
+        __ONE_RN_EXTERNAL_ABORT__: String(
+          Boolean(installed.dependencies?.['abort-controller']),
+        ),
+      }),
       ...Object.fromEntries(
         Object.entries(environment).map(([key, value]) => [
           `process.env.${key}`,
@@ -667,7 +717,9 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         ...plugin,
         resolve(specifier, importer) {
           const result = plugin.resolve(specifier, importer)
-          return result && { ...result, path: nativeAppInput(result.path) }
+          return result?.kind === 'file'
+            ? { ...result, path: nativeAppInput(result.path) }
+            : result
         },
       },
       nativeAssetPlugin((file, urlOnly) =>
@@ -675,7 +727,9 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           file,
           root,
           platform,
-          !urlOnly && !plain && (!isFrameworkApp || file.includes('/node_modules/')),
+          !urlOnly && !plain && (!isFrameworkApp || file.includes('/node_modules/'))
+            ? assetRegistry
+            : undefined,
           nativeAssets,
         ),
       ),

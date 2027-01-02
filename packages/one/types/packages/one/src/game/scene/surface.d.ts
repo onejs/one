@@ -1,4 +1,5 @@
 import * as d from 'typegpu/data';
+import type { MeshGeometry } from "./components.js";
 export declare const VertexInput: d.WgslStruct<{
     world: d.Vec3f;
     normal: d.Vec3f;
@@ -51,10 +52,4 @@ export declare const Surface: d.WgslStruct<{
     occlusion: d.F32;
 }>;
 export declare const attributeStride = 36;
-export declare function packVertexAttributes(geometry: {
-    vertices: Float32Array;
-    uv?: Float32Array;
-    custom?: Float32Array;
-    uv1?: Float32Array;
-    alpha?: Float32Array;
-}): Float32Array | null;
+export declare function packVertexAttributes(geometry: MeshGeometry, count: number): Float32Array<ArrayBuffer> | null;

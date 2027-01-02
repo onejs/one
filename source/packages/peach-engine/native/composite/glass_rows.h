@@ -112,6 +112,12 @@ class GlassRows {
         glass_.trim(destroy);
     }
 
+    void retireTexture(WGPUTexture texture, bool destroyNow = false) {
+        glass_.retireTexture(texture, destroyNow);
+    }
+
+    void afterSubmit() { glass_.afterSubmit(); }
+
     // the pixels (left, top, right, bottom) of its `width` by `height` source a variable blur posed
     // by `fields` copies; false when it copies none
     bool crop(const GlassMaterial& material, const double* fields, const double* affine, uint32_t width,
@@ -193,7 +199,7 @@ class GlassRows {
         SharedBackdrop& bd = backdropAt(backdropSlot);
         bd.used = true;
         if (bd.under.width != width || bd.under.height != height) {
-            glass_.release(bd.under);
+            for (GlassBackdrop::Pyramid& pyramid : bd.under.pyramids) pyramid.generation = generation - 1;
             bd.under.width = width;
             bd.under.height = height;
         }
@@ -225,7 +231,9 @@ class GlassRows {
     }
 
  private:
-    static constexpr int kSlotIdleEncodes = 1800;
+    // perf: evict unused glass backdrop pyramids after ~1.5s of active frames instead of 3s
+    // so closed screens and drawers release GPU textures promptly across walks.
+    static constexpr int kSlotIdleEncodes = 90;
 
     // where a glass draws: `scratch`, holding the target's pixels in `area` from its own corner on,
     // or the target itself where there is none
@@ -263,6 +271,8 @@ class GlassRows {
         WGPUTexture capture = nullptr, mask = nullptr;
         WGPUTextureView captureView = nullptr, maskView = nullptr;
         uint32_t captureWidth = 0, captureHeight = 0;
+        // interior pixel extent currently populated inside a variable-blur capture
+        uint32_t captureContentW = 0, captureContentH = 0;
         // the capture's pixels its generation holds (left, top, right, bottom)
         int captured[4] = {0, 0, 0, 0};
         std::array<double, 384> maskValues{};
@@ -323,7 +333,7 @@ class GlassRows {
         if (!under || area[2] <= area[0] || area[3] <= area[1]) return;
         if (!slot.capture || slot.captureWidth != width || slot.captureHeight != height) {
             if (slot.captureView) procs_.textureViewRelease(slot.captureView);
-            if (slot.capture) procs_.textureRelease(slot.capture);
+            glass_.retireTexture(slot.capture);
             WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
             descriptor.size = {width, height, 1};
             descriptor.format = format_;
@@ -361,25 +371,18 @@ class GlassRows {
         // the capture keeps a transparent margin, so its linear reads past the region fade as the
         // walk's decal snapshot does
         constexpr uint32_t margin = 2;
-        const uint32_t w = crop[2] - crop[0] + 2 * margin, h = crop[3] - crop[1] + 2 * margin;
+        const uint32_t cropW = crop[2] - crop[0], cropH = crop[3] - crop[1];
+        const uint32_t w = cropW + 2 * margin, h = cropH + 2 * margin;
         for (int i = 0; i < 4; i++) generation = (generation ^ static_cast<uint64_t>(crop[i])) * 1099511628211ull;
-        if (!slot.capture || slot.captureWidth || slot.under.width != w || slot.under.height != h) {
-            glass_.release(slot.under);
-            if (slot.captureView) procs_.textureViewRelease(slot.captureView);
-            if (slot.capture) procs_.textureRelease(slot.capture);
-            WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
-            descriptor.size = {w, h, 1};
-            descriptor.format = format_;
-            descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
-                               WGPUTextureUsage_CopyDst;
-            slot.capture = procs_.deviceCreateTexture(device_, &descriptor);
-            slot.captureView = procs_.textureCreateView(slot.capture, nullptr);
-            slot.captureWidth = slot.captureHeight = 0;
-            slot.under.width = w;
-            slot.under.height = h;
-            slot.under.generation = generation - 1;
-            // perf: every copy replaces the interior and leaves the margin alone.
-            // clearing it only on allocation saves a pass per scroll frame.
+        // perf: quantize variable-blur capture backings to 128px and grow in place so
+        // animating drawers/sheets reuse one texture instead of reallocating every 1px resize.
+        const uint32_t maxW = sourceWidth + 2 * margin;
+        const uint32_t maxH = sourceHeight + 2 * margin;
+        const uint32_t wantW = std::min(maxW, (w + 127u) & ~127u);
+        const uint32_t wantH = std::min(maxH, (h + 127u) & ~127u);
+        const bool needAlloc = !slot.capture || slot.captureWidth || slot.under.width < w ||
+                               slot.under.height < h || slot.under.width > maxW || slot.under.height > maxH;
+        const auto clearCapture = [&] {
             WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
             attachment.view = slot.captureView;
             attachment.loadOp = WGPULoadOp_Clear;
@@ -391,16 +394,45 @@ class GlassRows {
             WGPURenderPassEncoder cleared = procs_.commandEncoderBeginRenderPass(encoder, &pass);
             procs_.renderPassEncoderEnd(cleared);
             procs_.renderPassEncoderRelease(cleared);
+        };
+        if (needAlloc) {
+            const uint32_t allocW = std::min(maxW, std::max(wantW, slot.capture && !slot.captureWidth ? slot.under.width : 0u));
+            const uint32_t allocH = std::min(maxH, std::max(wantH, slot.capture && !slot.captureWidth ? slot.under.height : 0u));
+            // perf: keep slot.under.pyramids across capture resizes — pyramid targets are
+            // keyed by quantized dimensions and rebuild in place when generation moves.
+            for (GlassBackdrop::Pyramid& pyramid : slot.under.pyramids) pyramid.generation = generation - 1;
+            if (slot.captureView) procs_.textureViewRelease(slot.captureView);
+            glass_.retireTexture(slot.capture);
+            WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            descriptor.size = {allocW, allocH, 1};
+            descriptor.format = format_;
+            descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
+                               WGPUTextureUsage_CopyDst;
+            slot.capture = procs_.deviceCreateTexture(device_, &descriptor);
+            slot.captureView = procs_.textureCreateView(slot.capture, nullptr);
+            slot.captureWidth = slot.captureHeight = 0;
+            slot.captureContentW = slot.captureContentH = 0;
+            slot.under.width = allocW;
+            slot.under.height = allocH;
+            slot.under.generation = generation - 1;
+            // perf: every copy replaces the interior and leaves the margin alone.
+            // clearing it only on allocation or interior shrink saves a pass per scroll frame.
+            clearCapture();
         }
         if (slot.under.generation != generation) {
+            if (!needAlloc && (cropW < slot.captureContentW || cropH < slot.captureContentH)) {
+                clearCapture();
+            }
             WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             source.texture = under;
             source.origin = {static_cast<uint32_t>(crop[0] - underX), static_cast<uint32_t>(crop[1] - underY), 0};
             WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             destination.texture = slot.capture;
             destination.origin = {margin, margin, 0};
-            const WGPUExtent3D extent = {w - 2 * margin, h - 2 * margin, 1};
+            const WGPUExtent3D extent = {cropW, cropH, 1};
             procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+            slot.captureContentW = cropW;
+            slot.captureContentH = cropH;
         }
         slot.under.view = slot.captureView;
         slot.under.generation = generation;
@@ -487,15 +519,9 @@ class GlassRows {
     void releaseSlot(Slot& slot, bool destroy = false) {
         glass_.release(slot.under, destroy);
         if (slot.captureView) procs_.textureViewRelease(slot.captureView);
-        if (slot.capture) {
-            if (destroy) procs_.textureDestroy(slot.capture);
-            procs_.textureRelease(slot.capture);
-        }
+        glass_.retireTexture(slot.capture, destroy);
         if (slot.maskView) procs_.textureViewRelease(slot.maskView);
-        if (slot.mask) {
-            if (destroy) procs_.textureDestroy(slot.mask);
-            procs_.textureRelease(slot.mask);
-        }
+        glass_.retireTexture(slot.mask, destroy);
         slot = Slot{};
     }
 

@@ -820,6 +820,10 @@ double ancestorGeneration(int slot) {
     return value;
 }
 
+bool extentTransformed(int slot) {
+    return (ints(slot)[kFlags] & kTransformStyle) && peach_style_store::transformActive(slot);
+}
+
 // a caller walking down a subtree passes ancestorGeneration as it carries it
 ExtentParameterKey extentParameterKey(int slot, double w, double h,
                                      const ExtentParameterKey& previous,
@@ -853,7 +857,7 @@ ExtentParameterKey extentParameterKey(int slot, double w, double h,
             positioned ? (d[kBoundsGen] >= 0 ? d[kBoundsGen] : previous.bounds) : 0,
             extentParameterFloor, extentPaintFloor, parameters,
             liveBox ? 0 : w, liveBox ? 0 : h,
-            liveBox ? 0 : d[kWidth], liveBox ? 0 : d[kHeight]};
+            liveBox ? 0 : d[kWidth], liveBox ? 0 : d[kHeight], extentTransformed(slot)};
 }
 
 int layerBounds(const Walk& walk, int slot, double x, double y, double w, double h,
@@ -2732,12 +2736,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     if (kClientPaintWalk && filter && filter->metal) {
         if (filter->metalEnabled) {
             double metal[6] = {0, 0, x, y, 0, 0};
-            if (!peach_metal_output(slot, metal) && !(walk.flags & kWalkPrewarm))
+            const bool prepared = peach_metal_output(slot, metal);
+            if (!prepared && !(walk.flags & kWalkPrewarm))
                 peach_fatal("Metal effect painted without its compositor output");
             d = doubles(slot);
             filter = filterRecord(slot);
             if (filter) {
-                filter->chain = buildFilterChain(*filter, slot, 1, 1, metal);
+                filter->chain = buildFilterChain(*filter, slot, 1, 1, prepared && metal[0] == 0 ? nullptr : metal);
                 filter->built = true;
             }
         }

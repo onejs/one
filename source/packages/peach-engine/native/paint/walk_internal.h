@@ -302,7 +302,7 @@ void peach_box_shadow_inset(SkCanvas* canvas, float r, float g, float b, float a
 void peach_box_layer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
                             double squircle, double sigma, double x, double y, double w,
                             double h, double tl, double tr, double br, double bl,
-                            double offsetX, double offsetY, int motion, double grid);
+                            double offsetX, double offsetY, int motion, double grid, bool hole);
 void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
@@ -1050,7 +1050,6 @@ constexpr int kShadowElevation = 4;
 constexpr int kShadowContent = 6;
 constexpr int kShadowContentLayer = 6;
 constexpr int kShadowContentBox = 7;
-constexpr double kMaskBlurMaxDeviceSigma = 128;
 
 struct ShadowOp {
     int kind;
@@ -1405,11 +1404,12 @@ struct ExtentParameterKey {
     double self = -1, subtree = -1, ancestors = -1, bounds = -1;
     double floor = -1, paintFloor = -1, parameters = -1, width = NAN, height = NAN;
     double layoutWidth = NAN, layoutHeight = NAN;
+    bool transformed = false;
     bool matchesBesideSize(const ExtentParameterKey& other) const {
         return tag == other.tag && self == other.self && subtree == other.subtree &&
                ancestors == other.ancestors && bounds == other.bounds &&
                floor == other.floor && paintFloor == other.paintFloor &&
-               parameters == other.parameters;
+               parameters == other.parameters && transformed == other.transformed;
     }
     bool matches(const ExtentParameterKey& other) const {
         return matchesBesideSize(other) && width == other.width && height == other.height &&
@@ -1418,6 +1418,9 @@ struct ExtentParameterKey {
 };
 // the newest own generation among a node's ancestors
 double ancestorGeneration(int slot);
+// whether an extent record maps through the node's transform: a bounds write can
+// start or end one without a new parameter generation
+bool extentTransformed(int slot);
 ExtentParameterKey extentParameterKey(int slot, double w, double h,
                                       const ExtentParameterKey& previous,
                                       int reads = kPaintExtentDescendants | kPaintExtentAncestors,

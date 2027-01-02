@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import {
   existsSync,
   lstatSync,
@@ -31,6 +32,7 @@ import {
   nativeSkiaAndroidNdk,
   nativeSkiaArguments,
   nativeSkiaLibraries,
+  nativeSkiaMacOSTarget,
   nativeSkiaTree,
   prepareNativeSkiaSource,
 } from './nativeSkia.ts'
@@ -80,7 +82,10 @@ if (operation) {
     console.error(
       `prepare-native: building ${target} Skia (${cacheKey ? `fleet archive unavailable: ${cacheKey}` : 'no shared archive key'})`,
     )
-    build(libraries)
+    if (!(await build(libraries, cacheKey))) {
+      if (cacheKey && (await fetchArchive(cacheKey, libraries))) return
+      throw new Error(`prepare-native: ${cacheKey} was published, then could not be read`)
+    }
     writeFileSync(
       join(libraries, 'source-key'),
       keyed ? basename(libraries) : `custom:${skia}`,
@@ -110,10 +115,11 @@ async function publishMissingArchive(key: string) {
     } else {
       if (!existsSync(join(output, 'source-key'))) {
         console.error(`prepare-native: building ${target} Skia for ${key}`)
-        build(output)
-        writeFileSync(join(output, 'source-key'), basename(libraries))
+        if (await build(output, key))
+          writeFileSync(join(output, 'source-key'), basename(libraries))
       }
-      await publishArchive(key, output)
+      if (existsSync(join(output, 'source-key'))) await publishArchive(key, output)
+      else console.error(`prepare-native: found ${key} published by another builder`)
     }
     rmSync(output, { recursive: true, force: true })
   })
@@ -123,7 +129,23 @@ async function publishMissingArchive(key: string) {
   }
 }
 
-function build(output: string) {
+// perf: two Macs that miss the same archive both start it. the later one stops and takes the
+// published archive instead of finishing a build of up to 23 minutes.
+async function build(output: string, cacheKey?: string) {
+  const published = new AbortController()
+  const watch = setInterval(async () => {
+    if (cacheKey && (await archivePublished(cacheKey).catch(() => false)))
+      published.abort()
+  }, 30_000)
+  try {
+    await compile(output, published.signal)
+  } finally {
+    clearInterval(watch)
+  }
+  return !published.signal.aborted
+}
+
+async function compile(output: string, stop: AbortSignal) {
   if (!process.env.PEACH_CLOSURE_SKIA) prepareNativeSkiaSource(source)
   const includes = join(output, 'include')
   ensureNativeIncludeLink(join(includes, 'modules/canvaskit/peach'), native, undefined, {
@@ -131,6 +153,8 @@ function build(output: string) {
   })
   // the simulator or device sdk reaches dawn's cmake through SDKROOT
   const environment = { ...process.env }
+  const macOS = nativeSkiaMacOSTarget(target)
+  if (macOS) environment.MACOSX_DEPLOYMENT_TARGET = macOS
   if (ios) {
     environment.SDKROOT = spawnSync('xcrun', ['--sdk', sdk(), '--show-sdk-path'], {
       encoding: 'utf8',
@@ -147,7 +171,7 @@ function build(output: string) {
   )
   mkdirSync(output, { recursive: true })
   writeFileSync(join(output, 'args.gn'), nativeSkiaArguments(target, [includes, here]))
-  run(join(skia, 'bin/gn'), ['gen', output, '--root=' + skia], environment)
+  await run(join(skia, 'bin/gn'), ['gen', output, '--root=' + skia], environment, stop)
   // a fresh host only has skia's pinned ninja.
   const ninja = join(skia, 'third_party/ninja/ninja')
   const prefixFlags =
@@ -175,8 +199,8 @@ function build(output: string) {
       : {}),
   }
   // dawn builds its own tint. the standalone tint target is for the skslc host tool.
-  run(ninja, ['-C', output, '-j1', 'dawn_cmake'], cmakeEnv)
-  run(
+  await run(ninja, ['-C', output, '-j1', 'dawn_cmake'], cmakeEnv, stop)
+  await run(
     ninja,
     [
       '-C',
@@ -189,14 +213,15 @@ function build(output: string) {
       'pathops',
     ],
     { ...environment, PEACH_NESTED_NINJA_JOBS: '1' },
+    stop,
   )
-  if (clang) takeSharedICUData(output, clang)
+  if (clang && !stop.aborted) await takeSharedICUData(output, clang)
 }
 
 // Skia's Android ICU carries the whole 9 MB data table. Peach text everywhere else reads the
 // pinned 0.86 MB set Skia ships for Flutter, whose line breaking keeps the Thai, Lao, Khmer
 // and Burmese dictionaries, so the Android archive takes that set in its place
-function takeSharedICUData(output: string, clang: AndroidClang) {
+async function takeSharedICUData(output: string, clang: AndroidClang) {
   const data = join(skia, 'third_party/externals/icu/flutter/icudtl.dat')
   const assembly = join(output, 'icudtl_dat.S')
   const member = join(output, 'libicu.icudtl_dat.o')
@@ -213,18 +238,27 @@ function takeSharedICUData(output: string, clang: AndroidClang) {
       '',
     ].join('\n'),
   )
-  run(clang.cc, [clang.target, '-c', assembly, '-o', member], process.env)
+  await run(clang.cc, [clang.target, '-c', assembly, '-o', member], process.env)
   const archive = join(output, 'libicu.a')
-  run(clang.ar, ['d', archive, 'libicu.icudtl_dat.o'], process.env)
-  run(clang.ar, ['r', archive, member], process.env)
+  await run(clang.ar, ['d', archive, 'libicu.icudtl_dat.o'], process.env)
+  await run(clang.ar, ['r', archive, member], process.env)
   rmSync(assembly)
   rmSync(member)
 }
 
-function run(command: string, argv: string[], env: NodeJS.ProcessEnv) {
-  const result = spawnSync(command, argv, { stdio: 'inherit', env })
-  if (result.error) throw result.error
-  if (result.status !== 0) process.exit(result.status ?? 1)
+async function run(
+  command: string,
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  stop?: AbortSignal,
+) {
+  if (stop?.aborted) return
+  const child = spawn(command, argv, { stdio: 'inherit', env })
+  const end = () => child.kill()
+  stop?.addEventListener('abort', end)
+  const [code] = await once(child, 'close')
+  stop?.removeEventListener('abort', end)
+  if (!stop?.aborted && code !== 0) process.exit(code ?? 1)
 }
 
 function sdk() {

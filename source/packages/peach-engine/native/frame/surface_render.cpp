@@ -534,7 +534,7 @@ struct SurfaceRenderRecord {
   double time;
   double stamp;
   double fontGeneration;
-  double reserved;
+  double page;
   double scale;
   double fonts;
   double opacity;
@@ -713,7 +713,7 @@ double surfaceRenderPass(int pass, int shellOverlay = -1) {
         frame.physicalWidth, frame.physicalHeight, frame.dpr,
         d[kX] - d[kScrollX], d[kY] - d[kScrollY], frame.walkFlags, frame.fonts, frame.paintStamp,
         peach_text::widgetFontScope(), static_cast<uint8_t>(policyContext.android ? 1 : 0),
-        frame.deviceScale, devWidth, devHeight};
+        frame.deviceScale, devWidth, devHeight, static_cast<uint32_t>(r.page)};
     const double measureFlags = (!policyContext.android ? 3.0 : 128.0) + ((bits & 65536u) ? 4.0 : 0.0);
     peach_layout_set_frame_text(static_cast<int>(r.mode), paintRecord.fonts, measureFlags);
 
@@ -824,10 +824,8 @@ double surfaceRenderPass(int pass, int shellOverlay = -1) {
     const auto ground = peach_wireframe::state().ground;
     frame.clear[0] = ground.fR; frame.clear[1] = ground.fG;
     frame.clear[2] = ground.fB; frame.clear[3] = ground.fA;
-  } else if (bits & 131072u) {
-    // the window's system background, which glass and blurs sample.
-    std::fill_n(frame.clear, 3, policyContext.dark ? 0.0f : 1.0f);
-    frame.clear[3] = 1;
+  } else {
+    frame.startFrom(static_cast<uint32_t>(r.page));
   }
 
   const bool trace = (input & kInputDamage) && frame.damageId;
@@ -1052,7 +1050,8 @@ static bool drawHeadlessRaster(
   paintRecord.stamp = dark ? 1 | 4 | 8 : 4;
   paintRecord.fonts = fonts;
   paintRecord.opacity = 1;
-  paintRecord.flags = 16 | 131072;
+  paintRecord.flags = 16;
+  paintRecord.page = dark ? SK_ColorBLACK : SK_ColorWHITE;
   const bool painted = surfaceRenderPass(kRenderCombined, overlay) != 0;
   paintRecord = previous;
   return painted;

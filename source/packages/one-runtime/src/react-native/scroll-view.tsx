@@ -1,4 +1,9 @@
 import { useScrollInsets } from '@one/runtime/ios/scroll-insets'
+import {
+  nativeAccessibility,
+  type NativeAccessibilityProps,
+} from '@one/runtime/native/accessibility'
+import { nativeLayoutEvent } from '@one/runtime/native/view-host'
 import { useNativeResponder } from '@one/runtime/react-native/gesture-responder'
 import { PlatformValue, platformValue } from '@one/runtime/value/client'
 import { KERNEL_OP, KernelBuilder } from '@one/runtime/value/kernel-client'
@@ -72,7 +77,7 @@ export interface ScrollContentInset {
 export type NativeScrollEvent = ScrollNativeEvent
 type ScrollHandler = (event: { nativeEvent: NativeScrollEvent; target: unknown }) => void
 
-export type ScrollViewProps = {
+export type ScrollViewProps = NativeAccessibilityProps & {
   children?: ReactNode
   style?: StyleProp<NativeStyle>
   pointerEvents?: ViewProps['pointerEvents']
@@ -212,7 +217,7 @@ function StickyHeader({
             : { y: frame.y, height: frame.height },
         )
         report(headerKey, frame.y)
-        child.props.onLayout?.({ nativeEvent: { layout: frame }, target: header.current })
+        child.props.onLayout?.(nativeLayoutEvent(header.current, frame))
       }}
     >
       {cloneElement(child, { style: STICKY_CHILD, onLayout: undefined })}
@@ -385,7 +390,7 @@ export const ScrollView = Object.assign(
       frameHandlers.current = {
         viewport(frame) {
           viewport.current = { width: frame.width, height: frame.height }
-          props.onLayout?.({ nativeEvent: { layout: frame }, target: scroll.current })
+          props.onLayout?.(nativeLayoutEvent(scroll.current, frame))
         },
         content({ width, height }) {
           if (
@@ -467,6 +472,7 @@ export const ScrollView = Object.assign(
       <CoreScroll
         {...responder}
         ref={scroll}
+        accessibility={nativeAccessibility(props)}
         scroll={record}
         rnStyle={[
           horizontal ? BASE_HORIZONTAL : BASE_VERTICAL,

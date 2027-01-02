@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { availableParallelism, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync } from 'node:zlib'
+import { nativeBuildJobs } from './objectCompiler'
 
 export async function bundleMetalLibraries(
   bundle: string,
@@ -46,7 +47,8 @@ export async function bundleMetalLibraries(
       await mkdir(libraries)
       const pending = sources.values()
       const results = await Promise.allSettled(
-        Array.from({ length: Math.min(8, availableParallelism()) }, async () => {
+        // perf: respect a four-core build grant instead of running eight Metal compilers.
+        Array.from({ length: Math.min(8, nativeBuildJobs()) }, async () => {
           for (const source of pending) {
             const hash = createHash('sha256').update(source).digest('hex')
             const name = `${hash}-${languageVersion}-0`

@@ -1,4 +1,5 @@
 import * as d from 'typegpu/data'
+import type { MeshGeometry } from './components'
 
 export const VertexInput = d.struct({
   world: d.vec3f,
@@ -64,22 +65,16 @@ export const Surface = d.struct({
 
 export const attributeStride = 36
 
-export function packVertexAttributes(geometry: {
-  vertices: Float32Array
-  uv?: Float32Array
-  custom?: Float32Array
-  uv1?: Float32Array
-  alpha?: Float32Array
-}): Float32Array | null {
-  const count = geometry.vertices.length / 9
-  if (!Number.isInteger(count)) throw new Error('invalid vertex geometry')
+export function packVertexAttributes(geometry: MeshGeometry, count: number) {
+  const total = geometry.vertices.length / 9
+  if (!Number.isInteger(total)) throw new Error('invalid vertex geometry')
   const { uv, custom, uv1, alpha } = geometry
   if (!uv && !custom && !uv1 && !alpha) return null
   if (
-    (uv && uv.length !== count * 2) ||
-    (uv1 && uv1.length !== count * 2) ||
-    (custom && custom.length !== count * 4) ||
-    (alpha && alpha.length !== count)
+    (uv && uv.length !== total * 2) ||
+    (uv1 && uv1.length !== total * 2) ||
+    (custom && custom.length !== total * 4) ||
+    (alpha && alpha.length !== total)
   )
     throw new Error('invalid vertex attributes')
   const out = new Float32Array((count * attributeStride) / 4)

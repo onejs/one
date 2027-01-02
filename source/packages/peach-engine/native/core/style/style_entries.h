@@ -96,7 +96,8 @@ void appendDynamicPaintStyleColor(std::vector<peach_style_entry>& entries, uint3
 inline bool guestBooleanField(uint32_t id) {
   switch (id) {
     case field("_swiftUIText"): case field("_uikitLabel"): case field("_uikitLabelCenteredShrink"):
-    case field("_allowFontScaling"): case field("_textViewBlock"):
+    case field("_allowFontScaling"): case field("_textViewBlock"): case field("_swiftUIExactLineHeight"):
+    case field("_swiftUIRunFont"):
     case field("_preserveLiquidGlassForeground"):
     case field("_portalSourceHidden"): case field("_uikitAccessibilityAutomationChild"):
     case field("_accessibilityReadsChildren"): case field("_accessibilityReadsFirst"):

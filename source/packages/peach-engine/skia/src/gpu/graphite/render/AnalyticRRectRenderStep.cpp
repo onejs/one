@@ -363,7 +363,7 @@ static void write_vertex_buffer(VertexWriter writer) {
     } // otherwise static buffer creation failed, so do nothing; Context initialization will fail.
 }
 
-static constexpr Varying kSharedCoverageVaryings[] = {
+static constexpr Varying kRRectVaryings[] = {
     // TODO: If the inverse transform is part of the draw's SSBO, we can
     // reconstruct the Jacobian in the fragment shader using the existing
     // local coordinates varying
@@ -406,6 +406,7 @@ static constexpr Varying kSharedCoverageVaryings[] = {
     //    reduction in coverage due to a device-space outset. It is clamped
     //    below 0 to avoid adding coverage from extrapolation.
     {"perPixelControl", SkSLType::kFloat2},
+    {"deviceClip", SkSLType::kFloat4, Interpolation::kFlat},
 };
 
 AnalyticRRectRenderStep::AnalyticRRectRenderStep(Layout layout,
@@ -450,7 +451,8 @@ AnalyticRRectRenderStep::AnalyticRRectRenderStep(Layout layout,
                              {"mat2", VertexAttribType::kFloat3, SkSLType::kFloat3}
                      }},
                      /*storageUniforms=*/{},
-                     /*varyings=*/kSharedCoverageVaryings)
+                     /*varyings=*/l1 ? SkSpan<const Varying>(kRRectVaryings)
+                                     : SharedCoverageVaryings())
         , fL1(l1) {
     // Initialize the static buffers we'll use when recording draw calls.
     // NOTE: Each instance of this RenderStep gets its own copy of the data. Since there should only
@@ -466,11 +468,19 @@ AnalyticRRectRenderStep::~AnalyticRRectRenderStep() {}
 std::string AnalyticRRectRenderStep::vertexSkSL(const RootNodesInfo&) const {
     // Returns the body of a vertex function, which must define a float4 devPosition variable and
     // must write to an already-defined float2 stepLocalCoords variable.
-    return "float4 devPosition = analytic_rrect_vertex_fn("
+    std::string code = "float4 yRadiiOrXs = radiiOrQuadXs;\n";
+    if (fL1) {
+        code += "deviceClip = float4(0, 0, 1e9, 1e9);"
+                "if (xRadiiOrFlags.x > 0.0 && radiiOrQuadXs.z < 0.0) {"
+                    "deviceClip = radiiOrQuadXs * float4(1, 1, -1, 1) + viewport.xyxy;"
+                    "yRadiiOrXs = xRadiiOrFlags;"
+                "}";
+    }
+    return code + "float4 devPosition = analytic_rrect_vertex_fn("
                    // Static Data Attributes
                    "cornerID, position, normal, normalScale, centerWeight, "
                    // Append Data Attributes
-                   "xRadiiOrFlags, radiiOrQuadXs, ltrbOrQuadYs, center, depth, "
+                   "xRadiiOrFlags, yRadiiOrXs, ltrbOrQuadYs, center, depth, "
                    "float3x3(mat0, mat1, mat2), "
                    // Varyings
                    "jacobian, edgeDistances, xRadii, yRadii, strokeParams, perPixelControl, "
@@ -479,12 +489,14 @@ std::string AnalyticRRectRenderStep::vertexSkSL(const RootNodesInfo&) const {
 }
 
 SkSpan<const Varying> AnalyticRRectRenderStep::SharedCoverageVaryings() {
-    return kSharedCoverageVaryings;
+    return {kRRectVaryings, std::size(kRRectVaryings) - 1};
 }
 
 const char* AnalyticRRectRenderStep::fragmentCoverageSkSL() const {
     // selecting coverage here avoids software GPU work for the other geometry families.
-    return fL1 ? "outputCoverage = analytic_rrect_coverage_fn(sk_FragCoord, jacobian, "
+    return fL1 ? "if (any(lessThan(sk_FragCoord.xy, deviceClip.xy)) || "
+                 "any(greaterThanEqual(sk_FragCoord.xy, deviceClip.zw))) { discard; }"
+                 "outputCoverage = analytic_rrect_coverage_fn(sk_FragCoord, jacobian, "
                  "edgeDistances, xRadii, yRadii, strokeParams, perPixelControl, 1.0);"
                : "outputCoverage = analytic_rrect_coverage_fn(sk_FragCoord, jacobian, "
                  "edgeDistances, xRadii, yRadii, strokeParams, perPixelControl, 0.0);";
@@ -623,7 +635,15 @@ void AnalyticRRectRenderStep::writeVertices(DrawWriter* writer,
                 // shader won't detect it as a rounded rect.
                 SkASSERT(any(load_x_radii(shape.rrect()) > 0.f));
 
-                vw << load_x_radii(shape.rrect()) << load_y_radii(shape.rrect()) << bounds.ltrb();
+                // perf: circular corners need only one set of radii. store the pixel clip
+                // in the second set, negating the right edge to distinguish it from radii.
+                auto y = load_y_radii(shape.rrect());
+                if (fL1 && params.canClipRRectInShader()) {
+                    const auto& clip = params.scissor();
+                    y = {float(clip.left()), float(clip.top()),
+                         -float(clip.right()), float(clip.bottom())};
+                }
+                vw << load_x_radii(shape.rrect()) << y << bounds.ltrb();
             }
         }
     }

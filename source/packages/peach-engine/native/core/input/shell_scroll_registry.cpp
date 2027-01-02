@@ -17,7 +17,7 @@ extern "C" const double* peach_node_geometry_run(
 
 namespace peach::scroll {
 
-double imported_scroll_rows(std::string_view surface, std::vector<double>& rows) {
+double imported_scroll_rows(std::string_view surface, std::vector<double>& rows, bool preview) {
   using namespace peach_core_scene;
   auto& table = sceneSlots();
   const auto& surfaces = peach_composite::mirrorSurfaces();
@@ -30,13 +30,15 @@ double imported_scroll_rows(std::string_view surface, std::vector<double>& rows)
   static_assert(ShellEntry::kRecordSize == 40);
   for (const auto node : table.imports().scrollElements({owner->publisher, owner->surface, state->generation})) {
     const auto* rec = table.record(node);
-    const double base = rec ? rec->read(kScrollSlotBase) : 0;
-    if (base <= 0 || rec->scrollConfig.size() < kScrollConfigWords) continue;
+    if (!rec || rec->scrollConfig.size() < kScrollConfigWords) continue;
     const int slot = table.resolve(node);
     if (slot < 0) continue;
+    // canvas tiles share a compositor, but each preview has its own private slot space.
+    const double base = preview ? double(slot + 1) * slots : rec->read(kScrollSlotBase);
+    if (base <= 0) continue;
     const double* b = rec->scrollConfig.data();
     // the tenant owns pull progress and fires onRefresh during the drag, even with mirrored offsets.
-    if (b[kScrollRefreshDecoration]) continue;
+    if (!preview && b[kScrollRefreshDecoration]) continue;
     const double* pos = peach_scene_absolute_position(slot, 1, 0);
     const double* frame = table.doubles(slot);
     const auto extent = table.scrollContentExtent(node);
@@ -45,8 +47,11 @@ double imported_scroll_rows(std::string_view surface, std::vector<double>& rows)
     const bool horizontal = b[0] == 1;
     const double width = frame[peach_scene::kWidth], height = frame[peach_scene::kHeight];
     const bool hitTestable = peach_node_geometry_run(0, node, 12, 0, 0, 0, 0, 0, 0, 0)[0] != 0;
-    const bool enabled = !b[5] && hitTestable &&
-        !(peach::hit::get(slot).press & peach::hit::kPressScrollDisabled);
+    const auto& hit = peach::hit::get(slot);
+    const bool enabled = (preview ? !(uint32_t(b[kScrollRecordOptions]) & PEACH_SCROLL_DISABLED) : !b[5]) &&
+        hitTestable && !(hit.press & peach::hit::kPressScrollDisabled);
+    const auto sheet = preview && !horizontal
+        ? hit.gesture & (peach::hit::kGestureSheetContent | peach::hit::kGestureSheetExpands) : 0;
     const double minZoom = b[24] > 0 ? b[24] : 1, maxZoom = b[25] > 0 ? b[25] : 1;
     const bool bounces = bounces_along_axis(horizontal, b[6] != 0, std::isnan(b[7]) ? -1 : int(b[7] != 0),
         horizontal ? extent[0] : extent[1], horizontal ? width : height);
@@ -54,7 +59,7 @@ double imported_scroll_rows(std::string_view surface, std::vector<double>& rows)
         (enabled ? 16 : 0) | (b[2] ? 64 : 0) | (b[47] ? 128 : 0) | (b[48] ? 256 : 0) |
         (b[49] ? 512 : 0) | (b[50] ? 1024 : 0) | (b[15] ? 2048 : 0) | (b[16] ? 4096 : 0) |
         (b[17] ? 8192 : 0) | (b[20] ? 16384 : 0) | (bounces ? 32768 : 0) |
-        (b[12] && maxZoom > minZoom ? 0 : 131072) | 262144;
+        (b[12] && maxZoom > minZoom ? 0 : 131072) | 262144 | sheet;
     const int snaps = int(b[kScrollSnapCount]);
     const std::string id = std::to_string(int(base));
     const auto shift = [&](int column) {

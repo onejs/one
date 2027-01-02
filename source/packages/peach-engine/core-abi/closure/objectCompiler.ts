@@ -104,9 +104,11 @@ export function portablePaths(
           [real, token],
         ]
   })
+  // perf: match the nested engine directory before its output root so CLI and app builds share objects.
+  const longestFirst = [...forms].sort(([a], [b]) => b.length - a.length)
   return {
     tokenize: (value: string) =>
-      forms.reduce(
+      longestFirst.reduce(
         (next, [root, token]) => next.replaceAll(root, token),
         posixSeparators(value),
       ),

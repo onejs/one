@@ -187,18 +187,24 @@ const isElement = (value: unknown) => {
   const tag = tagOf(value)
   return tag !== '' && tag !== '#TEXT'
 }
+const isSVGElement = (value: unknown) => /[a-z]/.test(tagOf(value))
 const elementInterfaces = {
   Node: domInterface(
     'Node',
     (value) => value instanceof DOMDocument || tagOf(value) !== '',
   ),
   Element: domInterface('Element', isElement),
-  HTMLElement: domInterface('HTMLElement', isElement),
+  HTMLElement: domInterface(
+    'HTMLElement',
+    (value) => isElement(value) && !isSVGElement(value),
+  ),
   HTMLButtonElement: tagInterface('HTMLButtonElement', 'BUTTON'),
   HTMLCanvasElement: tagInterface('HTMLCanvasElement', 'CANVAS'),
   HTMLDialogElement: tagInterface('HTMLDialogElement', 'DIALOG'),
   HTMLInputElement: tagInterface('HTMLInputElement', 'INPUT'),
   HTMLTextAreaElement: tagInterface('HTMLTextAreaElement', 'TEXTAREA'),
+  NodeList: domInterface('NodeList', (value) => value instanceof DOMList),
+  SVGElement: domInterface('SVGElement', isSVGElement),
 }
 
 type WindowDocument = { getSelection(): unknown }

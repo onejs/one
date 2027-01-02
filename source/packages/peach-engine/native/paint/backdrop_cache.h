@@ -17,9 +17,14 @@
 #include "boundary_policy.h"
 #include "damage.h"
 #include "replay_observation.h"
+#include "surface_snapshot.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
+
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+extern "C" bool peach_graphite_reuses_glass_captures(const skgpu::graphite::Recorder*);
+#endif
 
 namespace peach_backdrop {
 
@@ -164,6 +169,21 @@ inline sk_sp<SkImage> snapshot(SkCanvas* canvas, const SkIRect& pixels) {
     sk_sp<SkSpecialImage> cropped =
             SkCanvasPriv::TopDevice(canvas)->snapSpecial(pixels, true);
     return cropped ? cropped->asImage() : nullptr;
+}
+
+// perf: a moving strip of glass allocated a different texture for each height.
+// reuse scratch storage only when the top device still reads the root surface.
+// the backing can be larger than the crop, so callers must clip to its pixels.
+inline sk_sp<SkImage> rootSnapshot(SkSurface* surface, const SkIRect& pixels) {
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+    if (peach_graphite_reuses_glass_captures(surface->recorder())) {
+        auto* canvas = surface->getCanvas();
+        if (persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas))) {
+            if (auto image = snapshot(canvas, pixels)) return image;
+        }
+    }
+#endif
+    return peach_surface_snapshot::snapshot(surface, pixels);
 }
 
 inline double bytes(SkImage* image) {

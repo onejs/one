@@ -65,8 +65,7 @@ PanMove admit_pan(const ScrollPersonality& scroll, PanState& state, const PanCon
         }
         return move;
       }
-      if (config.yield_at_edge &&
-          ((delta > 0 && config.offset <= config.min) || (delta < 0 && config.offset >= config.max)))
+      if (config.yield_at_edge && Range{config.min, config.max}.draggingOutward(config.offset, delta))
         return move;
     }
     move.began = true;

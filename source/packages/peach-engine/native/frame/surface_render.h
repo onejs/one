@@ -48,6 +48,10 @@ struct SurfaceRender {
   // the surface's raster is held: the root culls everything and no portal draws
   bool rasterHeld = false;
   float clear[4] = {0, 0, 0, 0};
+  // starts from the page behind an app, which glass and blurs sample; 0 leaves the frame clear
+  void startFrom(uint32_t page) {
+    for (int lane = 0; page && lane < 4; ++lane) clear[lane] = (page >> (lane < 3 ? 16 - 8 * lane : 24) & 255) / 255.0f;
+  }
   // the root's children walk from here; a root with a draw of its own walks
   // itself from the surface origin
   bool rootWalks = true;
@@ -96,6 +100,7 @@ struct PreparedFrameSurface {
   double deviceScale;
   double deviceWidth;
   double deviceHeight;
+  uint32_t page;
 };
 
 extern std::array<PreparedFrameSurface, kMaxFrameSurfaces> preparedFrameSurfaces;

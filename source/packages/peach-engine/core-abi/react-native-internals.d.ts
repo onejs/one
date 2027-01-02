@@ -4,6 +4,11 @@ declare module 'react-native/Libraries/StyleSheet/splitLayoutProps' {
   ): { outer: Partial<T> | null; inner: Partial<T> | null }
 }
 
+declare module 'react-native/Libraries/Components/View/ReactNativeStyleAttributes' {
+  const attributes: Record<string, unknown>
+  export default attributes
+}
+
 declare module 'react-native/Libraries/Components/Touchable/Touchable' {
   const Touchable: Record<string, unknown>
   export default Touchable

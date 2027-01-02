@@ -149,6 +149,7 @@ public:
     void setDescentStyle(LineMetricStyle style) { fDescentStyle = style; }
 
     bool endsWithHardLineBreak() const;
+    TextDirection direction() const { return fDirection; }
 
 private:
     std::unique_ptr<Run> shapeEllipsis(const SkString& ellipsis,
@@ -190,6 +191,7 @@ private:
     SkVector fAdvance;                  // Text size
     SkVector fOffset;                   // Text position
     SkScalar fShift;                    // Let right
+    TextDirection fDirection = TextDirection::kLtr;
     SkScalar fWidthWithSpaces;
     std::unique_ptr<Run> fEllipsis;     // In case the line ends with the ellipsis
     std::unique_ptr<Run> fHyphen;       // Visible hyphen for soft hyphen line breaks

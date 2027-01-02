@@ -21,6 +21,14 @@ void paintParagraph(SkCanvas* canvas, const TextRecord& record, float x, float y
     record.paragraph->paint(canvas, x, y, scale);
 }
 
+// a single swiftui line clips at its fitted width. descenders can still
+// extend below an exact line height, up to the enclosing view's clip.
+static bool clipsLineWidthOnly(const TextRecord& record) {
+    namespace text = peach_text_paint;
+    constexpr int line = text::kSwiftUI | text::kClipLine;
+    return (static_cast<int>(record.geometry[text::kFlags]) & line) == line;
+}
+
 // drawText's draw of the paragraph at the box origin: the same double sums
 // as drawTextPaint, narrowed where CanvasKit narrows them
 
@@ -54,8 +62,11 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     };
     const auto button = input && peach_text_input::clearButton
         ? peach_text_input::clearButton(owner) : peach_text_input::ClearButton{};
-    const double fieldX = inlineField ? boxX : boxX - doubles(slot)[kX] + doubles(owner)[kScrollX];
-    const double fieldY = inlineField ? boxY : boxY - doubles(slot)[kY] + doubles(owner)[kScrollY];
+    double fieldX = boxX, fieldY = boxY;
+    if (button.paint && !inlineField) {
+        fieldX = boxX - doubles(slot)[kX] + doubles(owner)[kScrollX];
+        fieldY = boxY - doubles(slot)[kY] + doubles(owner)[kScrollY];
+    }
     const bool clips = record.clip || inputPadding || button.paint || inlineScrollY > 0;
     if (!rich) {
         if (inlineField && clips) {
@@ -87,6 +98,10 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
                 top -= g[text::kPadTop];
                 height += g[text::kPadTop] + (g[text::kFittedHeight] < g[text::kHeight] ? 0 : record.padBottom);
             }
+        } else if (clipsLineWidthOnly(record)) {
+            const auto bounds = canvas->getLocalClipBounds();
+            top = bounds.top();
+            height = bounds.height();
         }
         canvas->save();
         if (button.paint) width = std::min(width, fieldX + button.left - left);
@@ -141,6 +156,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
             const auto rect = SkRect::MakeXYWH(x, y, image->width() / dpr, image->height() / dpr);
             const auto local = SkMatrix::RectToRectOrIdentity(SkRect::Make(image->dimensions()), rect);
             SkPaint paint;
+            // keep decal. clamping here to share the image pipeline flashed the tab bar for one frame.
             paint.setShader(image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                                              SkSamplingOptions(SkFilterMode::kLinear), &local));
             canvas->drawRect(rect, paint);
@@ -242,12 +258,13 @@ SkRect measureTextInk(const TextRecord& record, bool drawn) {
     if (record.underlay) ink.join(record.underlay->cullRect());
     ink.offset(static_cast<float>(record.padLeft + record.clipOffset + record.offsetX),
                static_cast<float>(record.padTop + record.offsetY));
-    if (record.clip &&
-        !ink.intersect(SkRect::MakeXYWH(static_cast<float>(record.padLeft),
-                                        static_cast<float>(record.padTop),
-                                        static_cast<float>(record.maxWidth),
-                                        static_cast<float>(record.contentHeight)))) {
-        ink.setEmpty();
+    if (record.clip) {
+        auto bounds = SkRect::MakeXYWH(record.padLeft, record.padTop, record.maxWidth, record.contentHeight);
+        if (clipsLineWidthOnly(record)) {
+            bounds.fTop = ink.top();
+            bounds.fBottom = ink.bottom();
+        }
+        if (!ink.intersect(bounds)) ink.setEmpty();
     }
     return ink;
 }

@@ -569,7 +569,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;
     if (contents || (w > 0 && h > 0 && !svg && !node.pictureContents && !(pbits & kPolicyCoreAnimationWarp) &&
-                    (!sfPtr || !paintStyleValue(slot,"_coreAnimationShadowPath").truthy()) && !glass)) flags |= kPaintExtentSizeFree;
+                    (!sfPtr || !peach_style_store::borderHasShadowPath(slot)) && !glass)) flags |= kPaintExtentSizeFree;
     output[0] = own.left; output[1] = own.top; output[2] = own.right; output[3] = own.bottom;
     if (mirror >= 0) {
         output[20] = mirror;
@@ -639,7 +639,7 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
             prior.walkHitSerial == extentParameterSerial &&
             prior.walkHitPaintFloor == extentPaintFloor &&
             prior.walkHitW == w && prior.walkHitH == h &&
-            prior.key.self == d0[kSelfGen]) {
+            prior.key.self == d0[kSelfGen] && prior.key.transformed == extentTransformed(slot)) {
             return prior;
         }
     }
@@ -650,7 +650,7 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
         prior.key.width == w && prior.key.height == h &&
         prior.key.layoutWidth == d0[kWidth] && prior.key.layoutHeight == d0[kHeight] &&
         prior.key.floor == extentParameterFloor &&
-        prior.key.paintFloor == extentPaintFloor &&
+        prior.key.paintFloor == extentPaintFloor && !prior.key.transformed &&
         !(prior.flags & (kPaintExtentAncestors | kPaintExtentDescendants | kPaintExtentUnknown |
                          kPaintExtentFilter | kPaintExtentMirror)) &&
         !(ints(slot)[kFlags] & (kTransformStyle | kExtentTransform | kLiveExtentStyle |

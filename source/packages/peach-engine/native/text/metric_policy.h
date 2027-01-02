@@ -60,6 +60,11 @@ inline double roundWidth(double raw, double pixel, double epsilon, WidthPolicy p
   return std::ceil((raw + epsilon) / pixel) * pixel;
 }
 
+// skparagraph adds float strut halves. an exact height can come back one ulp taller.
+inline double swiftTextHeight(double height) {
+  return std::nextafter(static_cast<float>(height), 0.0f);
+}
+
 // swiftui fits glyphs to the fractional proposal, then reports the box in whole pixels.
 // a proposal of whole pixels less a float32 width lands just above them and gains none.
 inline double swiftTextWidth(double measured, double proposal, double scale) {
@@ -383,7 +388,12 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
     // size under lineSpacing(1.2) wraps 65, 129 and 194 device pixels below
     // its first baseline).
     const double leadingAbove = std::max(0.0, leading);
-    offset = jsRound((firstLineBaseline - leadingAbove) * deviceScale) / deviceScale - firstLineBaseline +
+    // FreeType can select OS/2 typo metrics even when Core Text uses hhea.
+    const double ascent = hasMetrics && !system && !hasFlag(input, kExplicitLineHeight) &&
+                          !std::isnan(input.firstLineAscender)
+        ? input.ascender * fontSize / input.unitsPerEm + input.firstLineAscender
+        : firstLineBaseline - leadingAbove;
+    offset = jsRound(ascent * deviceScale) / deviceScale - firstLineBaseline +
              leadingAbove / 2 - std::min(0.0, leading) / 2;
   } else if (hasMetrics && lines) {
     offset = customFontBaselineOffset(input.ascender, input.descender, input.unitsPerEm, fontSize,

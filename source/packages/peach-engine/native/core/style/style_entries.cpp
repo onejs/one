@@ -138,6 +138,7 @@ void appendDynamicPaintStyleColor(std::vector<peach_style_entry>& entries, uint3
 namespace {
 struct ValidStyleCacheEntry {
   size_t hash = 0;
+  bool guestLayer = false;
   std::vector<peach_style_entry> entries;
 };
 size_t validEntryHash(const peach_style_entry& entry, size_t position) {
@@ -158,12 +159,15 @@ bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guest
   if (count > 0 && !entries) return false;
   ValidStyleCacheEntry* cached = nullptr;
   size_t cacheHash = 0;
-  if (!guestLayer && count > 0 && count <= 64) {
+  // perf: key validCache by guestLayer too so UIKit/SwiftUI guest style records hit the
+  // validation memo instead of re-validating every entry of repeated style payloads.
+  if (count > 0 && count <= 64) {
     static std::array<ValidStyleCacheEntry, 1024> validCache{};
     cacheHash = validEntryHash(entries[0], 0) ^ validEntryHash(entries[count / 2], count / 2) ^
-        validEntryHash(entries[count - 1], count);
+        validEntryHash(entries[count - 1], count) ^ (guestLayer ? 0x9e3779b97f4a7c15ull : 0ull);
     cached = &validCache[cacheHash & (validCache.size() - 1)];
-    if (cached->hash == cacheHash && cached->entries.size() == count) {
+    if (cached->hash == cacheHash && cached->guestLayer == guestLayer &&
+        cached->entries.size() == count) {
       bool same = true;
       const auto* a = reinterpret_cast<const uint8_t*>(cached->entries.data());
       const auto* b = reinterpret_cast<const uint8_t*>(entries);
@@ -218,6 +222,7 @@ bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guest
   }
   if (cached) {
     cached->hash = cacheHash;
+    cached->guestLayer = guestLayer;
     cached->entries.assign(entries, entries + count);
   }
   return true;

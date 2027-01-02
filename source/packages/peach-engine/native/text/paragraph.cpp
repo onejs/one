@@ -249,6 +249,9 @@ struct Reader {
         for (uint32_t i = 0, size = count(); i < size && valid; ++i) gaps.push_back(scalar());
         if (record) record->paragraphGaps = gaps;
         style.setParagraphGaps(std::move(gaps));
+        std::vector<para::TextDirection> directions;
+        for (uint32_t i = 0, size = count(); i < size && valid; ++i) directions.push_back(static_cast<para::TextDirection>(word()));
+        style.setParagraphDirections(std::move(directions));
         const auto ellipsis = text();
         style.setEllipsis(ellipsis);
         if (record) record->ellipsis = std::string(ellipsis.c_str(), ellipsis.size());

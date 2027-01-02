@@ -2,6 +2,7 @@
 #include "../host_now.h"
 #include "../trace.h"
 
+#include <utility>
 #include <array>
 #include <cmath>
 
@@ -313,6 +314,26 @@ double consume_nested_delta(std::vector<NestedScrollOffset>& chain, double delta
     entry.offset = next;
   }
   return unconsumed;
+}
+
+double ModelOffset::settle(double before, double offset, double max, double scale, bool final_layout, bool last, uint64_t pass) {
+  const auto same = [scale](double a, double b) { return std::round(a * scale) == std::round(b * scale); };
+  if (final_layout) {
+    if (offset < before && !same(offset, before) && same(offset, max)) {
+      growing = Rest{before, offset, offset};
+      grew = pass;
+    }
+  } else {
+    if (std::exchange(moved, false) && offset < before) rest = {before, before, before};
+    if (const auto grown = std::exchange(growing, std::nullopt); grown && pass == grew + 1 && same(grown->shown, before))
+      rest = grown;
+  }
+  if (rest && !same(rest->shown, before)) rest.reset();
+  if (!rest) return offset;
+  const double reached = std::max(offset, std::min(rest->target, max));
+  rest->shown = reached;
+  if (!final_layout && (last || same(reached, rest->end))) rest.reset();
+  return reached;
 }
 
 AndroidFling android_over_scroller_fling(double velocity, double friction) {
@@ -1076,7 +1097,7 @@ int pickDragCandidate(const ScrollPersonality& scroll, std::vector<DragCandidate
     }
     if (scroll.edge_yields_to_ancestor() && !c.zoom_pan && !std::isnan(c.offset)) {
       const double primary = (c.horizontal ? dx : dy) * (c.axis_flipped ? -1 : 1);
-      if (((primary > 0 && c.offset <= c.min) || (primary < 0 && c.offset >= c.max)) && yieldsAtEdge(candidates, c)) {
+      if (Range{c.min, c.max}.draggingOutward(c.offset, primary) && yieldsAtEdge(candidates, c)) {
         traceCandidate(i, peach_trace::kYieldsAtEdge, c, dx, dy);
         continue;
       }

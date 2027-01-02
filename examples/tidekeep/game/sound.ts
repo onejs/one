@@ -214,7 +214,7 @@ const clips = Object.fromEntries(
 ) as Record<keyof typeof sounds, number>
 
 /** plays the island: the sea all the time, and a cue for each thing that happens */
-export function installSound(world: ReturnType<typeof World.create>, showcase: boolean) {
+export function installSound(world: World, showcase: boolean) {
   world.spawn(
     Audio.Source({
       clip: clips.surf,

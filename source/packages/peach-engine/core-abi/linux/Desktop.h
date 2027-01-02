@@ -165,6 +165,7 @@ class Desktop {
   bool dismissTopPresentation(bool popoversOnly);
   void bindPresentations();
   peach_node paintPresentations(double time);
+  std::vector<peach_node> presentationContents() const;
   struct Presentation;
 
   DesktopApplication& app_;

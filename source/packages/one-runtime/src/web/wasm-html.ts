@@ -2,7 +2,7 @@ import { attachWasmDomRoute } from '../core/web/dom-route-record'
 import { readHandle } from '../core/web/handle'
 import { wasmRuntime } from '../core/web/wasm-runtime'
 import { readAccessibilityRecord } from './accessibility-record'
-import { utf8 } from './client'
+import { utf8, writeUtf8 } from './client'
 import {
   AccessibilityFlag,
   AccessibilityRelations,
@@ -117,22 +117,13 @@ export function attachWasmHtml<T extends PeachCore>(host: T) {
       ok('peach_accessibility_perform', core, i64(node), 0xffffffff)
     },
     cssMaskSupports(property, value) {
-      const name = utf8(property)
-      const source = utf8(value)
-      const data = new Uint8Array(name.length + source.length)
-      data.set(name)
-      data.set(source, name.length)
-      return withBytes(
-        data,
-        (pointer) =>
-          !!int(
-            'peach_css_mask_supports',
-            pointer,
-            name.length,
-            pointer + name.length,
-            source.length,
-          ),
-      )
+      // perf: encode CSSOM writes into the reusable Wasm slot to avoid three arrays per style.
+      return withTransfer((property.length + value.length) * 3, (pointer) => {
+        const memory = bytes()
+        const name = writeUtf8(property, memory, pointer)
+        const source = writeUtf8(value, memory, pointer + name)
+        return !!int('peach_css_mask_supports', pointer, name, pointer + name, source)
+      })
     },
     animationTimes(node) {
       if (!hasExport('peach_node_css_animation_times')) return []

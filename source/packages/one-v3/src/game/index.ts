@@ -1,12 +1,11 @@
 import { Assets } from './assets'
 import * as input from './input'
 import * as math from './math'
+import type { World as WorldType } from './world'
 
 /** entities, components, schedules, plugins, hierarchy, states and time; runs anywhere including headless Bun tests */
-// @ts-expect-error the namespace and the type share a name
 export * as World from './worldExports'
-// @ts-expect-error
-export type { World } from './world'
+export type World = WorldType
 
 /** unified generational asset server, budgeted LRU pools and async loaders */
 export { Assets }

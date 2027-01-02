@@ -68,6 +68,7 @@ struct ParagraphStyle {
          platformTabStops = true, renderSoftHyphens = false;
     float localBaselineScale = 0, advanceRoundingScale = 0, textKitBaselineOffset = 0;
     std::vector<float> textKitLineHeights, paragraphGaps;
+    std::vector<uint32_t> paragraphDirections;
     std::string ellipsis;
     float heightMultiplier = -1;
     uint32_t maxLines = 0, textAlign = 4, textDirection = 1, textHeightBehavior = 0;
@@ -92,6 +93,8 @@ public:
         for (float height : style.textKitLineHeights) scalar(height);
         word(static_cast<uint32_t>(style.paragraphGaps.size()));
         for (float gap : style.paragraphGaps) scalar(gap);
+        word(static_cast<uint32_t>(style.paragraphDirections.size()));
+        for (uint32_t direction : style.paragraphDirections) word(direction);
         string(style.ellipsis);
         scalar(style.heightMultiplier);
         word(style.maxLines);

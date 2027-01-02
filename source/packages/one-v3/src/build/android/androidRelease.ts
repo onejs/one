@@ -3,7 +3,7 @@
 // does for iOS, so an app pinned to a One commit needs no installed release.
 // usage: bun androidRelease.ts --root <app> [--out <dir>] [--target android|android-x86_64] [--unsigned]
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { bunExecutable } from '@one/bundler/bun-process'
@@ -15,7 +15,7 @@ import {
   restoreAndroidBunEngine,
 } from 'peach-engine/core-abi/android/prepare-bun-engine'
 import { androidABI } from 'peach-engine/core-abi/android/runtime'
-import { androidBunNdk } from 'peach-engine/core-abi/android/sdk'
+import { androidBunNdk, androidNdkTool } from 'peach-engine/core-abi/android/sdk'
 import { hostBunCompiler } from 'peach-engine/core-abi/closure/bun-compiler'
 import { compileBunProgram } from 'peach-engine/core-abi/closure/bun-program'
 import { ktx2, physics } from 'peach-engine/core-abi/world/libraries'
@@ -147,6 +147,16 @@ export async function buildAndroidNativeApp({
       drawing,
       omittedServices: oneLinkSet?.omittedServices,
     })
+    // the apk ships without debug data, and this copy symbolicates the crashes of its build
+    const symbols = join(out, 'symbols', androidABI(target))
+    mkdirSync(symbols, { recursive: true })
+    renameSync(join(libraries, 'libpeach.so'), join(symbols, 'libpeach.so'))
+    execFileSync(androidNdkTool(ndk, 'llvm-strip'), [
+      '--strip-all',
+      '-o',
+      join(libraries, 'libpeach.so'),
+      join(symbols, 'libpeach.so'),
+    ])
     console.log('[phase] packaging')
     const appPath = join(out, unsigned ? 'app-release-unsigned.apk' : 'app.apk')
     run(

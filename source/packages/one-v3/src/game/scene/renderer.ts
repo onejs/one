@@ -5,7 +5,7 @@ import {
   pipelinesInFlight,
 } from '../../platform/compilePipelinesInWorkers'
 import { gpuDevice } from '../../platform/gpuDevice'
-import { isWebKit } from '../../platform/webkit'
+import { isWebKitDevice } from '../../platform/webkit'
 import { markUploaded, onAssetEvict, recordOf, release, touchAsset } from '../assets'
 import { watchAssetReferences, type World } from '../world'
 import {
@@ -31,6 +31,7 @@ import {
   VolumetricFog,
   type AlphaMode,
   type Material,
+  type MeshGeometry,
   meshLods,
 } from './components'
 import { Compute } from './compute'
@@ -1505,7 +1506,7 @@ type SurfaceSlot = { group: SurfaceGroup; index: number }
 // perf: webkit builds every program on the visitor's device, about 780 ms each on an
 // iPhone Air, and a surface sharing one adds about 4 ms. other hosts ship or cache their
 // programs, and larger groups drive up fragment cost on tile-based GPUs.
-const surfacesPerProgram = () => (isWebKit() ? 8 : 2)
+const surfacesPerProgram = (device: GPUDevice) => (isWebKitDevice(device) ? 8 : 2)
 
 // grouped materials share the same geometry and lighting template. resolve only
 // the hooks here so compiling the group is the first time we build its full program.
@@ -2517,11 +2518,14 @@ function materialFullRough(
 export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
   private readonly byLight = new Map<Material['light'], Map<string, SurfaceSlot>>()
 
+  constructor(private readonly capacity: number) {
+    super()
+  }
+
   collect(ids: ReadonlySet<number>) {
     const assets = []
     // earlier batches already have immutable pipelines.
     const open = new Map<Material['light'], (SurfaceGroup | undefined)[]>()
-    const capacity = surfacesPerProgram()
     for (const id of ids) {
       if (recordOf(id)?.kind !== 'material') continue
       const asset = renderMaterial(id)
@@ -2573,7 +2577,7 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
         const surfaces = (groups[group] ??= [])
         slot = { group: surfaces, index: surfaces.length }
         surfaces.push(mat.surface ?? defaultSurfaceHook)
-        if (surfaces.length === capacity) groups[group] = undefined
+        if (surfaces.length === this.capacity) groups[group] = undefined
         slots.set(code, slot)
       }
       this.set(mat, slot)
@@ -2732,7 +2736,7 @@ function getRendererDeviceCache(device: GPUDevice): RendererDeviceCache {
   const cache: RendererDeviceCache = {
     renderers: new Set(),
     pooledMeshes: new Map(),
-    surfaces: new SurfaceSlots(),
+    surfaces: new SurfaceSlots(surfacesPerProgram(device)),
     shaderModules: new Map(),
     sharedLayout,
     batchLayout,
@@ -3029,14 +3033,20 @@ ${evalSurfaceCode}
     ...Object.fromEntries(others.map(({ hook, name }) => [name, hook])),
     ...(material.light && { userLight: material.light }),
   }
-  // perf: looking up every identifier took 2.4 s on iPhone. give typegpu just
-  // the generated globals in source order, preserving its WGSL name boundaries.
+  // perf: looking up every identifier took 2.4 s on iPhone. scan for our
+  // generated ASCII names in source order, then check typegpu's Unicode
+  // boundaries only at those offsets (247 ms down to 29 ms).
   const names = Object.keys(externals).join('|')
-  const refs = new RegExp(
-    String.raw`\b(?<![\p{XID_Continue}$.])(?:${names})(?![\p{XID_Continue}$])`,
-    'gu',
+  const refs = new RegExp(String.raw`\b(?:${names})\b`, 'g')
+  // perf: a literal expands to 20 KiB of Unicode ranges in the preview bundle.
+  const globalName = new RegExp(
+    String.raw`(?<![\p{XID_Continue}$.])\w+(?![\p{XID_Continue}$])`,
+    'uy',
   )
-  const matches = [...template.matchAll(refs)]
+  const matches = [...template.matchAll(refs)].filter(({ index }) => {
+    globalName.lastIndex = index
+    return globalName.test(template)
+  })
   let code = template
   if (matches.length) {
     // NUL cannot occur in WGSL. it separates declarations from substitutions.
@@ -3169,12 +3179,23 @@ function shadowDescriptor(
   }
 }
 
-function packIndices(source: Uint32Array) {
-  for (let i = 0; i < source.length; i++) if (source[i]! > 0xffff) return source
+function packMesh(mesh: MeshGeometry) {
+  const { indices, vertices } = mesh
+  // perf: trim unused rows during the index width scan. uploads fell by
+  // 0.98 MB in one phone scene and 4 MB across its full 209-model library.
+  let count = 0
+  for (let i = 0; i < indices.length; i++) {
+    const index = indices[i]!
+    if (index > 0xffff) return mesh
+    if (index >= count) count = index + 1
+  }
   // writeBuffer takes whole words even when the triangle count is odd.
-  const packed = new Uint16Array(source.length + (source.length % 2))
-  packed.set(source)
-  return packed
+  const packed = new Uint16Array(indices.length + (indices.length % 2))
+  packed.set(indices)
+  return {
+    indices: packed,
+    vertices: count * 9 < vertices.length ? vertices.subarray(0, count * 9) : vertices,
+  }
 }
 
 type MeshGpu = {
@@ -3200,6 +3221,11 @@ function evictMesh(meshes: Map<number, MeshGpu>, id: number, defaultAttrs: GPUBu
   if (!mesh) return
   destroyMesh(mesh, defaultAttrs)
   meshes.delete(id)
+}
+
+type PipelineRequest = {
+  cached: GPURenderPipeline | undefined
+  compile: () => Promise<GPURenderPipeline>
 }
 
 type MaterialPipelines<T> = [
@@ -4122,41 +4148,20 @@ export class Renderer {
     const textures = this.textures?.materialTextures(mat)
     const layout = this.materialBatchLayout(textures?.maps)
     const skinLayout = skin ? this.materialBatchLayout(textures?.maps, skin)! : undefined
-    let allCached = true
-    let surveyed = true
-    const lookup = (key: string) => {
-      const pipeline = this.pipelines.get(key)
-      if (!pipeline) {
-        if (!this.probesReady && key.startsWith('survey/')) surveyed = false
-        else allCached = false
-      }
-      return pipeline
-    }
-    const baseCached = this.materialPipelines(mat, textures, layout, lookup)
-    const skinCached = skin
-      ? this.materialPipelines(mat, textures, skinLayout, lookup, skin)
-      : undefined
-    const unwrapCached = (
-      list: MaterialPipelines<GPURenderPipeline | undefined>,
-    ): MaterialPipelines<GPURenderPipeline> | undefined => {
-      const [scene, reflection, motion, display, survey, ...shadows] = list
-      if (!scene) return undefined
-      const readyShadows: GPURenderPipeline[] = []
-      for (const shadow of shadows) {
-        if (!shadow) return undefined
-        readyShadows.push(shadow)
-      }
-      return [scene, reflection, motion, display, survey, ...readyShadows]
-    }
-    const baseReady = allCached ? unwrapCached(baseCached) : undefined
-    const skinReady = allCached && skinCached ? unwrapCached(skinCached) : undefined
-    if (allCached && baseReady && (!skin || skinReady)) {
+    // perf: keep the descriptors from the cache lookup. rebuilding them on a
+    // miss generated the same shader text twice at scene startup.
+    const base = this.materialPipelines(mat, textures, layout)
+    const skinned = skin && this.materialPipelines(mat, textures, skinLayout, skin)
+    const install = (
+      pipelines: MaterialPipelines<GPURenderPipeline>,
+      skinReady?: MaterialPipelines<GPURenderPipeline>,
+    ) => {
       const gpu = this.installMaterialGpu(
         resolved,
-        baseReady,
+        pipelines,
         layout,
         textures,
-        prior?.uniform,
+        this.materialGpus.get(id)?.uniform,
       )
       if (skin && skinReady && skinLayout) {
         const [scene, reflection, motion, display, survey, ...shadows] = skinReady
@@ -4170,44 +4175,20 @@ export class Renderer {
           layout: skinLayout,
         }
       }
-      if (!surveyed)
-        this.surveyLater(
-          id,
-          gpu,
-          this.materialCompilers(mat, textures, layout)[4],
-          skin && this.materialCompilers(mat, textures, skinLayout, skin)[4],
-        )
+      if ((base[4] && !pipelines[4]) || (skinned?.[4] && !skinReady?.[4]))
+        this.surveyLater(id, gpu, base[4]?.compile, skinned?.[4]?.compile)
       return gpu
     }
+    const ready = this.cachedPipelines(base)
+    const skinReady = skinned && this.cachedPipelines(skinned)
+    if (ready && (!skin || skinReady)) return install(ready, skinReady)
     const work = Promise.all([
-      this.compileMaterial(mat, textures, layout),
-      skin && skinLayout
-        ? this.compileMaterial(mat, textures, skinLayout, skin)
-        : undefined,
+      this.compileMaterial(base),
+      skinned && this.compileMaterial(skinned),
     ])
-      .then(([base, skinned]) => {
-        if (!this.currentMaterial(resolved) || this.materialFeatures !== features) return
-        const gpu = this.installMaterialGpu(
-          resolved,
-          base.pipelines,
-          layout,
-          textures,
-          this.materialGpus.get(id)?.uniform,
-        )
-        if (skinned && skinLayout) {
-          const [scene, reflection, motion, display, survey, ...shadows] =
-            skinned.pipelines
-          gpu.skin = {
-            scene,
-            reflection,
-            motion,
-            display,
-            survey,
-            shadows,
-            layout: skinLayout,
-          }
-        }
-        this.surveyLater(id, gpu, base.survey, skinned?.survey)
+      .then(([pipelines, skinPipelines]) => {
+        if (this.currentMaterial(resolved) && this.materialFeatures === features)
+          install(pipelines, skinPipelines)
       })
       .finally(() => {
         this.pendingMaterials.delete(pendingKey)
@@ -4242,35 +4223,55 @@ export class Renderer {
       }))
   }
 
-  private materialCompilers(
-    mat: Material,
-    textures: ReturnType<typeof materialTextures>,
-    layout: GPUBindGroupLayout | undefined,
-    skin?: SkinGpu,
-  ) {
-    return this.materialPipelines<() => Promise<GPURenderPipeline>>(
-      mat,
-      textures,
-      layout,
-      (key, descriptor) => () =>
+  private pipelineRequest(
+    key: string,
+    descriptor: () => GPURenderPipelineDescriptor,
+  ): PipelineRequest {
+    return {
+      cached: this.pipelines.get(key),
+      compile: () =>
         this.compilePipelineAsync(key, descriptor, !key.startsWith('survey/')),
-      skin,
-    )
+    }
   }
 
-  private async compileMaterial(...material: Parameters<Renderer['materialCompilers']>) {
-    const [scene, reflection, motion, display, survey, ...shadows] =
-      this.materialCompilers(...material)
-    const later = this.probesReady ? undefined : survey
-    const pipelines: MaterialPipelines<GPURenderPipeline> = await Promise.all([
-      scene(),
-      reflection?.(),
-      motion?.(),
-      display?.(),
-      later ? undefined : survey?.(),
-      ...shadows.map((compile) => compile()),
+  private cachedPipelines(
+    requests: MaterialPipelines<PipelineRequest>,
+  ): MaterialPipelines<GPURenderPipeline> | undefined {
+    const [scene, reflection, motion, display, survey, ...shadows] = requests
+    if (
+      !scene.cached ||
+      (reflection && !reflection.cached) ||
+      (motion && !motion.cached) ||
+      (display && !display.cached) ||
+      (this.probesReady && survey && !survey.cached)
+    )
+      return
+    const ready: MaterialPipelines<GPURenderPipeline> = [
+      scene.cached,
+      reflection?.cached,
+      motion?.cached,
+      display?.cached,
+      survey?.cached,
+    ]
+    for (const shadow of shadows) {
+      if (!shadow.cached) return
+      ready.push(shadow.cached)
+    }
+    return ready
+  }
+
+  private async compileMaterial(
+    requests: MaterialPipelines<PipelineRequest>,
+  ): Promise<MaterialPipelines<GPURenderPipeline>> {
+    const [scene, reflection, motion, display, survey, ...shadows] = requests
+    return Promise.all([
+      scene.compile(),
+      reflection?.compile(),
+      motion?.compile(),
+      display?.compile(),
+      this.probesReady ? survey?.compile() : undefined,
+      ...shadows.map((shadow) => shadow.compile()),
     ])
-    return { pipelines, survey: later }
   }
 
   private surveyLater(
@@ -4299,16 +4300,13 @@ export class Renderer {
         if (asset.value.liquid && !asset.value.ocean) await this.loadLiquidShade()
         const textures = this.textures?.materialTextures(asset.value)
         const layout = this.materialBatchLayout(textures?.maps)
-        const { pipelines, survey } = await this.compileMaterial(
-          asset.value,
-          textures,
-          layout,
-        )
+        const requests = this.materialPipelines(asset.value, textures, layout)
+        const pipelines = await this.compileMaterial(requests)
         if (this.currentMaterial(asset))
           this.surveyLater(
             id,
             this.installMaterialGpu(asset, pipelines, layout, textures),
-            survey,
+            pipelines[4] ? undefined : requests[4]?.compile,
           )
       }),
     ])
@@ -4328,13 +4326,12 @@ export class Renderer {
     return layout
   }
 
-  private materialPipelines<T>(
+  private materialPipelines(
     mat: Material,
     textures: ReturnType<typeof materialTextures>,
     batchLayout: GPUBindGroupLayout | undefined,
-    compile: (key: string, descriptor: () => GPURenderPipelineDescriptor) => T,
     skin?: SkinGpu,
-  ): MaterialPipelines<T> {
+  ): MaterialPipelines<PipelineRequest> {
     const buffers = [
       ...vertexBuffersLayout,
       ...(skin ? [skin.skinVertexLayout] : []),
@@ -4353,7 +4350,7 @@ export class Renderer {
     const matteSpread = materialMatteSpread(mat, textures)
     const fullRough = materialFullRough(mat, textures)
     // perf: a light capture program costs an iPhone about 1.5 s, so its surfaces share too.
-    const surveySurfaces = isWebKit() ? surfaces : undefined
+    const surveySurfaces = isWebKitDevice(this.device) ? surfaces : undefined
     const earlySurveyBounds =
       !hasStandardMaps(mat) &&
       !(surveySurfaces ?? [mat.surface]).some((surface) =>
@@ -4404,10 +4401,14 @@ export class Renderer {
             : this.liquidBindings
           : ssr?.gpu.layout
       // perf: an attached texture costs webkit about 200 ms a program even when no code
-      // reads it. unlit programs read no lights, so they leave the light group out.
-      const lightLayout =
-        mat.shading === 'lit' || survey || group3Layout
-          ? (environment?.layout ?? this.shadowLayout)
+      // reads it. unlit programs read no lights, so they leave the light group out. a light
+      // probe's survey needs the group after it and gets an empty one: each builds in 0.45 s
+      // instead of 1.2, and an iPhone's room light settles 12 s into a race, not 24 to 40.
+      const lights = environment?.layout ?? this.shadowLayout
+      const lightLayout = survey
+        ? (environment?.emptyLayout ?? lights)
+        : mat.shading === 'lit' || group3Layout
+          ? lights
           : undefined
       const format = survey
         ? 'r8uint'
@@ -4418,7 +4419,7 @@ export class Renderer {
             'survey',
             mat.shading,
             layoutId(batchLayout ?? this.batchLayout),
-            layoutId(environment?.layout ?? this.shadowLayout),
+            layoutId(lightLayout!),
             layoutId(group3Layout!),
             this.shaderSource(code).id,
           ].join('/')
@@ -4439,7 +4440,7 @@ export class Renderer {
             group3Layout ? layoutId(group3Layout) : 0,
             this.shaderSource(code).id,
           ].join('/')
-      return compile(key, () => {
+      return this.pipelineRequest(key, () => {
         const layout =
           batchLayout || group3Layout || environment || !lightLayout
             ? this.pipelineLayout([
@@ -4494,7 +4495,7 @@ export class Renderer {
     }
 
     const motion = this.effects?.postPipelines.motion
-    let velocity: T | undefined
+    let velocity: PipelineRequest | undefined
     if (motion && opaque && mat.depthWrite && !own) {
       const code =
         moduleCode(mat, {
@@ -4507,7 +4508,7 @@ export class Renderer {
         !mat.vertex && !mat.particles && !skin
           ? positionBuffers(Boolean(mat.instances?.levels))
           : buffers
-      velocity = compile(
+      velocity = this.pipelineRequest(
         `motion/${mat.doubleSided}/${this.msaaCount}/${layoutId(batchL)}/${this.shaderSource(code).id}`,
         () =>
           motion.material(
@@ -4534,16 +4535,15 @@ export class Renderer {
       (mat.alpha === 'mask' ||
         (mat.alpha === 'opaque' &&
           (mat.vertex || mat.instances || mat.particles || skin)))
-        ? this.materialShadows(mat, textures, batchLayout, compile, buffers, skin)
+        ? this.materialShadows(mat, textures, batchLayout, buffers, skin)
         : []),
     ]
   }
 
-  private materialShadows<T>(
+  private materialShadows(
     mat: Material,
     textures: ReturnType<typeof materialTextures>,
     batch: GPUBindGroupLayout | undefined,
-    compile: (key: string, descriptor: () => GPURenderPipelineDescriptor) => T,
     buffers: GPUVertexState['buffers'],
     skin?: SkinGpu,
   ) {
@@ -4566,7 +4566,7 @@ export class Renderer {
         ? positionBuffers(Boolean(mat.instances?.levels))
         : buffers
     const makeShadow = (layer: number) =>
-      compile(
+      this.pipelineRequest(
         `shadow/${mat.alpha}/${layer}/${batchId}/${this.shaderSource(code).id}`,
         () =>
           shadowDescriptor(
@@ -4577,7 +4577,10 @@ export class Renderer {
             shadowBuffers,
           ),
       )
-    return [...this.directionalShadows(makeShadow), makeShadow(4)]
+    const sun = this.directionalShadows(makeShadow)
+    // perf: only a lamp or spotlight that casts shadows draws the fifth. a game without one
+    // built it for every caster, 8 programs and 4.5 s of an iPhone's compile lanes.
+    return [...sun, this.localShadows ? makeShadow(4) : sun[0]!]
   }
 
   private installMaterialGpu(
@@ -4675,6 +4678,10 @@ export class Renderer {
     const current = cached?.version === resolved.record.version ? cached : undefined
     const skinning = g.skin && sceneHooks.animated?.has(this.world)
     if (current && (!skinning || current.skin)) return current
+    const data = !current && packedIndices ? packMesh(g) : g
+    const packedAttrs = current
+      ? undefined
+      : packVertexAttributes(g, data.vertices.length / 9)
     if (skinning && !this.skinGpu) {
       this.loadingSkinGpu ??= import('./skinGpu').then((feature) => {
         if (!this.disposed) this.skinGpu = feature
@@ -4691,18 +4698,16 @@ export class Renderer {
       return current
     }
     const vertices = this.device.createBuffer({
-      size: Math.max(36, g.vertices.byteLength),
+      size: Math.max(36, data.vertices.byteLength),
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     })
-    this.device.queue.writeBuffer(vertices, 0, g.vertices)
-    const packed = packedIndices ? packIndices(g.indices) : g.indices
+    this.device.queue.writeBuffer(vertices, 0, data.vertices)
     const indices = this.device.createBuffer({
-      size: Math.max(4, packed.byteLength),
+      size: Math.max(4, data.indices.byteLength),
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
     })
-    this.device.queue.writeBuffer(indices, 0, packed)
+    this.device.queue.writeBuffer(indices, 0, data.indices)
 
-    const packedAttrs = packVertexAttributes(g)
     let attrs = this.defaultAttrsBuffer
     let attrsBytes = 0
     if (packedAttrs) {
@@ -4711,15 +4716,15 @@ export class Renderer {
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       })
       this.device.queue.writeBuffer(attrs, 0, packedAttrs)
-      attrsBytes = packedAttrs.byteLength
+      attrsBytes = attrs.size
     }
 
-    const gpuBytes = g.vertices.byteLength + indices.size + attrsBytes + (skin?.size ?? 0)
+    const gpuBytes = vertices.size + indices.size + attrsBytes + (skin?.size ?? 0)
     const gpu: MeshGpu = {
       vertices,
       attrs,
       indices,
-      index16: packed.BYTES_PER_ELEMENT === 2,
+      index16: data.indices.BYTES_PER_ELEMENT === 2,
       count: g.indices.length,
       radius: g.radius,
       skin,
