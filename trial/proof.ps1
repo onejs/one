@@ -475,17 +475,17 @@ if ($App -eq 'select') {
       $b = $Element.Current.BoundingRectangle
       [Desktop]::Click(($b.X + $b.Width / 2), ($b.Y + $b.Height / 2))
     }
-    function Choose($Name, $Item, $Heard) {
-      Measure-Control "choose $Name" {
-        Click-Element (Wait-For $process "$Name" { Find-Element $window $Name $combo })
+    function Choose($Pick, $Item, $Heard) {
+      Measure-Control "choose $Pick" {
+        Click-Element (Wait-For $process "$Pick" { Find-Element $window $Pick $combo })
         $row = Wait-For $process "the $Item row" { Items | Where-Object { $_.Current.Name -eq $Item } | Select-Object -First 1 }
         Start-Sleep -Milliseconds 500
-        Write-Host "$Name rows: $((Items | ForEach-Object { "$($_.Current.Name) [$($_.Current.IsEnabled)]" } | Select-Object -Unique) -join ', ')"
-        Save-Screen "select-open-$Name"
+        Write-Host "$Pick rows: $((Items | ForEach-Object { "$($_.Current.Name) [$($_.Current.IsEnabled)]" } | Select-Object -Unique) -join ', ')"
+        Save-Screen "select-open-$Pick"
         Click-Element $row
-        Wait-For $process "a change from $Name" { Find-Element $window "Changed: $Heard" } | Out-Null
+        Wait-For $process "a change from $Pick" { Find-Element $window "Changed: $Heard" } | Out-Null
         Start-Sleep -Milliseconds 400
-        Write-Host "$Name now shows $(Shown $Name)"
+        Write-Host "$Pick now shows $(Shown $Pick)"
       }
     }
     Wait-For $process 'the page' { Find-Element $window 'Changed: none' } | Out-Null
@@ -503,6 +503,7 @@ if ($App -eq 'select') {
       $field.SetFocus(); [Windows.Forms.SendKeys]::SendWait('{DOWN}')
       Wait-For $process 'a change from the down key' { Find-Element $window 'Changed: long b' } | Out-Null
     }
+    Start-Sleep -Milliseconds 1000
     Save-Window $window 'select-after'
   }
 }
