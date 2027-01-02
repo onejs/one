@@ -387,7 +387,7 @@ static NSTextField* toolbarTitleField(NSView* view) {
   }
   _frameAnimFrom = from;
   _frameAnimTo = target;
-  _frameAnimStart = CACurrentMediaTime();
+  _frameAnimStart = 0;
   _frameAnimDuration = duration;
   _frameAnimDone = [done copy];
   _frameAnimLive = YES;
@@ -399,7 +399,9 @@ static NSTextField* toolbarTitleField(NSView* view) {
   [_frameAnimLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)stepFrameAnimation:(CADisplayLink*)link {
-  const double p = std::clamp((CACurrentMediaTime() - _frameAnimStart) / _frameAnimDuration, 0.0, 1.0);
+  // the glide starts on its first frame. the click's own work can hold that one back for longer than the whole glide
+  if (!_frameAnimStart) _frameAnimStart = link.timestamp;
+  const double p = std::clamp((link.targetTimestamp - _frameAnimStart) / _frameAnimDuration, 0.0, 1.0);
   // smooth ease-in-out cubic so position and size glide together without a harsh start or end
   const double eased = p < 0.5 ? 4.0 * p * p * p : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) * 0.5;
   const NSRect cur = p >= 1.0 ? _frameAnimTo : NSMakeRect(

@@ -24,6 +24,8 @@ export default function Layout() {
 
 On iOS `<Tabs />` is a `UITabBarController`; on Android, Material bottom navigation. Set each tab's icon, action and reset behavior on its `Tabs.Screen`.
 
+The bar stays visible on iPhone when a tab pushes a screen, including a route outside the `(tabs)` group, unless that tab shows an expanded `<Split>`. Set `hidesBottomBarWhenPushed` on that screen to hide it. A page runs behind the bar there, so pin things above it with [`useTabBarHeight()`](hooks-useTabBarHeight.md).
+
 ### Tab icons
 
 `tabBarIcon` takes an icon component. It receives `{ color, size, focused }`:

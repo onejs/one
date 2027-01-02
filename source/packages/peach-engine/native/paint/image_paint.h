@@ -112,6 +112,7 @@ enum Flag {
     kPremultiply = 8192,  // sample unpremultiplied pixels premultiplied
     kContentsCenter = 16384,  // kSlices stores x, y, width, height
     kLiveHasAlpha = 32768,
+    kShrunkSurface = 65536,  // the surface is below its device's scale
 };
 
 inline constexpr int kNearestMagnification = 3;
@@ -225,6 +226,12 @@ std::string_view pictureImageReference(const void* bytes, size_t length);
 
 // realizes a scene image record from its inline raster or decoded cache entry
 bool storeImported(int slot, double dpr, SkSurface* surface, sk_sp<SkImage> image = {});
+// keeps the shared files a scroll could reach next decoded, and those far away as files only
+void decodeNearbyFiles();
+// a shared file too far from its window to decode
+bool distantFile(int slot);
+// a shared file's slot shows the picture before it until its own is decoded
+bool holdsFile(int slot);
 
 // retained pixels named by guestBitmapKey in an image record; id zero is a
 // controller snapshot backed by the local compositor

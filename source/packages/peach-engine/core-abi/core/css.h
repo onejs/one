@@ -13,6 +13,7 @@ void cssStyleRetire(peach_core*, int slot);
 void cssStyleResetSubtree(peach_core*, int slot);
 void cssStyleExcludeRetiringBranch(peach_core*, int slot);
 void cssStyleChildren(peach_core*, int slot);
+void cssStyleOwner(peach_core*, int slot, int owner, int after);
 bool cssTextRequiresRestyle(peach_core*, int slot, std::string_view next);
 void cssStyleElement(peach_core*, int slot, std::span<const uint8_t>);
 void cssStyleSheet(peach_core*, std::span<const uint8_t>);

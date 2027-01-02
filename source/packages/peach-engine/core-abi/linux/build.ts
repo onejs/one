@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { enterOneBun } from '../../../../scripts/ops/one-v3-release/host-bun'
 import { readCoreABI } from '../apple/runtime'
 import { parseSanitize } from '../build/cpp-checks'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
@@ -40,6 +41,8 @@ if (
   throw new Error(
     'usage on Linux: build.ts --out <directory> (--entry <file> | --routes <directory> | --runtime-out <directory>)',
   )
+
+if (!runtime) await enterOneBun()
 
 const here = import.meta.dirname
 const output = resolve(values.out)

@@ -50,6 +50,12 @@ class Controls {
     bool ready = false;
   };
 
+  struct Option {
+    std::string key, label;
+    bool disabled;
+    bool operator==(const Option&) const = default;
+  };
+
   struct Control {
     winrt::hstring kind;
     Element element{nullptr};
@@ -70,6 +76,8 @@ class Controls {
     std::string submitBehavior;
     bool updating = false, composing = false, focused = false;
     std::shared_ptr<WebPage> web;
+    std::vector<Option> options;
+    int selected = -1;
   };
 
  public:
@@ -79,6 +87,7 @@ class Controls {
 
   void configure(peach_node node, const winrt::hstring& kind, const JsonObject& props);
   void checkable(peach_node node, const peach_container::DomCheckable& field);
+  void select(peach_node node, const peach_container::DomSelect& field);
   void theme(ElementTheme theme);
   winrt::Windows::Foundation::Size measure(peach_node node);
   winrt::Windows::Foundation::Size switchSize();

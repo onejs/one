@@ -23,6 +23,7 @@
 #include "include/gpu/graphite/Context.h"
 #include "include/gpu/graphite/ContextOptions.h"
 #include "include/gpu/graphite/PrecompileContext.h"
+#include "src/gpu/graphite/BuiltInCodeSnippetID.h"
 
 namespace peach_core_gpu {
 
@@ -35,41 +36,22 @@ inline std::unique_ptr<SkExecutor> enablePipelineExecutor(skgpu::graphite::Conte
 
 class PipelineKeyCache {
  public:
-  PipelineKeyCache(std::string file, size_t capacity, size_t maxKeyBytes,
-                   uint64_t effectSignature = 0, const char* corpus = nullptr)
-      : file_(std::move(file)), capacity_(capacity), maxKeyBytes_(maxKeyBytes),
-        effectSignature_(effectSignature) {
-    load(file_.c_str());
-    if (corpus) load(corpus);
+  // `shipped` holds keys every install starts with, after the ones this app has drawn
+  PipelineKeyCache(std::string file, size_t capacity, size_t maxKeyBytes, const char* shipped = nullptr)
+      : file_(std::move(file)), capacity_(capacity), maxKeyBytes_(maxKeyBytes) {
+    learned_ = load(file_.c_str());
+    if (learned_.size() > capacity_) learned_.resize(capacity_);
+    if (!shipped) return;
+    shipped_ = load(shipped);
+    for (auto& key : shipped_) useStorageGradients(key);
+    std::erase_if(shipped_, [this](const auto& key) { return std::ranges::find(learned_, key) != learned_.end(); });
   }
 
- private:
-  void load(const char* file) {
-    FILE* in = std::fopen(file, "rb");
-    if (!in) return;
-    char magic[4];
-    uint64_t effectSignatureOnDisk = 0;
-    uint32_t count = 0;
-    if (std::fread(magic, 1, 4, in) == 4 && std::memcmp(magic, kMagic, 4) == 0 &&
-        std::fread(&effectSignatureOnDisk, sizeof effectSignatureOnDisk, 1, in) == 1 &&
-        effectSignatureOnDisk == effectSignature_ &&
-        std::fread(&count, sizeof count, 1, in) == 1) {
-      for (uint32_t i = 0; i < count && keys_.size() < capacity_; i++) {
-        uint32_t size = 0;
-        if (std::fread(&size, sizeof size, 1, in) != 1 || size == 0 || size > maxKeyBytes_) break;
-        std::vector<uint8_t> key(size);
-        if (std::fread(key.data(), 1, size, in) != size) break;
-        if (std::find(keys_.begin(), keys_.end(), key) == keys_.end())
-          keys_.push_back(std::move(key));
-      }
-    }
-    std::fclose(in);
-  }
-
- public:
   std::vector<std::vector<uint8_t>> keys() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return keys_;
+    auto keys = learned_;
+    keys.insert(keys.end(), shipped_.begin(), shipped_.end());
+    return keys;
   }
 
   void observe(skgpu::graphite::ContextOptions& options) {
@@ -91,12 +73,13 @@ class PipelineKeyCache {
 
   void learn(const void* bytes, size_t size) {
     if (size == 0 || size > maxKeyBytes_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& key : keys_)
-      if (key.size() == size && std::memcmp(key.data(), bytes, size) == 0) return;
-    if (keys_.size() == capacity_) keys_.erase(keys_.begin());
     const auto* begin = static_cast<const uint8_t*>(bytes);
-    keys_.emplace_back(begin, begin + size);
+    std::vector<uint8_t> key(begin, begin + size);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (std::ranges::find(learned_, key) != learned_.end() || std::ranges::find(shipped_, key) != shipped_.end())
+      return;
+    if (learned_.size() == capacity_) learned_.erase(learned_.begin());
+    learned_.push_back(std::move(key));
     dirty_ = true;
     if (writeScheduled_) return;
     writeScheduled_ = true;
@@ -109,7 +92,34 @@ class PipelineKeyCache {
   void flush() { write(false); }
 
  private:
-  static constexpr char kMagic[4] = {'P', 'P', 'K', '2'};
+  // the list is recorded in a browser, where graphite keeps a long gradient's stops in a texture.
+  // native dawn keeps them in a storage buffer. a key is 16 bytes, its id count, then its ids.
+  static void useStorageGradients(std::vector<uint8_t>& key) {
+    using Snippet = skgpu::graphite::BuiltInCodeSnippetID;
+    constexpr auto texture = static_cast<int32_t>(Snippet::kFixedGradientShaderTexture);
+    constexpr auto buffer = static_cast<int32_t>(Snippet::kFixedGradientShaderBuffer);
+    uint32_t count = 0;
+    if (key.size() < 20) return;
+    std::memcpy(&count, key.data() + 16, sizeof count);
+    for (size_t at = 20; count-- && at + 4 <= key.size(); at += 4)
+      if (std::memcmp(key.data() + at, &texture, 4) == 0) std::memcpy(key.data() + at, &buffer, 4);
+  }
+
+  // the framing of the website's shipped list: a count, then each key's length and bytes
+  std::vector<std::vector<uint8_t>> load(const char* file) const {
+    std::vector<std::vector<uint8_t>> keys;
+    FILE* in = std::fopen(file, "rb");
+    if (!in) return keys;
+    uint32_t count = 0, size = 0;
+    if (std::fread(&count, sizeof count, 1, in) != 1) count = 0;
+    while (count-- && std::fread(&size, sizeof size, 1, in) == 1 && size && size <= maxKeyBytes_) {
+      std::vector<uint8_t> key(size);
+      if (std::fread(key.data(), 1, size, in) != size) break;
+      keys.push_back(std::move(key));
+    }
+    std::fclose(in);
+    return keys;
+  }
 
   void write(bool scheduled) {
     // serialize snapshots through rename without blocking pipeline callbacks on disk.
@@ -120,7 +130,7 @@ class PipelineKeyCache {
       if (scheduled) writeScheduled_ = false;
       if (!dirty_) return;
       dirty_ = false;
-      keys = keys_;
+      keys = learned_;
     }
     std::error_code error;
     std::filesystem::create_directories(std::filesystem::path(file_).parent_path(), error);
@@ -128,9 +138,7 @@ class PipelineKeyCache {
     FILE* out = std::fopen(temp.c_str(), "wb");
     if (!out) return;
     const uint32_t count = static_cast<uint32_t>(keys.size());
-    bool ok = std::fwrite(kMagic, 1, 4, out) == 4 &&
-              std::fwrite(&effectSignature_, sizeof effectSignature_, 1, out) == 1 &&
-              std::fwrite(&count, sizeof count, 1, out) == 1;
+    bool ok = std::fwrite(&count, sizeof count, 1, out) == 1;
     for (const auto& key : keys) {
       const uint32_t size = static_cast<uint32_t>(key.size());
       ok = ok && std::fwrite(&size, sizeof size, 1, out) == 1 &&
@@ -144,10 +152,10 @@ class PipelineKeyCache {
   const std::string file_;
   const size_t capacity_;
   const size_t maxKeyBytes_;
-  const uint64_t effectSignature_;
   mutable std::mutex mutex_;
   std::mutex writeMutex_;
-  std::vector<std::vector<uint8_t>> keys_;
+  std::vector<std::vector<uint8_t>> learned_;
+  std::vector<std::vector<uint8_t>> shipped_;
   bool dirty_ = false;
   bool writeScheduled_ = false;
 };

@@ -88,6 +88,7 @@ class StyleQueries {
     std::vector<Feature> absentAncestors;
     std::vector<Feature> absentParents;
     std::weak_ptr<MatchPlan> plan;
+    Node lastUser;
   };
 
   struct RestyleSlot {
@@ -189,6 +190,7 @@ class StyleQueries {
   std::vector<Feature> absentParents_;
   std::unordered_multimap<size_t, std::weak_ptr<MatchPlan>> matchPlans_;
   std::unordered_multimap<size_t, SimplePlan> simplePlans_;
+  size_t retainedSimplePlans_ = 0;
   std::unordered_map<uint32_t, std::unordered_set<const MatchPlan*>> mediaPlans_;
   std::unordered_map<QueryElement, std::unordered_set<QueryElement>> inheritanceReaders_;
   std::unordered_multimap<size_t, std::weak_ptr<const QueryValueReads>> valueReads_;

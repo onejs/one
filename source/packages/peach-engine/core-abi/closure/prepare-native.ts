@@ -17,6 +17,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tryWithKernelLock, withKernelLock } from '../../../../scripts/lib/kernel-lock.ts'
 import {
+  spawnOwnedProcessGroup,
+  terminateProcessTree,
+} from '../../../one-native-engine/src/process-group.ts'
+import {
   headR2Object,
   listR2Objects,
   loadBuilderR2Credentials,
@@ -57,6 +61,12 @@ const keyed = !process.env.PEACH_CLOSURE_SKIA && !process.env.PEACH_CLOSURE_LIBS
 const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
 const lock = libraries + '.lock'
 const cacheBucket = 'soot-cf-demo-files'
+
+// a caller that is stopped leaves this process running under another parent
+const caller = process.ppid
+setInterval(() => {
+  if (process.ppid !== caller) process.exit(1)
+}, 1_000).unref()
 
 if (operation) {
   if (!keyed) throw new Error(`${operation} requires the keyed native Skia inputs`)
@@ -161,14 +171,17 @@ async function compile(output: string, stop: AbortSignal) {
     }).stdout.trim()
     environment.IPHONEOS_DEPLOYMENT_TARGET = '17.0'
   }
-  const cores = String(
-    Math.max(
-      1,
-      Number(process.env.TM_EXEC_CPU_CORES) ||
-        Number(process.env.CONTRAST_HEAVY_CPU_CORES) ||
-        availableParallelism(),
-    ),
-  )
+  const granted =
+    Number(process.env.TM_EXEC_CPU_CORES) || Number(process.env.CONTRAST_HEAVY_CPU_CORES)
+  // a shared Mac is full of other jobs: a build nobody admitted takes a few cores, not all
+  const open = process.env.CI
+    ? availableParallelism()
+    : Math.min(4, availableParallelism())
+  const cores = String(Math.max(1, granted || open))
+  if (!granted && !process.env.CI)
+    console.error(
+      `prepare-native: no cores were granted, so this builds on ${cores}. start it with \`tm run\` for more`,
+    )
   mkdirSync(output, { recursive: true })
   writeFileSync(join(output, 'args.gn'), nativeSkiaArguments(target, [includes, here]))
   await run(join(skia, 'bin/gn'), ['gen', output, '--root=' + skia], environment, stop)
@@ -253,8 +266,13 @@ async function run(
   stop?: AbortSignal,
 ) {
   if (stop?.aborted) return
-  const child = spawn(command, argv, { stdio: 'inherit', env })
-  const end = () => child.kill()
+  // ninja gives each step a process group of its own, so dawn's nested ninja outlived a
+  // stopped build. the guard ends the whole tree even when this process is killed outright
+  const child =
+    process.platform === 'win32'
+      ? spawn(command, argv, { stdio: 'inherit', env })
+      : spawnOwnedProcessGroup(command, argv, { env, output: ['inherit', 'inherit'] })
+  const end = () => void terminateProcessTree(child)
   stop?.addEventListener('abort', end)
   const [code] = await once(child, 'close')
   stop?.removeEventListener('abort', end)

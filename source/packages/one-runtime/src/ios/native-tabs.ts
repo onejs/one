@@ -38,6 +38,7 @@ const hostProps = new Set(
     onTabSelectionPrevented: true,
     onMoreTabSelected: true,
     onTabAccessoryEnvironment: true,
+    onTabBarHeight: true,
     tabBarHidden: true,
     nativeContainerBackgroundColor: true,
     colorScheme: true,
@@ -305,6 +306,8 @@ function tabsHost(appearance: BarAppearance) {
       const nativeEvent = { nativeEvent: payload }
       if (event === 'tabAccessoryEnvironment')
         host.onTabAccessoryEnvironment?.(nativeEvent)
+      else if (event === 'tabBarHeight')
+        runWithDiscreteEventPriority(() => host.onTabBarHeight?.(nativeEvent), false)
       else if (event === 'tabSelected' || event === 'tabSelectionRejected') {
         if (typeof payload.selectedScreenKey !== 'string')
           throw new Error('native tabs require a selected screen key')

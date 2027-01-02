@@ -981,6 +981,7 @@ class Layout {
     // as in blink, a block that clips gives an inline-block around it the
     // baseline at its bottom margin edge (css 2 10.8.1)
     if (s.clips) laid.baseline = laid.height + m.bottom;
+    else if (s.unseenContent) laid.baseline = NAN;
     laid.top.add(m.top);
     laid.top.add(top);
     laid.bottom.add(m.bottom);
@@ -1045,7 +1046,7 @@ class Layout {
       flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
                    pending, waiting, baseline, nullptr, !s.clips);
     return {width + extra, height + p.top + p.bottom + b.top + b.bottom, {}, {}, false,
-            s.clips ? NAN : baseline};
+            s.clips || s.unseenContent ? NAN : baseline};
   }
 
   // adds an inline-level box and its descendants to a run. measuring gives
@@ -1550,7 +1551,7 @@ class Layout {
       double width = s.replaced ? replaced.width : widthLength(node, s, s.width, extraX, cbWidth, cbHeight, availableWidth);
       double height = s.replaced ? replaced.height : contentLength(s.height, s.contentBox, extraY, cbHeight);
       const bool hasRatio = !s.replaced && s.aspectRatio > 0;
-      const bool hasInsetHeight = verticalInsets && std::isfinite(cbHeight);
+      const bool hasInsetHeight = verticalInsets && std::isfinite(cbHeight) && !s.height.intrinsic();
       const bool ratioWidth = hasRatio && std::isnan(width) &&
           (!std::isnan(height) || (!horizontalInsets && hasInsetHeight));
       const bool ratioHeight = hasRatio && std::isnan(height) && !ratioWidth;

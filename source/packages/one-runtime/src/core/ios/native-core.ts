@@ -374,7 +374,7 @@ export function createDesktopCore(
     {
       supportsInput: supportsNativeInput,
       configureInput: configureDesktopInput,
-      ...(platform === 'macos' && { configureSelect: configureNativeSelect }),
+      configureSelect: configureNativeSelect,
       clearDOMControl: clearNativeInput,
       ...(platform !== 'windows' && {
         configurePresentation: configureDesktopPresentation,
@@ -435,7 +435,7 @@ function createCore(
     binary
       ? (bridge?.operate ?? __peachCommit)<K>((coreOpCodes[op] ??= opCode(op)), ...args)
       : (bridge?.call ?? __peachCall)(op, ...args)
-  if (platform === 'macos')
+  if (platform === 'macos' || platform === 'ios')
     globalThis.peachLoadBlob ??= (resource, url) =>
       void fetch(url)
         .then((response) => response.bytes())

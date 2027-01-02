@@ -13,6 +13,9 @@ namespace peach_image {
 void retireCachedBitmap(const std::string& key, const SkImage* image);
 SkImage* sharedPixelImage(const peach_pixel_surface::Pin& pixels);
 sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels);
+// an encoded surface's picture, at least `width` pixels wide. while the browser decodes it for
+// the waiting slot, a smaller one the surface already has, or null.
+sk_sp<SkImage> encodedSurfaceImage(const peach_pixel_surface::Pin& pixels, int waitingSlot, int width);
 bool publishNativeLiveImage(std::string_view channel, SkImage* image,
                             void (*damage)(void*, int slot), void* context, uint32_t imagePort = 0);
 bool retireImagePort(uint32_t imagePort, void (*damage)(void*, int slot), void* context);
@@ -22,6 +25,7 @@ void visitNativeLiveFrames(int root, void* context,
                            void (*visit)(void*, std::string_view, SkImage*, int slot));
 // the nodes showing a Metal layer's channel, or every Metal layer's when it is empty
 void visitNativeLayerSlots(std::string_view channel, void* context, void (*visit)(void*, int slot));
+std::string gpuStreamScope(uint32_t receiver);
 std::string scopedLiveFrameChannel(std::string_view scope, std::string_view channel);
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
                             uint32_t width, uint32_t height, bool opaque,

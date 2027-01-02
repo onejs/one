@@ -76,6 +76,48 @@ export default function Layout() {
 
 [`useScreen()`](hooks-useScreen.md) reads the nearest navigator's screens inside any of them.
 
+## Header items
+
+`Stack.Toolbar` items become the native header's buttons and menus. On web, read them from the focused screen and draw them in your own header:
+
+```tsx fileName=routes/_layout.tsx
+import { One, Stack, useScreen } from 'one'
+
+function WebHeader() {
+  const { focused } = useScreen()
+  const context = { canGoBack: false, tintColor: 'currentColor' }
+  const items = focused?.options.unstable_headerRightItems?.(context) ?? []
+
+  return (
+    <>
+      <header style={{ display: 'flex', gap: 8, padding: 12 }}>
+        <h1 style={{ flex: 1 }}>{focused?.options.title}</h1>
+        {items.map((item) =>
+          item.type === 'button' ? (
+            <button
+              key={item.identifier}
+              type="button"
+              disabled={item.disabled}
+              aria-label={item['aria-label']}
+              onClick={item.onClick}
+            >
+              {item.label}
+            </button>
+          ) : null
+        )}
+      </header>
+      {focused?.element}
+    </>
+  )
+}
+
+export default function Layout() {
+  return (
+    <Stack>{One.platform === 'web' && <WebHeader />}</Stack>
+  )
+}
+```
+
 ## Sheets and modals on web
 
 Mount [`<Presentations />`](components-Presentations.md) in your root `_layout.tsx` and wire `sheet` and `modal` to `Sheet` and `Dialog` from `one/ui`. Then `<Stack.Screen options={{ presentation: 'sheet' }} />` presents native sheets on iOS and Android and accessible overlays on the web.

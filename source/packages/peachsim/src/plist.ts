@@ -789,3 +789,77 @@ export function runPlistBuddy(
   }
   return mutated ? { output, xml: buildPlist(root) } : { output }
 }
+
+const defaultsType = (flag: string | undefined) =>
+  /^-(string|int|integer|float|bool|boolean|array|array-add|dict|dict-add)$/.exec(
+    flag ?? '',
+  )?.[1]
+
+/** macOS's `defaults read|write|delete` on a plist named by its absolute path, with or without
+ *  the extension. an app's own domain is empty here, and a write to one goes nowhere. */
+export function runDefaults(
+  args: readonly string[],
+  file: {
+    read: (path: string) => string | undefined
+    write: (path: string, text: string) => void
+  },
+): string {
+  const [command, domain, key, ...rest] = args
+  if (!domain || !command || !/^(?:read|write|delete)$/.test(command))
+    throw new Error(`unsupported defaults command ${args.join(' ')}`)
+  const path = domain.endsWith('.plist') ? domain : `${domain}.plist`
+  const source = domain.startsWith('/') ? file.read(path) : undefined
+  const root: unknown = source === undefined ? {} : parsePlutilInput(source)
+  if (plutilType(root) !== 'dictionary') throw new Error(`Domain '${domain}' not found.`)
+  const entries = new Map<string, unknown>(Object.entries(Object(root)))
+  if (command === 'write') {
+    const type = defaultsType(rest[0])
+    const values = type ? rest.slice(1) : rest
+    const [value] = values
+    if (!key || (value === undefined && !/^(?:array|dict)/.test(type ?? '')))
+      throw new Error('Rep argument is not a dictionary\nDefaults have not been changed.')
+    const held = entries.get(key)
+    if (type?.startsWith('array'))
+      entries.set(key, [
+        ...(type === 'array-add' && Array.isArray(held) ? held : []),
+        ...values,
+      ])
+    else if (type?.startsWith('dict')) {
+      const pairs = values.flatMap((name, at) =>
+        at % 2 ? [] : [[name, values[at + 1] ?? '']],
+      )
+      const kept =
+        type === 'dict-add' && plutilType(held) === 'dictionary' ? Object(held) : {}
+      entries.set(key, { ...kept, ...Object.fromEntries(pairs) })
+    } else if (type?.startsWith('int')) entries.set(key, BigInt(value ?? 0))
+    else if (type === 'float')
+      entries.set(key, new PlutilReal(Number.parseFloat(value ?? '')))
+    else if (type?.startsWith('bool'))
+      entries.set(key, /^(?:yes|true|1)$/i.test(value ?? ''))
+    else if (!type && /^\s*[<{(]/.test(value ?? ''))
+      entries.set(
+        key,
+        parsePlutilInput(
+          /^\s*<(?![?!]|plist)/.test(value ?? '')
+            ? `<plist>${value}</plist>`
+            : (value ?? ''),
+        ),
+      )
+    else entries.set(key, value)
+  } else {
+    if (source === undefined) throw new Error(`Domain '${domain}' not found.`)
+    if (!key) throw new Error(`unsupported defaults command ${args.join(' ')}`)
+    const held = entries.get(key)
+    if (held === undefined)
+      throw new Error(`Could not find key '${key}' in domain '${domain}'.`)
+    if (command === 'read') {
+      if (/^(?:array|dictionary|data)$/.test(plutilType(held)))
+        throw new Error(`unsupported defaults read of a ${plutilType(held)}`)
+      if (typeof held === 'boolean') return held ? '1\n' : '0\n'
+      return `${held instanceof PlutilReal ? held.value : plutilRaw(held)}\n`
+    }
+    entries.delete(key)
+  }
+  if (domain.startsWith('/')) file.write(path, plistDocument(Object.fromEntries(entries)))
+  return ''
+}

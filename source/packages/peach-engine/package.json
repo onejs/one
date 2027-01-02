@@ -16,6 +16,20 @@
       }
     }
   },
+  "imports": {
+    "#auth/builtOrigin": {
+      "one-native": "./src/auth/app/builtOrigin.ts",
+      "default": "./src/auth/builtOrigin.ts"
+    },
+    "#auth/openLogin": {
+      "one-native": "./src/auth/app/openLogin.ts",
+      "default": "./src/auth/openLogin.ts"
+    },
+    "#auth/session-storage": {
+      "one-native": "./src/auth/app/session-storage.ts",
+      "default": "./src/auth/session-storage.ts"
+    }
+  },
   "exports": {
     ".": "./src/index.ts",
     "./main": "./src/main.tsx",
@@ -27,6 +41,7 @@
     "./core/drawing/shader": "./core-abi/vector/shader-view.tsx",
     "./core/ios/bundle-react": "./core-abi/ios/bundle-react.ts",
     "./touch-indicator": "./src/components/touch-indicator.ts",
+    "./browser-engine": "./src/browser-engine.ts",
     "./config": "./src/config.ts",
     "./scripts/builder-archive": "./scripts/builder-archive.ts",
     "./dev-scan-excludes": "./src/dev-scan-excludes.ts",
@@ -70,13 +85,20 @@
     "./analytics-dedupe": "./src/analytics-dedupe.ts",
     "./analytics-policy": "./src/analytics-policy.ts",
     "./auth/origin": "./src/auth/origin.ts",
+    "./auth/builtOrigin": {
+      "one-native": "./src/auth/app/builtOrigin.ts",
+      "default": "./src/auth/builtOrigin.ts"
+    },
     "./product-origin-policy": "./src/product-origin-policy.ts",
     "./auth/emailHandoffChallenge": "./src/auth/emailHandoffChallenge.ts",
     "./auth/handoff": "./src/auth/handoffContract.ts",
     "./auth/handoffConfirmation": "./src/auth/handoffConfirmation.ts",
     "./auth/BrowserAuthHandoff": "./src/auth/BrowserAuthHandoff.tsx",
     "./auth/handoff-params": "./src/auth/handoff-params.ts",
-    "./auth/openLogin": "./src/auth/openLogin.ts",
+    "./auth/openLogin": {
+      "one-native": "./src/auth/app/openLogin.ts",
+      "default": "./src/auth/openLogin.ts"
+    },
     "./auth/top-window": "./src/auth/top-window.ts",
     "./auth/shared-auth": "./src/auth/shared-auth.ts",
     "./auth/shared-session": "./src/auth/shared-session.ts",

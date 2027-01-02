@@ -635,7 +635,7 @@ class Renderer {
   wgpu::BindGroup lightGroup_;
   wgpu::TextureView lightShadow_, lightAtlas_;
   wgpu::Buffer lightBuffer_, lightTiles_;
-  const wgpu::BindGroup& bindLights(const ShadowMap& shadow, const wgpu::BindGroupLayout& layout);
+  const wgpu::BindGroup& bindLights(const ShadowMap& shadow, const auto& pipeline);
   bool computeSlotsStale_ = false;
   struct CountState {
     uint32_t entity;

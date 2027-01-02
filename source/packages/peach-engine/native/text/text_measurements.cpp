@@ -79,7 +79,7 @@ std::u16string middleCandidate(const std::u16string& text, int start, int end, c
   const auto suffix = trimStart(text.substr(offset));
   return prefix + token + suffix;
 }
-int middleKeepStart(int keep, bool even) { return std::max(0, static_cast<int>(std::floor((keep - (even ? 0 : 1)) / 2.0))); }
+int middleKeepStart(int keep, bool even) { return even ? std::max(std::min(keep, 1), keep / 2) : std::max(0, keep - 1) / 2; }
 double singleLineClipOffset(int align, bool rtl, double content, double line) {
   if (!std::isfinite(content)) return 0;
   const double remaining = content - line;
@@ -157,7 +157,7 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
 }
 std::u16string ellipsizeText(const std::u16string& text, double maximum, const std::string& mode,
     bool even, const TextWidth& shape, std::optional<double> untruncated, size_t hint,
-    bool knownOverflow) {
+    bool knownOverflow, size_t minimumKept) {
   if (text.empty() || mode == "clip" || !std::isfinite(maximum)) return text;
   double full = 0;
   if (!knownOverflow) {
@@ -173,6 +173,7 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
     if (status != 0 || boundaries.size() < 2) boundaries = fallbackBoundaries(text);
   }
   const size_t count = boundaries.empty() ? text.size() : boundaries.size() - 1;
+  if (count <= minimumKept) return text;
   const auto cut = [&](size_t index) -> size_t {
     if (boundaries.empty()) return index;
     return static_cast<size_t>(boundaries[std::min(index, count)]);
@@ -215,6 +216,7 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
       if (shape(headCandidate(text.substr(cut(middle)), u"\u2026")) <= maximum) { best = middle; high = middle; }
       else low = middle + 1;
     }
+    best = std::min(best, count - minimumKept);
     return best >= count ? u"\u2026" : headCandidate(text.substr(cut(best)), u"\u2026");
   }
   const auto candidateAt = [&](size_t middle) {
@@ -279,6 +281,7 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
     if (shape(candidateAt(middle)) <= maximum) { best = middle; low = middle + 1; }
     else high = static_cast<int64_t>(middle) - 1;
   }
+  best = std::max(best, minimumKept);
   if (mode == "tail") return best >= count ? text : tailCandidate(text.substr(0, cut(best)), u"\u2026");
   if (!best) return u"\u2026";
   const auto start = middleKeepStart(static_cast<int>(best), even);

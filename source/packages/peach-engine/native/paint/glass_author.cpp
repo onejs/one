@@ -333,6 +333,8 @@ void writeProbe(Record& record, const double* probe) {
 struct Rect {
     double x = 0, y = 0, width = 0, height = 0, radius = 0;
 };
+// a swiftui circle sends this radius and draws inscribed in an oblong frame. a flag would fail on older engines
+constexpr double kCircleRadius = 100000;
 
 using Surface = peach_glass_resolve::Surface;
 
@@ -683,6 +685,13 @@ const std::vector<Member>& containerMembers(int container) {
             peach_transform_translate(slot, geometry.width, geometry.height);
             geometry.translateX += peach_style_store::outputBuffer()[0] - baseX;
             geometry.translateY += peach_style_store::outputBuffer()[1] - baseY;
+        } else if (auto& m = entry.morph; m.width != m.height &&
+                   numberOr(glass.get("cornerRadius"), 16) == kCircleRadius) {
+            const double side = std::min(m.width, m.height);
+            m.x += (m.width - side) / 2;
+            m.y += (m.height - side) / 2;
+            m.width = m.height = side;
+            m.radius = side / 2;
         }
         found.push_back(std::move(entry));
     }
@@ -1161,6 +1170,9 @@ void authorAt(int slot, double x, double y) {
     else if (authoredRect.kind == kObject) {
         glassRect = shapeOf(authoredRect);
         if (authoredRect.get("merge").truthy()) rectMerge = &authoredRect.get("merge");
+    } else if (w != h && get(config, Field::CornerRadius) == kCircleRadius) {
+        const double side = std::min(w, h);
+        glassRect = Rect{(w - side) / 2, (h - side) / 2, side, side, side / 2};
     }
     std::optional<Merge> merge;
     if (first) {

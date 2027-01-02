@@ -18,7 +18,7 @@ enum Flag {
     kRtl = 32, kText = 64, kClipLine = 128, kField = 256, kInputPadding = 512,
     kMultiline = 1024, kInput = 2048, kTextView = 4096, kFit = 8192,
     kCompressed = 16384, kHostClip = 32768, kOverflowLines = 65536, kSwiftPlaceholder = 131072,
-    kLabel = 262144,
+    kLabel = 262144, kTextKitLine = 524288,
 };
 enum Lane {
     kFlags, kWidth, kHeight, kLayoutWidth, kDpr, kPadLeft, kPadTop, kOffsetY,
@@ -39,7 +39,8 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     const double longest = attributed ? rich->longestLine() : ordinary->getLongestLine();
     const double width = data[kWidth], contentHeight = data[kHeight];
     double clipOffset = 0;
-    const bool leadingClip = (flags & kClipLine) && (flags & (kField | kLabel)) && !(flags & (kCoreText | kRtl)) && longest > width;
+    const bool leadingClip = !(flags & kCoreText) && longest > width &&
+            ((flags & kTextKitLine) || ((flags & kClipLine) && (flags & (kField | kLabel)) && !(flags & kRtl)));
     // skparagraph reports a negative longest line for empty text. selection places its caret.
     if (!attributed && longest >= 0) {
         double lineWidth = data[kLayoutWidth];
@@ -55,7 +56,7 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     }
     // a left-aligned label already starts without skparagraph's half tracking; an overflowing one starts there too
     const int align = peach_text::physicalTextAlignment(data[kAlign], flags & kRtl);
-    if (leadingClip && (flags & kLabel) && (align == 1 || align == 2)) clipOffset = -data[kKern] / 2;
+    if (leadingClip && (flags & (kLabel | kTextKitLine)) && (align == 1 || align == 2)) clipOffset = -data[kKern] / 2;
     data[kClipOffset] = clipOffset;
     double x = data[kPadLeft] + ((flags & kCoreText) ? 0 : clipOffset);
     double y = data[kPadTop];
@@ -95,7 +96,7 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     if (!(flags & kInputPadding) && (flags & kInput) && (flags & kMultiline)) clips = false;
     else if (!(flags & kInputPadding) && (flags & kField)) clips = contentHeight < height;
     else if (flags & kTextView) clips = false;
-    else clips = ((flags & kSwiftUI) && longest > width + 0.5) ||
+    else clips = ((flags & (kSwiftUI | kTextKitLine)) && longest > width + 0.5) ||
             (flags & (kOverflowLines | kFit | kCompressed)) ||
             contentHeight < ((flags & kSwiftUI) ? peach_text::swiftTextHeight(height) : height);
     // an ios single-line field moves a rasterized line.

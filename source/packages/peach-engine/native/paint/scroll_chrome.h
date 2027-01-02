@@ -31,6 +31,7 @@ void advanceChrome(double now, double frameMs, const ChromeDamage& damage,
 bool prepare_chrome_at_rest(int slot, double now);
 bool chrome_pending(bool (*eligible)(int) = nullptr);
 bool chrome_pending_in_root(int root);
+bool chrome_pending_at(int slot);
 void retire_chrome(int slot);
 bool has_any_chrome();
 

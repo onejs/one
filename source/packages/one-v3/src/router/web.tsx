@@ -14,6 +14,10 @@ export function useHeaderHeight() {
   return 0
 }
 
+export function useTabBarHeight() {
+  return 0
+}
+
 export function Head({ children }: { children?: ReactNode }) {
   return children
 }

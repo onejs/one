@@ -1,10 +1,12 @@
 #ifndef PEACH_IMAGE_IMAGE_PAINT_HOST_H_
 #define PEACH_IMAGE_IMAGE_PAINT_HOST_H_
 
+#include "../core/peach_core.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSize.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -102,6 +104,11 @@ std::vector<PendingDecodeRequest> takePendingDecodeRequests();
 int pendingDecodeRequestCount();
 uint64_t pageDecodeChecks();
 int visiblePendingDecodeCount(std::string_view surface = {});
+// a node for each picture whose encoded bytes are already here, so each ends without the network
+std::vector<peach_node> visiblePendingEncodedNodes(std::string_view surface = {});
+// a picture file's decode at `size`: `read` runs only to start one
+sk_sp<SkImage> offThreadDecodedImage(uint64_t hash, size_t length, SkISize size, int waitingSlot,
+                                     bool& pending, const std::function<const uint8_t*()>& read);
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 bool canDecodeEncodedOffThread();
 sk_sp<SkImage> offThreadDecodedImage(const uint8_t* bytes, size_t length, SkISize size,

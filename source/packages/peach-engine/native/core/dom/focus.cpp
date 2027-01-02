@@ -439,6 +439,8 @@ bool edit(FocusHost& host, peach_node node, uint32_t start, uint32_t end, peach_
     text.resize(cut);
   }
   if ((inserting && text.empty()) || (!inserting && start == end)) return false;
+  current.history.willReplace(current.value, start, end, text, current.start != current.end,
+                              kind == PEACH_DOM_EDIT_PASTE);
   current.value.replace(start, end - start, text);
   current.start = current.end = start + static_cast<uint32_t>(text.size());
   current.direction = 0;
@@ -963,6 +965,22 @@ bool peach_core_impl::domTextKey(FocusHost& host, int slot, const peach_key_even
   if (selectable && mod && !alt && (name == "a" || name == "A")) {
     clearDesiredX();
     select(host, node, field, 0u, length, length ? 1u : 0u);
+    return true;
+  }
+  if (selectable && mod && !alt && (name == "z" || name == "Z")) {
+    const auto step = field.history.begin(shift, field.value);
+    if (!step) return false;
+    clearDesiredX();
+    const auto at = static_cast<uint32_t>(step->start);
+    const auto restored = at + static_cast<uint32_t>(step->original.size());
+    const bool applied = edit(host, node, at, at + static_cast<uint32_t>(step->length),
+        step->original.empty() ? PEACH_DOM_EDIT_BACKSPACE : PEACH_DOM_EDIT_INSERT, step->original);
+    const auto edited = host.fields.find(host.resolve(node));
+    if (edited == host.fields.end()) return true;
+    edited->second.history.end();
+    // uikit selects the text an undo brings back
+    if (applied && !shift && restored <= edited->second.value.size())
+      select(host, node, edited->second, at, restored, 0u);
     return true;
   }
   if (selectable &&

@@ -1884,6 +1884,7 @@ struct EncodedInputs {
   double binding[kBindLanes] = {};
   // the first and last baselines and the first line center
   double symbol[3] = {NAN, NAN, NAN};
+  double drawnBaseline = NAN;
 };
 struct SwiftNode {
   EncodedInputs inputs;
@@ -2774,6 +2775,7 @@ std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
 std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
 std::unordered_set<int32_t> gCenteredContents;
+std::unordered_set<int32_t> gUnseenContents;
 std::unordered_set<int32_t> gLegends;
 std::unordered_map<int32_t, float> gFieldsets;
 uint32_t gBlockStamp = 0;
@@ -2985,6 +2987,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     s.collapseVisibility = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_collapse;
     s.singleLinePlaceholder = !gSingleLinePlaceholders.empty() && gSingleLinePlaceholders.contains(slot);
     s.centersContent = !gCenteredContents.empty() && gCenteredContents.contains(slot);
+    s.unseenContent = !gUnseenContents.empty() && gUnseenContents.contains(slot);
     const auto role = tableRole(block);
     const bool hostLeaf = (gTextMeasures[slot].policy & (kMeasureText | peach_layout::kMeasureHost)) ==
         peach_layout::kMeasureHost;
@@ -3771,7 +3774,7 @@ void blockInsets(YGNodeConstRef node, double (&inset)[4]) {
 
 float blockBaseline(YGNodeConstRef node, float width, float height) {
   const int32_t slot = slotOf(node);
-  if (isEmptyBlockLeaf(slot)) return height;
+  if (isEmptyBlockLeaf(slot) || gUnseenContents.contains(slot)) return height;
   if (canRetainBlockSize(node)) retainedBlockMetrics(slot).baseline = true;
   const MeasuringRoot measuring(slot);
   double inset[4];
@@ -5476,6 +5479,12 @@ bool setCentersContent(int32_t slot, bool centers) {
   return changed;
 }
 
+bool setUnseenContent(int32_t slot, bool unseen) {
+  const bool changed = unseen ? gUnseenContents.insert(slot).second : gUnseenContents.erase(slot) != 0;
+  if (changed) inlineContentChanged(slot);
+  return changed;
+}
+
 InlineTransformChildren inlineTransformChildren(int32_t slot) {
   if (YGNodeStyleGetDisplay(gNodes[slot]) == YGDisplayContents)
     return InlineTransformChildren::Contents;
@@ -5542,6 +5551,10 @@ bool setFixedContainingBlock(int32_t slot, bool establishes) {
 }
 
 static void setReplacedMeasure(YGNodeRef node, bool css) {
+  facebook::yoga::setNaturalRatioPolicy([](const facebook::yoga::Node& node) {
+    const auto found = gReplacedSizes.find(slotOf(&node));
+    return found != gReplacedSizes.end() && found->second.intrinsic().ratio > 0;
+  });
   YGNodeSetMeasureFunc(node, css ? measureReplaced : nullptr);
   YGNodeSetMinContentMeasureFunc(node, css ? measureReplacedMin : nullptr);
   YGNodeSetNodeType(node, YGNodeTypeDefault);
@@ -5699,6 +5712,7 @@ void retireCssElement(int32_t slot) {
   gOutsideMarkers.erase(slot);
   gSingleLinePlaceholders.erase(slot);
   gCenteredContents.erase(slot);
+  gUnseenContents.erase(slot);
   gLegends.erase(slot);
   gFieldsets.erase(slot);
 }
@@ -6853,6 +6867,15 @@ static int bindInputs(int32_t slot, int parent, double styleEpoch, double scale,
       (node.kind == paintField("text") ? 128 : 0) | ((policy & 1) ? kBindStretchWidth : 0) |
       ((policy & 4) ? kBindFilled : 0));
   EncodedInputs& last = gSwift.write(slot).inputs;
+  // a symbol's drawing can arrive after its size and bring the baseline the gaps around it need
+  if (node.kind == paintField("svg-root")) {
+    const auto* drawn = styleFacts(slot).key(paintField("sfSymbolBaseline"));
+    const double value = drawn && drawn->value.kind == kNumber ? drawn->value.number : NAN;
+    if (!sameValue(last.drawnBaseline, value)) {
+      last.drawnBaseline = value;
+      if (peach_layout::holdsNode(slot)) facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
+    }
+  }
   bool same = last.encoded && !(facts & 16) && last.styleEpoch == styleEpoch &&
       last.suppressMinHeight == (policy & 2) && last.hosted == hosted && last.baselines == baselines;
   for (int lane = 0; same && lane < kBindLanes; ++lane) same = sameValue(last.binding[lane], row[lane]);

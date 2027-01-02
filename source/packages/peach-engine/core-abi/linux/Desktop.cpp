@@ -923,6 +923,7 @@ static void pointerModifiers(peach_core* core, size_t before, GdkEvent* event) {
 void Desktop::pointer(peach_pointer_phase phase, double x, double y, uint32_t id,
     GdkEvent* event, peach_node root) {
   if (!surface_) return;
+  if (!root) root = dialogAt(x, y);
   const peach_pointer_point point{id, 0, x, y};
   const size_t before = core_->events.size();
   peach_mount_input_pointers_in_root(core_, surface_, root, phase, &point, 1, now());
@@ -997,7 +998,7 @@ void Desktop::installInput() {
   auto* context = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(context), GDK_BUTTON_SECONDARY);
   g_signal_connect(context, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double y, Desktop* self) {
-    peach_mount_context_menu(self->core_, self->surface_, PEACH_NODE_NONE, x, y, now());
+    peach_mount_context_menu(self->core_, self->surface_, self->dialogAt(x, y), x, y, now());
   }), this);
   gtk_widget_add_controller(canvas_, GTK_EVENT_CONTROLLER(context));
 
@@ -1043,7 +1044,7 @@ void Desktop::installInput() {
     graphene_point_t point;
     if (gdk_event_get_event_type(event) != GDK_SCROLL ||
         !canvasPoint(self->canvas_, event, &point)) return GDK_EVENT_PROPAGATE;
-    if (self->wheel(event, point.x, point.y)) return GDK_EVENT_STOP;
+    if (self->wheel(event, point.x, point.y, self->dialogAt(point.x, point.y))) return GDK_EVENT_STOP;
     self->prepareScroll(event, point);
     return GDK_EVENT_PROPAGATE;
   }), this);
@@ -1081,6 +1082,7 @@ void Desktop::hover(GtkEventControllerMotion* controller, double x, double y, pe
   auto* motion = GTK_EVENT_CONTROLLER(controller);
   auto* canvas = gtk_event_controller_get_widget(motion);
   auto* event = gtk_event_controller_get_current_event(motion);
+  if (!root) root = dialogAt(x, y);
   const auto target = peach_mount_hit_test_in_root(core_, surface_, root, x, y);
   const bool sameTarget = hover_ && hover_->target == target && hover_->canvas == canvas;
   // gtk can synthesize motion after presenting a frame without moving the pointer.
@@ -1101,7 +1103,7 @@ void Desktop::hover(GtkEventControllerMotion* controller, double x, double y, pe
     if (automatic ? cursor != nullptr : !cursor || g_strcmp0(gdk_cursor_get_name(cursor), name))
       gtk_widget_set_cursor_from_name(canvas, automatic ? nullptr : name);
   }
-  if (!sameTarget && canvas == canvas_ && !scrollNode_ && !touchScroll_ && !scrollGesture_) {
+  if (!sameTarget && canvas == canvas_ && !root && !scrollNode_ && !touchScroll_ && !scrollGesture_) {
     aimScroll(x, y, false);
     if (!scrollNode_) aimScroll(x, y, true);
   }
@@ -1314,9 +1316,9 @@ void Desktop::updateScrollbars(peach_node node) {
       if (!show || extent <= page) continue;
       // gtk draws the bar above the whole canvas, so it shows only while the box's own content is under its thumb
       const double thumb = (offset + page / 2) / extent;
-      const auto hit = horizontal
-          ? peach_mount_hit_test(core_, surface_, rect.x + rect.width * thumb, rect.y + rect.height - 4)
-          : peach_mount_hit_test(core_, surface_, rect.x + rect.width - 4, rect.y + rect.height * thumb);
+      const double x = rect.x + (horizontal ? rect.width * thumb : rect.width - 4);
+      const double y = rect.y + (horizontal ? rect.height - 4 : rect.height * thumb);
+      const auto hit = peach_mount_hit_test_in_root(core_, surface_, dialogAt(x, y), x, y);
       show = peach_core_impl::scrollsWith(core_, slot, peach_core_impl::slotOf(core_, hit));
     }
     scrollNode_ = node;

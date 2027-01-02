@@ -62,6 +62,18 @@ static SkImage* resolveLiveDrawImage(const Walk& walk, SkCanvas* target, const I
     return img;
 }
 
+static bool shrunkSurface(const Walk& walk) { return walk.dpr * 2 < walk.deviceScale; }
+
+// linear reads two source pixels, so a surface below half its device's scale skips
+// rows of a layer's bitmap and loses thin strokes. there the bitmap shrinks by mipmaps.
+static int surfaceSampling(const Walk& walk, const ImageRecord& rec) {
+    const int sampling = static_cast<int>(rec.lanes[peach_image_paint::kSampling]);
+    if (!shrunkSurface(walk)) return sampling;
+    if (sampling == peach_image_paint::kSampleLinear) return peach_image_paint::kTrilinear;
+    if (sampling == peach_image_paint::kNearestMagnification) return peach_image_paint::kTrilinearNearest;
+    return sampling;
+}
+
 // the record's draw at its box, clipped to its content box with the scene's radii
 void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, double x,
                double y, double w, double h, const double* radii) {
@@ -69,8 +81,11 @@ void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, do
     double lanes[peach_image_paint::kLanes];
     std::copy_n(record.lanes, peach_image_paint::kLanes, lanes);
     lanes[peach_image_paint::kPending] = recordingScale(walk);
+    lanes[peach_image_paint::kSampling] = surfaceSampling(walk, record);
     int flags = static_cast<int>(lanes[peach_image_paint::kFlags]) & ~peach_image_paint::kGpu;
     if (walk.flags & kWalkGpuBacked) flags |= peach_image_paint::kGpu;
+    if (walk.dpr < walk.deviceScale) flags |= peach_image_paint::kShrunkSurface;
+    if (flags & peach_image_paint::kContentsCenter) settleOnCanvasPixels(walk, x, y, w, h);
     if (drawsWireframe()) {
         flags |= peach_image_paint::kWireframe;
         const auto& wireframe = peach_wireframe::state();
@@ -622,10 +637,12 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
     const auto drawDirect = [&](double oxDraw, double oyDraw) {
         SkImage* drawImg =
             resolveLiveDrawImage(walk, target, *rec, placeOut[8], placeOut[9], drawFlags);
-        if (drawFlags != imgFlags) {
+        const int sampling = surfaceSampling(walk, *rec);
+        if (drawFlags != imgFlags || sampling != rec->lanes[peach_image_paint::kSampling]) {
             double lanes[peach_image_paint::kLanes];
             std::copy_n(rec->lanes, peach_image_paint::kLanes, lanes);
             lanes[peach_image_paint::kFlags] = drawFlags;
+            lanes[peach_image_paint::kSampling] = sampling;
             peach_image_paint::drawPreplacedUnclipped(target, lanes, drawImg, oxDraw, oyDraw,
                                                       placeOut);
         } else {
@@ -732,9 +749,18 @@ static bool drawMovingAnchor(Walk& walk, int slot, PictureRecord& record) {
             if (prewarm) prewarmSlice.counts[1]++;
         } else if (replayedImage) {
             if (prewarm && prewarmOutOfBudget(false)) return false;
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+            if (prewarm && peach_image_paint::distantFile(slot)) return deferRecording();
+#endif
             if (!importedImageLeaf(walk, slot)) {
                 demandImportedImage(slot);
-                return deferRecording();
+                deferRecording();
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+                const auto* before = imageRecord(slot);
+                if (!before || !before->live || !leafSizeCurrent(slot, *before) ||
+                    !peach_image_paint::holdsFile(slot))
+#endif
+                    return false;
             }
             if (prewarm) prewarmSlice.counts[1]++;
         } else if (kind == kKindPicture &&
@@ -1301,6 +1327,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_walk_drain_painted_images(int base) {
 // ends a frame surface's image paint: drains what it drew, then releases the
 // images it no longer draws and runs any eviction that is owed
 extern "C" void peach_walk_finish_image_paint(bool full, bool rtl) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+    peach_image_paint::decodeNearbyFiles();
+#endif
     if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict() &&
         !peach_image_paint_lifecycle(4, 0, false)) return;
     peach_image_paint_lifecycle(1, 0, full);

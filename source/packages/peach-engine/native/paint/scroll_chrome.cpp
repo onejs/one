@@ -352,6 +352,12 @@ bool peach::scroll::chrome_pending_in_root(int root) {
       std::any_of(slots, slots + count, [root](int slot) { return under(slot, root); });
 }
 
+bool peach::scroll::chrome_pending_at(int slot) {
+  const auto count = peach_scroll_indicators_live_count();
+  const auto* slots = peach_scroll_indicators_live();
+  return count > 0 && slots && std::find(slots, slots + count, slot) != slots + count;
+}
+
 peach::scroll::ChromePaint peach::scroll::prepare_chrome(int slot, double now) {
   const auto& props = nodeProps(slot);
   const bool persistent = policyTrue(props.get("persistentScrollbar"));

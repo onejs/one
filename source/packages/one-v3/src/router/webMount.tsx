@@ -274,15 +274,11 @@ export async function mount<P extends CreateAppProps>(
       </TabsHostContext>
     </SafeAreaProvider>
   )
-  if (Document) {
-    render(
-      <DocumentCommit>
-        <Document>{content}</Document>
-      </DocumentCommit>,
-    )
-  } else {
-    render(content)
-  }
+  render(
+    <DocumentCommit onCommit={headless ? undefined : hearClicks}>
+      {Document ? <Document>{content}</Document> : content}
+    </DocumentCommit>,
+  )
   // commands bind shortcuts and menu state only, so the app's command module and
   // everything it imports load after the first route instead of ahead of it
   if (!headless && commands)
@@ -293,18 +289,23 @@ export async function mount<P extends CreateAppProps>(
       },
       console.error,
     )
-  if (headless) return
-  // the first idle lets react try the latest click held by earlyLinkTaps.
-  const settle = () => {
-    Reflect.set(globalThis, '__oneHydrated', true)
-    const held: unknown = Reflect.get(globalThis, '__onePendingClick')
-    if (held instanceof MouseEvent) replayClick(held)
-  }
-  if ('requestIdleCallback' in window) requestIdleCallback(settle)
-  else setTimeout(settle, 200)
 }
 
 let root: ReactRoot | undefined
+let commitRoot: (() => void) | undefined
+
+// the first idle lets react try the latest click held by earlyLinkTaps.
+function settle() {
+  Reflect.set(globalThis, '__oneHydrated', true)
+  const held: unknown = Reflect.get(globalThis, '__onePendingClick')
+  if (held instanceof MouseEvent) replayClick(held)
+}
+
+function hearClicks() {
+  commitRoot?.()
+  if ('requestIdleCallback' in window) requestIdleCallback(settle)
+  else setTimeout(settle, 200)
+}
 
 // the browser can go idle before a server suspense boundary hydrates. react
 // stops a click there in root capture, before it has attached the target's
@@ -365,18 +366,28 @@ function hasServerSuspense(container: Element) {
 
 function webRender(
   create: () => ReactRoot,
-  hydrate?: { container: Element | Document; render: (element: ReactNode) => ReactRoot },
+  hydrate?: {
+    container: Element | Document
+    render: (element: ReactNode) => ReactRoot
+    // one's runtime hears no event until it commits
+    hearsAtCommit?: boolean
+  },
 ) {
   return (element: ReactNode) => {
     if (!root && hydrate) {
       // a transition hydrates in slices that yield to the browser; a discrete
       // event on the unhydrated page still hydrates synchronously first
+      // from ready on the root hears clicks on its container (earlyLinkTaps.ts holds earlier ones)
+      const ready = () => {
+        commitRoot = undefined
+        Reflect.set(globalThis, '__oneHoldClick', holdClick)
+        Reflect.set(globalThis, '__oneRootReady', hydrate.container)
+      }
+      if (hydrate.hearsAtCommit) commitRoot = ready
       startTransition(() => {
         root = hydrate.render(element)
       })
-      // from here react hears clicks on its container (earlyLinkTaps.ts holds earlier ones)
-      Reflect.set(globalThis, '__oneHoldClick', holdClick)
-      Reflect.set(globalThis, '__oneRootReady', hydrate.container)
+      if (!hydrate.hearsAtCommit) ready()
       return
     }
     startTransition(() => {
@@ -400,7 +411,11 @@ function prepareWebRender(
         webRender(
           () => createOneDOMRoot(document),
           container
-            ? { container, render: (element) => hydrateOneDOMRoot(container, element) }
+            ? {
+                container,
+                hearsAtCommit: true,
+                render: (element) => hydrateOneDOMRoot(container, element),
+              }
             : undefined,
         ),
     )
@@ -418,11 +433,12 @@ function prepareWebRender(
 
 export function render(element: ReactNode) {
   if (typeof document === 'undefined') return
+  const committed = <DocumentCommit onCommit={hearClicks}>{element}</DocumentCommit>
   if (root) {
     const mounted = root
-    startTransition(() => mounted.render(element))
+    startTransition(() => mounted.render(committed))
     return
   }
   const data = globalThis.__one_server_context__
-  void prepareWebRender(!data || data.mode === 'spa').then((ready) => ready(element))
+  void prepareWebRender(!data || data.mode === 'spa').then((ready) => ready(committed))
 }

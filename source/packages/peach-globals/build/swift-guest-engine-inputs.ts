@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const STANDALONE_SOURCES = new Set([
+  'core/services/helper_memory.cpp',
   'peach/frame/frame_driver_wasm.cpp',
   'peach/frame/shared_uikit_frame.cpp',
   'peach/image/video_frame_publication.cpp',

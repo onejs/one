@@ -189,6 +189,8 @@
     "react-native": "catalog:",
     "react-native-svg": "catalog:",
     "server-only": "catalog:",
+    "svgpath": "catalog:",
+    "tldts": "catalog:",
     "typegpu": "catalog:",
     "typescript": "catalog:",
     "react-native-nitro-modules": "catalog:",
@@ -198,6 +200,7 @@
   "devDependencies": {
     "connect": "catalog:",
     "tsx": "catalog:",
+    "pixelmatch": "catalog:",
     "scheduler": "catalog:"
   },
   "overrides": {

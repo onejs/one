@@ -3,6 +3,7 @@
 #include "host.h"
 #include "../peach_core_dom_text.h"
 #include "../peach_core_focus.h"
+#include "../text_history.h"
 #include <array>
 #include <functional>
 #include <limits>
@@ -75,6 +76,7 @@ struct DOMText {
   uint32_t maxLength = UINT32_MAX;
   uint32_t rows = 2;
   double desiredArrowX = std::numeric_limits<double>::quiet_NaN();
+  peach::TextHistory history;
 };
 using DomTextFields = std::unordered_map<int, DOMText>;
 

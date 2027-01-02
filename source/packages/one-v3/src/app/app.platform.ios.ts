@@ -214,6 +214,7 @@ export {
   redirect,
   useHeaderHeight,
   useLinkTo,
+  useTabBarHeight,
   type LinkProps,
 } from '../router/nativeNavigation.native'
 export {

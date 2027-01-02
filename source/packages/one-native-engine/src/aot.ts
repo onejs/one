@@ -39,7 +39,7 @@ const nativeAotPrelude = [
 
 const typeEdge = '\0type:'
 const esmKeywordValues = new Set(['null', 'true', 'false', 'undefined', 'void'])
-const emittedModulesVersion = 2
+const emittedModulesVersion = 3
 
 type EmittedModule = {
   key: string
@@ -162,6 +162,29 @@ function importedSpecifiers(module: NativeAotModule) {
   ))
     specifiers.add(reference[1])
   return [...specifiers]
+}
+
+const packageModule = (module: NativeAotModule) =>
+  (module.sourcePath ?? module.id).includes('/node_modules/')
+
+// the names an es module exports, or null when its own source does not list them all
+function exportedNames(module: NativeAotModule) {
+  if (module.format === 'cjs' || module.loader === 'json') return null
+  const { module: syntax } = parseSync(
+    `${module.id}.${module.loader}`,
+    module.contents,
+    parseOptions(module),
+  )
+  const exports = syntax.staticExports.flatMap(({ entries }) => entries)
+  // typescript can also export with `export =`, which is no static export
+  const unlisted = module.loader === 'js' ? !syntax.hasModuleSyntax : !exports.length
+  if (unlisted || exports.some(({ exportName }) => exportName.kind === 'None'))
+    return null
+  return new Set(
+    exports.map(({ exportName }) =>
+      exportName.kind === 'Default' ? 'default' : (exportName.name ?? ''),
+    ),
+  )
 }
 
 const moduleStem = (path: string) =>
@@ -429,6 +452,23 @@ export async function writeNativeAotGraph(
       defaultOnly: promoted.defaultOnly,
     })
   }
+  const exportNames = new Map<string, Set<string> | null>()
+  const exportsOf = (module: NativeAotModule) => {
+    const known = exportNames.get(module.id)
+    if (known !== undefined) return known
+    const names = exportedNames(module)
+    exportNames.set(module.id, names)
+    return names
+  }
+  const contentHashes = new Map<string, string>()
+  const contentsHash = (id: string) => {
+    let hash = contentHashes.get(id)
+    if (!hash) {
+      hash = Bun.hash(byId.get(id)?.contents ?? '').toString(36)
+      contentHashes.set(id, hash)
+    }
+    return hash
+  }
   const inventory = []
   const sourceMaps: Record<string, string> = {}
   const emitted: Record<string, EmittedModule> = {}
@@ -473,6 +513,7 @@ export async function writeNativeAotGraph(
             specifier,
             files.get(target),
             selectedImport(target),
+            packageModule(module) ? contentsHash(target) : undefined,
           ]),
         ]),
       )
@@ -586,31 +627,54 @@ export async function writeNativeAotGraph(
           return
         }
         replace(source, 'import')
-        if (
-          !inline.length ||
-          !typeTarget ||
-          typeTarget === module.dependencies[source.value]
-        )
-          return
-
-        const types = inline.map((item) =>
-          rawContents.slice(item.imported.start, item.end),
-        )
+        const separateTypes =
+          inline.length > 0 &&
+          !!typeTarget &&
+          typeTarget !== module.dependencies[source.value]
+        const provider = packageModule(module)
+          ? byId.get(module.dependencies[source.value] ?? '')
+          : undefined
         const values = []
         const named = []
+        // as in metro, a package that imports a name its module lacks gets undefined, which it may test for
+        const missing = []
         for (const item of node.specifiers) {
-          if (item.type !== 'ImportSpecifier') {
-            values.push(rawContents.slice(item.start, item.end))
-          } else if (item.importKind !== 'type') {
-            named.push(rawContents.slice(item.start, item.end))
-          }
+          const text = rawContents.slice(item.start, item.end)
+          if (item.type !== 'ImportSpecifier') values.push(text)
+          else if (item.importKind === 'type') {
+            if (!separateTypes) named.push(text)
+          } else if (
+            provider &&
+            exportsOf(provider)?.has(
+              item.imported.type === 'Identifier'
+                ? item.imported.name
+                : item.imported.value,
+            ) === false
+          )
+            missing.push(item.local.name)
+          else named.push(text)
         }
+        if (!separateTypes && !missing.length) return
         if (named.length) values.push(`{ ${named.join(', ')} }`)
-        code.overwrite(node.start, source.start, `import ${values.join(', ')} from `)
-        code.appendLeft(
-          node.end,
-          `\nimport type { ${types.join(', ')} } from ${JSON.stringify(emittedPath(typeTarget))};`,
+        code.overwrite(
+          node.start,
+          source.start,
+          values.length ? `import ${values.join(', ')} from ` : 'import ',
         )
+        for (const name of missing)
+          code.appendLeft(
+            node.end,
+            `\nvar ${name}${/^tsx?$/.test(module.loader) ? ': any' : ''};`,
+          )
+        if (separateTypes) {
+          const types = inline.map((item) =>
+            rawContents.slice(item.imported.start, item.end),
+          )
+          code.appendLeft(
+            node.end,
+            `\nimport type { ${types.join(', ')} } from ${JSON.stringify(emittedPath(typeTarget))};`,
+          )
+        }
       },
       ExportNamedDeclaration(node) {
         const { source } = node

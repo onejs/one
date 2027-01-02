@@ -558,7 +558,10 @@ class BridgeCommit {
         if (row[10] != sizeof(peach_dom_listen)) { status_ = PEACH_E_INVALID; break; }
         const auto listen = BridgeRecord(bytes + row[9], row[10]).read<peach_dom_listen>(0);
         const peach_node parent = resolve(row + 3, nodes_);
-        if (status_ == PEACH_OK) status_ = peach_txn_dom_listen(txn_, node, parent, row[11], &listen);
+        const peach_node owner = resolve(row + 5, nodes_);
+        const peach_node after = resolve(row + 7, nodes_);
+        if (status_ == PEACH_OK)
+          status_ = peach_txn_dom_listen(txn_, node, parent, owner, after, row[11], &listen);
         break;
       }
       case focus: {

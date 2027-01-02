@@ -52,6 +52,7 @@ export function readEvents(
           pointer: u(60),
           focusPress: u(64),
           modifiers: u(68),
+          hit: readHandle(v, at + 72),
         })
     } else if (type === EventType.wheel) {
       events.push({
@@ -150,7 +151,9 @@ export function readEvents(
           durationMs: f(112),
           scale: f(120),
           rotation: f(128),
-          focalX: f(136),
+          ...(source === 'pointer'
+            ? { hit: readHandle(v, at + 136), focalX: 0 }
+            : { focalX: f(136) }),
           focalY: f(144),
         })
       }

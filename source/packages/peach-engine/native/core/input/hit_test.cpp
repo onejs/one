@@ -418,12 +418,11 @@ void set(int slot, Record record) {
   auto& table = peach_core_scene::sceneSlots();
   auto* node = table.record(table.handle(slot));
   if (!node) return;
-  if (node->hit) {
-    record.localTouchPhases = node->hit->localTouchPhases;
-    *node->hit = std::move(record);
-  } else {
-    node->hit = std::make_unique<Record>(std::move(record));
-  }
+  // perf: One recycles hits on unmount. reuse them here so repeated mounts
+  // don't grow the pool by one allocation per node.
+  if (node->hit) record.localTouchPhases = node->hit->localTouchPhases;
+  else node->hit = peach_core_scene::acquireHitRecord();
+  *node->hit = std::move(record);
 }
 
 void mark_dirty(peach_node node) {
@@ -451,7 +450,7 @@ void setLocalTouchPhases(peach_node handle, uint32_t phases) {
   if (table.resolve(handle) < 0) return;
   auto* node = table.record(handle);
   if (!node) return;
-  if (!node->hit && phases) node->hit = std::make_unique<Record>();
+  if (!node->hit && phases) node->hit = peach_core_scene::acquireHitRecord();
   if (node->hit) node->hit->localTouchPhases = phases & kPressTouchPhases;
 }
 
@@ -956,8 +955,9 @@ double deferred_pan_start(int pan, int scroll, double dx, double dy, double step
   const double adx = std::fabs(dx), ady = std::fabs(dy);
   // an axis-locked pager admits UIScrollView's 10pt slop (ScrollPersonality::touch_slop)
   const double slop = scroll & kDeferredDirectionalLock ? 10 : kSlop;
-  const bool starts = gesture & kGestureDeferredX   ? adx > slop && adx >= ady
-                      : gesture & kGestureDeferredY ? ady > slop && ady >= adx
+  const uint32_t axes = gesture & (kGestureDeferredX | kGestureDeferredY);
+  const bool starts = axes == kGestureDeferredX   ? adx > slop && adx >= ady
+                      : axes == kGestureDeferredY ? ady > slop && ady >= adx
                                                     : adx > kSlop || ady > kSlop;
   return starts ? 0 : NAN;
 }

@@ -16,7 +16,7 @@ One has no data sync or user account service. Bring your own sync engine and aut
 | [One.LocalAuthentication](native/local-authentication.md) | Face ID, Touch ID, and Android strong biometric prompts |
 | [One.Notifications](native/notifications.md) | Permissions, local scheduling, push tokens (APNs / FCM), response listeners |
 | [One.Storage](native/storage.md) | Synchronous key-value storage |
-| [One.SecureStore](native/secure-store.md) | Keychain and encrypted Android storage, async and sync |
+| [One.SecureStore](native/secure-store.md) | Keychain, encrypted Android storage and the Linux keyring, async and sync |
 | [One.ProtectedStore](native/protected-store.md) | Keychain items behind biometrics or the device passcode |
 | [one/database](native/database.md) | SQLite (`new Database(path)`, async worker `Database.openAsync(path)`, `openKeyValue`) |
 | [One.Clipboard](native/clipboard.md) | Read, write and check clipboard text |

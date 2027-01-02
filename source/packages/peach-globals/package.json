@@ -13,6 +13,7 @@
     "./host-fetch-slot": "./src/hostFetchContract.ts",
     "./event-identity": "./src/event-identity.ts",
     "./client-origin": "./src/client-origin.ts",
+    "./ios-system-files": "./src/ios-system-files.ts",
     "./app-crash-report": "./src/app-crash-report.ts",
     "./run-stages": "./src/run-stages.ts",
     "./send-until-answered": "./src/send-until-answered.ts",

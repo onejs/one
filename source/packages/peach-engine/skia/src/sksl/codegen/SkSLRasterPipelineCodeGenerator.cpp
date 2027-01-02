@@ -2056,17 +2056,25 @@ bool Generator::writeIfStatement(const IfStatement& i) {
     }
 
     // Merge the current condition-mask with the test condition, then run the if-true branch.
+    // perf: skip a branch no lane takes. it ran every stage with its writes masked. a cloud
+    // phone's picture of a system alert went from 2.65 to 1.94 seconds.
     fBuilder.merge_condition_mask();
+    const int skipTrueID = fBuilder.nextLabelID();
+    fBuilder.branch_if_no_lanes_active(skipTrueID);
     if (!this->writeStatement(*i.ifTrue())) {
         return unsupported();
     }
+    fBuilder.label(skipTrueID);
 
     if (i.ifFalse()) {
         // Apply the inverse condition-mask. Then run the if-false branch.
         fBuilder.merge_inv_condition_mask();
+        const int skipFalseID = fBuilder.nextLabelID();
+        fBuilder.branch_if_no_lanes_active(skipFalseID);
         if (!this->writeStatement(*i.ifFalse())) {
             return unsupported();
         }
+        fBuilder.label(skipFalseID);
     }
 
     // Jettison the test-expression, and restore the the condition-mask.

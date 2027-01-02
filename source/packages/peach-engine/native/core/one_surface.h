@@ -178,6 +178,7 @@ bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
 bool inputOwnsPan(peach_surface surface, uint32_t pointer, uint8_t direction);
 bool trackPendingInputBackPans(peach_surface surface, uint32_t pointer, bool leftward, std::vector<int>& tags);
 bool inputPansFailed(peach_surface surface, std::span<const int> tags);
+peach_node focusedTextControl();
 bool inputTextControlKey(std::string_view key, uint32_t modifiers);
 bool keyboardTextField(int slot, peach_text_input::TextField& field);
 bool hasTextControlSelection(peach_node node);

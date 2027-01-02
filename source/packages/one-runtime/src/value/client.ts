@@ -32,7 +32,7 @@ export {
 } from './motion'
 import { useSyncExternalStore } from 'react'
 import { LAYOUT_LENGTH_KEYS } from '../core/style/layout-keys'
-import { isStyleKey, styleField, type StyleKey } from '../core/style/schema'
+import { isStyleKey, styleField, styleKeyOf, type StyleKey } from '../core/style/schema'
 import { STYLE_SCHEMA } from '../core/style/style-schema'
 import { styleRecord, utf8, type StyleEntry } from '../web/client'
 import { StyleUnit, type PeachCore, type PeachNode } from '../web/coreContract'
@@ -1325,6 +1325,16 @@ export function bindMotion(
   source: Value<number> | Value<RGBA>,
 ): StyleBinding {
   return { field: (0xffffff00 | property) >>> 0, live: source, unit: StyleUnit.number }
+}
+const motionStyleFields = new Map<number, number>(
+  (['opacity', 'backgroundColor', 'borderColor', 'shadowColor'] as const).map((key) => [
+    (0xffffff00 | MotionProperty[key]) >>> 0,
+    styleField(key),
+  ]),
+)
+// the style field a binding writes on its node, or undefined when it writes none
+export function writtenStyleField(field: number): number | undefined {
+  return motionStyleFields.get(field) ?? (styleKeyOf(field) ? field : undefined)
 }
 const firstTransformChannel = 0xffffff80
 const isTransformChannel = (field: number) => field >= firstTransformChannel

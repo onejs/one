@@ -938,6 +938,34 @@ double recordingPendingScale(SkCanvas* canvas) {
     return retainedWalk && retainedWalk->canvas == canvas ? recordingScale(*retainedWalk) : 1;
 }
 
+// layout settles on the phone's pixels. a canvas with fewer of them puts those edges between
+// two of its own, where a hairline covers neither and a rounded row parts from the square one
+// under it, so such a box moves to the pixels drawCoreAnimationRect picks.
+void settleOnCanvasPixels(const Walk& walk, double& x, double& y, double& w, double& h) {
+    if (paintPersonality != 1 || !(walk.dpr < paintDevice.scale)) return;
+    const auto matrix = walk.canvas->getTotalMatrix();
+    const double pending = recordingScale(walk);
+    if (!matrix.isScaleTranslate() || std::abs(matrix.getScaleX() * pending - walk.dpr) > 1e-3 ||
+        std::abs(matrix.getScaleY() * pending - walk.dpr) > 1e-3)
+        return;
+    const double ox = matrix.getTranslateX() * pending / walk.dpr;
+    const double oy = matrix.getTranslateY() * pending / walk.dpr;
+    double edges[] = {x + ox, y + oy, x + w + ox, y + h + oy};
+    for (double& edge : edges) {
+        // a box still moving is between the phone's pixels too, and keeps its soft edge
+        const double phone = edge * paintDevice.scale;
+        if (std::abs(phone - std::round(phone)) > 0.02) return;
+        edge = std::ceil(edge * walk.dpr - 0.5) / walk.dpr;
+    }
+    // a separator is often a view a hairline high, and it still takes a pixel
+    if (w > 0) edges[2] = std::max(edges[2], edges[0] + 1 / walk.dpr);
+    if (h > 0) edges[3] = std::max(edges[3], edges[1] + 1 / walk.dpr);
+    x = edges[0] - ox;
+    y = edges[1] - oy;
+    w = edges[2] - edges[0];
+    h = edges[3] - edges[1];
+}
+
 bool drawCoreAnimationRect(SkCanvas* canvas, const SkColor4f& color, const SkRect& rect) {
     const auto matrix = canvas->getTotalMatrix();
     if (!matrix.rectStaysRect()) return false;
@@ -1008,6 +1036,7 @@ void paintFill(Walk& walk, float r, float g, float b, float a, double x, double 
         cssBox->draw(walk.canvas, paint);
         return;
     }
+    settleOnCanvasPixels(walk, x, y, w, h);
     const std::array<double, 9> geometry = {x, y, w, h, tl, tr, br, bl, shape};
     const bool coreAnimationRect = coreAnimationLayer && !shader && !blender && blendMode < 0 &&
         shape < 0 && tl == 0 && tr == 0 && br == 0 && bl == 0;
@@ -1728,6 +1757,22 @@ bool hasViewportCullTransform(int slot, int flags) {
 void paintBox(Walk& walk, int slot, double parentX, double parentY, double txOffX,
               double txOffY, const Clip* clip, double pathGen, int kind);
 
+
+int maskSlotChild(int slot) {
+    for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
+        if (ints(child)[kFlags] & kMaskSlot) return child;
+    return -1;
+}
+
+// whether a view mask covers paint of the masked box itself. content that reads
+// what lies behind it keeps its own seeded layer
+bool masksOwnPaint(int slot, int kind, int bits) {
+    if (kind != kKindMaskedView || !(bits & kPaintViewMask) || (bits & kPaintMaskSeedsBackdrop) ||
+        drawsWireframe())
+        return false;
+    return (bits & (kPaintGradient | kPaintBorder | kPaintShadow | kPaintOutline)) ||
+           ((bits & kPaintFill) && floats(slot)[kFill + 3] > 0.001f);
+}
 
 // whether core animation flattens the node with its sublayers now: an ios
 // warp or a group of at least two children whose transform has left the plane
@@ -2710,6 +2755,22 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                                peach_uikit_glass::backdropF16Flag(canvas)
                      : 0));
     }
+    // core animation masks a layer's own fill, border and shadow with its content,
+    // so they and the children share one layer that finishBox masks
+    const int ownMask = masksOwnPaint(slot, kind, ints(slot)[kPaintBits]) ? maskSlotChild(slot) : -1;
+    SkRect ownMaskRect;
+    const SkRect* ownMaskBounds = nullptr;
+    if (ownMask >= 0) {
+        double bounds[4];
+        if (layerBounds(walk, slot, x, y, w, h, 0, bounds) & 1) {
+            ownMaskRect = SkRect::MakeLTRB(static_cast<float>(bounds[0]), static_cast<float>(bounds[1]),
+                                           static_cast<float>(bounds[2]), static_cast<float>(bounds[3]));
+            ownMaskBounds = &ownMaskRect;
+        }
+        d = doubles(slot);
+        maskSave = canvas->save();
+        canvas->saveLayer(ownMaskBounds, nullptr);
+    }
 
     // a non-css filter layer opens under the node's own transform and outside its
     // opacity layer, as drawNodeImpl's does, bounded to what the subtree
@@ -3351,7 +3412,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                                           static_cast<float>(w), static_cast<float>(h))
                                  .makeOutset(outset, outset));
         } else {
-            paintNodeBorder(canvas, slot, x, y, w, h, shape, bits, dpr, walk.android);
+            double bx = x, by = y, bw = w, bh = h;
+            settleOnCanvasPixels(walk, bx, by, bw, bh);
+            paintNodeBorder(canvas, slot, bx, by, bw, bh, shape, bits, dpr, walk.android);
         }
     };
     if ((wireframe || (bits & kPaintBorder)) && !borderOver) drawBorder();
@@ -3522,6 +3585,20 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         if (filterLayer) canvas->restore();
         if (filterDevice) canvas->restore();
         if (filterClip) canvas->restore();
+        if (ownMask >= 0) {
+            SkPaint maskPaint;
+            maskPaint.setBlendMode(SkBlendMode::kDstIn);
+            canvas->saveLayer(ownMaskBounds, &maskPaint);
+            const float ownMaskOpacity = std::exchange(walk.swiftUIOpacity, 1.0f);
+            d = doubles(slot);
+            {
+                peach_wireframe::Scope coverage(0, kClientPaintWalk);
+                visit(walk, ownMask, x - d[kScrollX], y - d[kScrollY], childTxOffX, childTxOffY,
+                      childClip, childPathGen, true);
+            }
+            walk.swiftUIOpacity = ownMaskOpacity;
+            canvas->restore();
+        }
         if (maskSave) canvas->restoreToCount(maskSave);
         if (foregroundOpacity) canvas->restore();
         if (blendInked) restoreBackdropInkLayer(canvas, blendInk);
@@ -5237,8 +5314,11 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
         order.resize(base);
         return;
     }
-    if (mask < 0) {
+    // the box opened the layer its own paint and its children are masked in
+    const bool boxMasks = mask >= 0 && masksOwnPaint(slot, kKindMaskedView, paintBits);
+    if (mask < 0 || boxMasks) {
         for (size_t index = base; index < end; index++) {
+            if (order[index] == mask) continue;
             double entryX = childX;
             double entryY = childY;
             double entryPathGen = pathGen;
@@ -5404,6 +5484,13 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
     const float contentOpacity = walk.swiftUIOpacity;
     walk.swiftUIOpacity = 1;
     peach_wireframe::Scope coverage(0, kClientPaintWalk);
+    double mx = x, my = y, mw = w, mh = h;
+    settleOnCanvasPixels(walk, mx, my, mw, mh);
+    if (w > 0 && h > 0) {
+        canvas->translate(float(mx), float(my));
+        canvas->scale(float(mw / w), float(mh / h));
+        canvas->translate(float(-x), float(-y));
+    }
     visit(walk, mask, childX, childY, txOffX, txOffY, clip, pathGen, true);
     walk.flags = flags;
     walk.swiftUIOpacity = contentOpacity;
@@ -6574,7 +6661,12 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
             }
             const auto mark = links.size();
             const auto link = [&]() -> bool {
-                if (!policyKind(child,"view") || depth >= 16 || links.size() >= 64 * 3) return false;
+                if (depth >= 16 || links.size() >= 64 * 3) return false;
+                if (policyKind(child,"scrollview") && paintClips(child) && paintHasRadius(child)) {
+                    links.insert(links.end(),{child,depth,4});
+                    return true;
+                }
+                if (!policyKind(child,"view")) return false;
                 if (policyStyle(child,"_liquidGlass").truthy()) {
                     links.insert(links.end(),{child,depth,1});
                     return true;
@@ -6591,7 +6683,16 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
                     !policyStyle(child,"_backdropColorMatrix").truthy() &&
                     (!blend.truthy() || policyText(blend,"normal"))) {
                     links.insert(links.end(),{child,depth,3});
+                    const bool outside = omitted, blurred = material;
+                    omitted = material = false;
                     visit(visit,child,depth + 1);
+                    // the clip's own shape stands in for content the links cannot hold
+                    if (omitted && !material) {
+                        links[mark + 2] = 4;
+                        omitted = false;
+                    }
+                    omitted |= outside;
+                    material |= blurred;
                     return true;
                 }
                 if (policyStyle(child,"experimental_backgroundImage").truthy() ||
@@ -6620,7 +6721,7 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
     };
     visit(visit,slot,1);
     bool valid = !omitted || material, member = false;
-    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] == 1 || links[i] == 2;
+    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] != 0 && links[i] != 3;
     if (!valid || !member) links.clear();
     return valid && member;
 }
@@ -7591,6 +7692,7 @@ int buildBoxPaint(int slot) {
             (hasBorderOrVisual && peach_style_store::borderHasFill(slot) ? kPaintFill : 0) |
             peach_scene_build_box(slot, slot, slot, -1,
                 (clips ? kBoxClips : 0) | (ownClip ? kBoxClipsOwnLayer : 0) | (dark ? kBoxDark : 0), w, h);
+        if (nodeFacts(slot).flags & kNodeFillInMask) bits &= ~kPaintFill;
         if (slot < static_cast<int>(filters.size()) && filters[slot].active)
             preparePaintFilter(slot, dark);
         if (peach_activity_indicator::hasPaint(slot) || glassEdge(slot) ||
@@ -7619,6 +7721,7 @@ int buildBoxPaint(int slot) {
         (dark ? kBoxDark : 0) | (plan.gradient ? kBoxGradient : 0) | (transform ? kBoxTransform : 0),w,h);
     if (plan.material || cssHasBackdropFilter(slot)) bits |= kPaintMaterial;
     if (pbits & kPolicySkipFillEffect) bits &= ~(kPaintFill | kPaintGradient);
+    if (nodeFacts(slot).flags & kNodeFillInMask) bits &= ~kPaintFill;
     std::copy(plan.silhouette.begin(),plan.silhouette.end(),silhouetteInput);
     const int shadows = peach_scene_build_shadows(slot,slot,slot,
         (plan.legacyShadow ? kShadowsLegacy : 0) | (plan.contentShadow ? kShadowsContent : 0) |

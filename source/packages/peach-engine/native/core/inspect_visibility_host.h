@@ -24,6 +24,8 @@ bool inspectOutlineEligible(peach_node node, double rootArea, double geometryRev
 // Native window-reachability queries for scene nodes and reveal-on-load images.
 bool nodeReachesWindow(peach_node handle);
 bool imageNodeReachesWindow(int slot);
+// how many window heights or widths the node lies outside its window, nan when it is in none.
+double windowsAway(int slot);
 bool imageNodeVisibleReveal(int slot);
 void invalidateWindowReachability();
 uint64_t windowReachabilityEpoch();

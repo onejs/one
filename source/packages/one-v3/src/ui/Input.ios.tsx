@@ -1,4 +1,11 @@
-import { use, useRef, useState, type ComponentProps, type ReactElement } from 'react'
+import {
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactElement,
+} from 'react'
 import {
   SecureField as IOSSecureField,
   TextField as IOSTextField,
@@ -64,6 +71,15 @@ function TextControl({
   const [inner, setInner] = useState(defaultValue)
   const current = value ?? inner
   const [focused, setFocused] = useState(autoFocus)
+  // the native field does not report a focus it was asked for, so the element takes it
+  // here, and has it to lose, with onBlur, when editing ends
+  const takeFocus = () => {
+    setFocused(true)
+    element.current?.focus()
+  }
+  useLayoutEffect(() => {
+    if (autoFocus) takeFocus()
+  }, [])
   useFieldControl(owner, {
     id: undefined,
     name,
@@ -73,7 +89,7 @@ function TextControl({
     labelable: true,
     input: () => null,
     focus: () => {
-      setFocused(true)
+      takeFocus()
       return true
     },
   })

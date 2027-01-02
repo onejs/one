@@ -114,7 +114,9 @@ export function xcodePathResolver(
       else if (tree === '<group>') {
         const parent = parents.get(id)
         const base = parent ? resolve(parent) : projectDir
-        if (base !== null) result = join(base, own)
+        // xcode takes a full path as it stands, whatever its group's folder.
+        if (own.startsWith('/')) result = own
+        else if (base !== null) result = join(base, own)
       } else {
         const base = sourceTreeRoot?.(tree)
         if (base) result = join(base, own)

@@ -108,7 +108,7 @@ const vendorAssets = new Set([
   '@fontsource/arimo/files/arimo-latin-400-normal.woff2',
 ])
 const appDependencies =
-  /^(?:@react-native\/|@react-navigation\/|react-native(?:-|$)|typegpu$)/
+  /^(?:@react-native\/|@react-navigation\/|react-native(?:-|$)|abort-controller$|typegpu$)/
 const hostPreludes = ['ios', 'macos', 'android'].map(
   (platform) => engine + '/' + platform + '/globals.ts',
 )

@@ -508,7 +508,9 @@ sk_sp<Device> Device::Make(Recorder* recorder,
 // TODO: These could be exposed as context options or surface options, and we may want to have
 // different strategies in place for a base device vs. a layer's device.
 static constexpr int kGridCellSize = 16;
-static constexpr int kMaxBruteForceN = 64;
+// perf: upstream switches at 64. past it, small shapes that share a grid cell are ordered one after
+// another and each takes its own draw: two stepped sliders (202 ticks) went from 59 draws to 168.
+static constexpr int kMaxBruteForceN = 512;
 static constexpr int kMaxGridSize = 32;
 
 Device::Device(Recorder* recorder, sk_sp<DrawContext> dc)

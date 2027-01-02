@@ -28,6 +28,7 @@ export type HostEvents =
   | 'onTabSelectionPrevented'
   | 'onMoreTabSelected'
   | 'onTabAccessoryEnvironment'
+  | 'onTabBarHeight'
 export type ColorValue = OneColorValue | (symbol & { __NativeColorValue__: string })
 export type ProcessedColor = ReturnType<BarAppearance['processColor']>
 export type ItemState = {

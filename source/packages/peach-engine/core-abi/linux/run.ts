@@ -55,7 +55,7 @@ type HostEvent =
     ]
   | [node: string, name: TextEventName, value: Record<string, unknown>, window: string]
   | [node: string, name: 'switchChange', value: boolean]
-  | [node: string, name: 'iframeLoad', value?: undefined]
+  | [node: string, name: 'container', value: [event: string, payload: string]]
   | [node: string, name: 'webView', value: [event: string, payload: string]]
   | [node: string, name: 'linuxCommand', id: string]
   | [
@@ -128,6 +128,7 @@ type LinuxAddon = {
   withdrawNotification(id: string): Promise<void>
   promptAttachmentPath(): Promise<string>
   desktopPasswords(...args: unknown[]): Promise<string[] | boolean>
+  secureStore(...args: unknown[]): Promise<string | null> | string | null
   readClipboard(): Promise<string>
   writeClipboard(...args: unknown[]): boolean
   pickDocuments(...args: unknown[]): Promise<{ uri: string; name: string }[] | null>
@@ -422,6 +423,8 @@ Object.assign(globalThis, {
         return native.promptAttachmentPath()
       case 'linuxDesktopPasswords':
         return native.desktopPasswords(...args)
+      case 'linuxSecureStore':
+        return native.secureStore(...args)
       case 'openURL':
         return native.openLink(String(args[0]))
       case 'readClipboard':
@@ -551,9 +554,9 @@ function hostEvent(...event: HostEvent) {
       globalThis.peachVirtualViewEvent?.(node, value)
     } else if (name === 'switchChange') {
       globalThis.peachSwitchChange?.(node, value)
-    } else if (name === 'iframeLoad') {
+    } else if (name === 'container') {
       const id = Number(node)
-      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), ...value)
     } else if (name === 'webView') {
       globalThis.peachWebViewEvent?.(node, value[0], value[1])
     } else if (name === 'linuxCommand') {

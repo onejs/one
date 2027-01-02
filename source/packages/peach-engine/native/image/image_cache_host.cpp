@@ -40,6 +40,8 @@
 #include "../core/style/visual_style.h"
 #include "../core/txn.h"
 #include "../core/value_codec.h"
+#include "../gif/abi.h"
+#include "src/core/SkChecksum.h"
 #include "../layout/style_record.h"
 #include "../paint/boundary_policy.h"
 #include "../paint/paint_facts.h"
@@ -445,14 +447,15 @@ peach_image::RemoteImageHeaders image_source_headers(const peach_paint::PaintVal
 
 std::string scoped_device_frame_key(int slot, std::string_view uri) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-  if (const auto* scope = peach_core_scene::remoteImageScope(slot)) {
+  if (const uint32_t receiver = peach_core_scene::remoteReceiver(slot)) {
+    // the app's WebGPU stream outlives the image scopes of its scene
+    auto streamed = "live:" + peach_image::scopedLiveFrameChannel(
+        peach_image::gpuStreamScope(receiver), uri.substr(5));
+    const auto* scope = peach_core_scene::remoteImageScope(slot);
+    if (!scope || device_frames.contains(streamed)) return streamed;
     auto key = "live:" + peach_image::scopedLiveFrameChannel(*scope, uri.substr(5));
-    // the app's WebGPU stream presents its canvases by their own channel
-    if (device_frames.contains(key)) return key;
-    if (!device_frames.contains(std::string(uri))) {
-      unpresented_scopes[std::string(uri)].insert(key);
-      return key;
-    }
+    if (!device_frames.contains(key)) unpresented_scopes[std::move(streamed)].insert(key);
+    return key;
   }
 #endif
   return {};
@@ -1746,6 +1749,18 @@ sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels) {
   if (pixels.image && !pixels.image->isTextureBacked()) return sk_ref_sp(pixels.image.get());
   const auto* data = pixels.localData();
   const auto& source = pixels.pixels();
+  if (source.format == Format::encoded) {
+#ifdef __EMSCRIPTEN__
+    if (!peach_gif_require_picture_decoder()) return nullptr;
+#endif
+    if (source.length > SIZE_MAX) return nullptr;
+    auto file = SkData::MakeUninitialized(static_cast<size_t>(source.length));
+    if (!file || !pixels.copyPixels({static_cast<uint8_t*>(file->writable_data()), file->size()}))
+      return nullptr;
+    auto codec = SkCodec::MakeFromData(std::move(file));
+    return codec ? SkCodecs::DeferredImage(std::move(codec)) : nullptr;
+  }
+  if (pixels.image && (data || !makeImage)) return sk_ref_sp(pixels.image.get());
   const bool opaque = source.flags & kOpaque;
   const bool displayP3 = source.flags & kDisplayP3;
   const bool swizzle = opaque && source.format == Format::bgra8;
@@ -1799,14 +1814,48 @@ sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels) {
   return image;
 }
 
+sk_sp<SkImage> encodedSurfaceImage(const peach_pixel_surface::Pin& pixels, int waitingSlot, int width) {
+  if (pixels.image && pixels.image->width() >= width) return sk_ref_sp(pixels.image.get());
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  const auto& source = pixels.pixels();
+  if (source.length > SIZE_MAX) return nullptr;
+  std::vector<uint8_t> file;
+  const auto read = [&]() -> const uint8_t* {
+    file.resize(static_cast<size_t>(source.length));
+    return pixels.copyPixels(file) ? file.data() : nullptr;
+  };
+  if (!pixels.fileHash) {
+    if (!read()) return nullptr;
+    pixels.fileHash = SkChecksum::Hash64(file.data(), file.size());
+  }
+  SkISize size = SkISize::Make(source.width, source.height);
+  while (size.width() / 2 >= width && size.width() > 1)
+    size = {size.width() / 2, std::max(1, size.height() / 2)};
+  bool pending = false;
+  if (auto image = offThreadDecodedImage(pixels.fileHash, static_cast<size_t>(source.length), size, waitingSlot, pending, read)) {
+    pixels.image.reset(SkRef(image.get()), [](SkImage* held) { held->unref(); });
+    return image;
+  }
+  if (pending) return sk_ref_sp(pixels.image.get());
+#endif
+  // a host without an off-thread decoder, or a file it refused, decodes here.
+  return sharedPixelRaster(pixels);
+}
+
 SkImage* sharedPixelImage(const peach_pixel_surface::Pin& pixels) {
   if (pixels.image) return pixels.image.get();
   const auto& source = pixels.pixels();
-  const bool fits = std::max(source.width, source.height) <= peach_pixel_surface::maxImageSide;
+  // a picture's file is decoded, never uploaded as pixels.
+  const bool fits = source.format != peach_pixel_surface::Format::encoded &&
+      std::max(source.width, source.height) <= peach_pixel_surface::maxImageSide;
   auto image = !pixels.localData() && peach_pixel_surface::makeImage && fits
       ? sk_sp<SkImage>(peach_pixel_surface::makeImage(pixels)) : sharedPixelRaster(pixels);
   if (image) pixels.image.reset(image.release(), [](SkImage* img) { img->unref(); });
   return pixels.image.get();
+}
+
+std::string gpuStreamScope(uint32_t receiver) {
+  return "gpu-" + std::to_string(receiver);
 }
 
 std::string scopedLiveFrameChannel(std::string_view scope, std::string_view channel) {

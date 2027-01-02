@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { NavigatorScreens, WebStackScreens, WebToolbarItems } from './Stack'
+import { HeaderToolbarRow, drawsToolbar } from './headerToolbarRow'
+import { NavigatorScreens, WebStackScreens } from './Stack'
 import type { CSSProperties } from '../jsx'
 import type { SplitHostProps } from './Split'
 
@@ -127,7 +128,7 @@ export function WebSplitHost({
         }}
       >
         <div style={{ ...column, flex: 1 }}>
-          {focusedSidebar && <WebToolbarItems screen={focusedSidebar} />}
+          {drawsToolbar && focusedSidebar && <HeaderToolbarRow screen={focusedSidebar} />}
           {focusedSidebar && (
             <NavigatorScreens
               screens={sidebar}

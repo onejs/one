@@ -45,6 +45,7 @@ import {
   type NativeInsetsEvent,
 } from './native-safe-area'
 import { NativeZoomContext, type ZoomSpec, type ZoomRegistration } from './native-zoom'
+import { TabBarHeightContext } from './stack-header-contexts'
 import { UIKitRouteActivity } from './uikit-route-activity'
 import type {
   ColorValue as OneColorValue,
@@ -497,6 +498,7 @@ function Route({
   chrome,
   active,
   effectsActive,
+  underTabBar,
   presentation,
   measured,
   instance,
@@ -507,6 +509,7 @@ function Route({
   chrome: StackChrome
   active: boolean
   effectsActive: boolean
+  underTabBar: boolean
   presentation: string
   measured(height: number): void
   instance: (value: PeachInstance | null) => void
@@ -536,6 +539,7 @@ function Route({
       scale: metrics.window.scale,
     })
   })
+  const tabBarHeight = useContext(TabBarHeightContext)
   const resolvedHeight = headerShown
     ? descriptor.renderHeader
       ? customHeaderHeight
@@ -594,7 +598,11 @@ function Route({
     >
       <Insets value={insets}>
         <HeaderHeight value={resolvedHeight}>
-          <NativeZoomContext value={zoomContext}>{descriptor.render()}</NativeZoomContext>
+          <TabBarHeightContext value={underTabBar ? tabBarHeight : 0}>
+            <NativeZoomContext value={zoomContext}>
+              {descriptor.render()}
+            </NativeZoomContext>
+          </TabBarHeightContext>
         </HeaderHeight>
       </Insets>
     </UIKitRouteActivity>
@@ -1352,6 +1360,13 @@ export function UIKitStack({
   ])
   const activeKey = state.routes[state.index].key
   const positions = new Map(state.routes.map(({ key }, index) => [key, index]))
+  // uikit keeps the tab bar off a screen that hides it or is presented, and off all above it
+  const aboveTabBar = state.routes.findIndex(
+    ({ key }, index) =>
+      descriptors[key].options.hidesBottomBarWhenPushed ||
+      presentations[index] !== 'card',
+  )
+  const firstAboveTabBar = aboveTabBar < 0 ? state.routes.length : aboveTabBar
   if (covering.top !== activeKey) {
     const previous = positions.get(covering.top)
     setCovering({
@@ -1486,6 +1501,10 @@ export function UIKitStack({
             chrome={chrome}
             active={interactiveKeys.has(key)}
             effectsActive={effectsActive}
+            underTabBar={
+              !descriptor.options.hidesBottomBarWhenPushed &&
+              (index === undefined || index < firstAboveTabBar)
+            }
             presentation={
               index === undefined
                 ? nativePresentation(descriptor.options)

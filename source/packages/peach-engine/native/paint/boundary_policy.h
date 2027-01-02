@@ -289,7 +289,8 @@ inline bool policyShadowNeedsBox(int slot, bool capturedContent) {
 inline bool policyTextInputSubtree(int slot) {
     if (textInputSlots.empty()) return false;
     for (const int ti : textInputSlots) {
-        if (!policyTrue(nodeProps(ti).get("_isTextInput"))) continue;
+        // a SwiftUI or UIKit field carries the fact, not the prop
+        if (!(nodeFacts(ti).flags & kNodeTextInput) && !policyTrue(nodeProps(ti).get("_isTextInput"))) continue;
         if (ti == slot) return true;
         if (policyRawText(ti)) continue;
         for (int at = policyParent(ti); at >= 0; at = policyParent(at)) {

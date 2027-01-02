@@ -148,6 +148,7 @@ export function builderArchive(
   const pinned = publicPrebuilts[object]
   if (!fleet && !pinned) return undefined
   const readObject =
+    component === 'bun-engine' ||
     component === 'swift-framework-products' ||
     component === 'swift-distribution-steps-v2' ||
     component === 'swift-distribution-wasm' ||

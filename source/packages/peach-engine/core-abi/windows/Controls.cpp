@@ -326,6 +326,29 @@ Controls::Element Controls::create(peach_node node, Control& control) {
   }
   if (control.kind == L"checkbox") return CheckBox();
   if (control.kind == L"radio") return RadioButton();
+  if (control.kind == L"select") {
+    ComboBox select;
+    select.MinWidth(0);
+    select.MinHeight(0);
+    // with winui's 38 for the arrow, the 44 a select's width leaves beside its longest option
+    select.Padding({6, 0, 0, 0});
+    select.VerticalContentAlignment(VerticalAlignment::Center);
+    select.HorizontalAlignment(HorizontalAlignment::Stretch);
+    select.VerticalAlignment(VerticalAlignment::Stretch);
+    select.SelectionChanged([this, node](const auto& sender, const auto&) {
+      const auto found = controls_.find(node);
+      if (found == controls_.end() || found->second.updating) return;
+      auto& control = found->second;
+      const int index = sender.template as<ComboBox>().SelectedIndex();
+      if (index < 0 || index >= int(control.options.size()) || index == control.selected) return;
+      control.selected = index;
+      JsonObject event;
+      event.SetNamedValue(L"key", JsonValue::CreateStringValue(to_hstring(control.options[index].key)));
+      event.SetNamedValue(L"eventCount", JsonValue::CreateNumberValue(++control.eventCount));
+      send(node, "selectChange", event);
+    });
+    return select;
+  }
   if (control.kind == L"toggle") {
     ToggleSwitch toggle;
     toggle.Toggled([this, node](const auto& sender, const auto&) {
@@ -673,6 +696,34 @@ void Controls::checkable(peach_node node, const peach_container::DomCheckable& f
   button.IsChecked(box_value(field.checked).as<winrt::Windows::Foundation::IReference<bool>>());
 }
 
+void Controls::select(peach_node node, const peach_container::DomSelect& field) {
+  if (!field.mounted) return remove(node);
+  auto& control = mount(node, L"select").first;
+  const auto select = control.element.as<ComboBox>();
+  control.updating = true;
+  control.eventCount = uint32_t(field.acknowledged);
+  control.selected = -1;
+  std::vector<Option> options;
+  for (const auto& option : field.options) {
+    if (option.key == field.selection) control.selected = int(options.size());
+    options.push_back({std::string(option.key), std::string(option.label), option.disabled});
+  }
+  if (control.options != options) {
+    control.options = std::move(options);
+    select.Items().Clear();
+    for (const auto& option : control.options) {
+      ComboBoxItem item;
+      item.Content(box_value(to_hstring(option.label)));
+      item.IsEnabled(!option.disabled);
+      select.Items().Append(item);
+    }
+  }
+  select.SelectedIndex(control.selected);
+  select.IsEnabled(!field.disabled);
+  Automation::AutomationProperties::SetName(select, to_hstring(std::string(field.label)));
+  control.updating = false;
+}
+
 void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
   auto [control, created] = mount(node, kind);
   struct Updating {
@@ -1005,6 +1056,8 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
     resourcesChanged |= applyResourceBrush(resources, {
       L"TextControlForegroundPointerOver",
       L"TextControlForegroundFocused",
+      L"ComboBoxForegroundFocused",
+      L"ComboBoxForegroundFocusedPressed",
     }, style.color);
   }
   if (!previous || previous->placeholder != style.placeholder) {
@@ -1058,7 +1111,10 @@ void Controls::layout(peach_core* core, peach_surface surface) {
       removed.push_back(node);
       continue;
     }
-    if (control.kind == L"text" || control.kind == L"password")
+    if (control.kind == L"select" && control.styleGeneration != generation)
+      control.element.FlowDirection(peach::desktop::computedCssValue(core, node, "direction") == "rtl"
+          ? FlowDirection::RightToLeft : FlowDirection::LeftToRight);
+    if (control.kind == L"text" || control.kind == L"password" || control.kind == L"select")
       updateFieldStyle(core, node, control, generation);
     if (control.geometry == next) continue;
     control.geometry = next;
@@ -1107,6 +1163,8 @@ void Controls::testInput(peach_node node, const std::optional<std::string>& valu
     toggle.Toggle();
   else if (auto selection = peer.GetPattern(PatternInterface::SelectionItem).try_as<Automation::Provider::ISelectionItemProvider>())
     selection.Select();
+  else if (auto list = peer.GetPattern(PatternInterface::ExpandCollapse).try_as<Automation::Provider::IExpandCollapseProvider>())
+    list.Expand();
   else throw std::runtime_error("the control does not support a tap");
 }
 

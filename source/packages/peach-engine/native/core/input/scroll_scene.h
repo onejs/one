@@ -45,6 +45,9 @@ enum ScrollConfigWord : size_t {
   kScrollRefreshDecoration = 18,
   kScrollRefreshHasTitle = 20,
   kScrollJsHostFlags = 21,
+  // a uikit scroll view's: the vertical offset its scene placed the content for. a web view holds its
+  // page still against the offset, so the offset is drawn only with the scene that answers it
+  kScrollSceneOffset = 31,
   kScrollInsetTop = 34,
   kScrollAutomaticTop = 38,
   kScrollSnapAlignment = 46,

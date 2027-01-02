@@ -619,6 +619,9 @@ using PeachImageSourceCallback = void (^)(PeachImageSource*);
 @end
 
 static PeachImageStore* sharedImageStore;
+static void (^blobReader)(NSString*, void (^)(NSData*));
+
+void PeachSetImageBlobReader(void (^reader)(NSString*, void (^)(NSData*))) { blobReader = [reader copy]; }
 
 @implementation PeachImageStore {
   ImageCache<PeachImageSource*> _sources;
@@ -798,6 +801,12 @@ static PeachImageStore* sharedImageStore;
       NSData* data = [NSData dataWithContentsOfURL:location options:NSDataReadingMappedIfSafe error:nil];
       UIImage* asset = data ? nil : imageAsset(location);
       finish(data, asset, data.length);
+    });
+    return;
+  }
+  if (blobReader && [location.scheme isEqualToString:@"blob"]) {
+    blobReader(url, ^(NSData* data) {
+      dispatch_async(self->_queue, ^{ finish(data, nil, data.length); });
     });
     return;
   }

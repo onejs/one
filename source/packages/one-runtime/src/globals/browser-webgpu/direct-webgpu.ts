@@ -105,6 +105,13 @@ export function pulseWebKitFullCollection(pulseBytes: number): boolean {
     pulseBuffer(TRIM_TRIGGER_BYTES)
   )
 }
+export function pulseWebKitHostCollection(constrained: boolean): boolean {
+  if (constrained) {
+    const first = pulseWebKitFullCollection(CONSTRAINED_TRIM_BYTES[0])
+    return pulseWebKitFullCollection(CONSTRAINED_TRIM_BYTES[1]) || first
+  }
+  return pulseWebKitFullCollection(DESKTOP_TRIM_BYTES[0])
+}
 function destroyAndCollect(
   create: (device: GPUDevice, descriptor: GPUTextureDescriptor) => GPUTexture,
   destroy: (texture: GPUTexture) => void,

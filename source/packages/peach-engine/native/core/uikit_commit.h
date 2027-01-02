@@ -178,10 +178,10 @@ struct KeyboardPresentation {
   double durationSeconds, ageSeconds;
 };
 static_assert(sizeof(KeyboardPresentation) == 80);
-// clear uses replace's response and calls the field's clear action.
-enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, clear };
+// clear and revert use replace's response. revert undoes, or redoes when its range ends at 1.
+enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, clear, revert };
 // fourth word of a guest editor replacement, read by SwiftNativeTextInput.
-enum class EditorEdit : uint32_t { replace, mark, commit, key };
+enum class EditorEdit : uint32_t { replace, mark, commit, key, paste };
 bool ownsEditor(peach_node node);
 // an editor that keeps its text on one line, as its control record says
 bool ownsLineEditor(peach_node node);

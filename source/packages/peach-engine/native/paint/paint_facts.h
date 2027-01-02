@@ -62,6 +62,8 @@ enum NodeFact : uint32_t {
     kNodeLayoutListener = 33554432, kNodeTextLayoutListener = 67108864,
     kNodeHasHostLayout = 134217728, kNodeNativeMeasure = 268435456,
     kNodeSingularTransform = 536870912,
+    // the fill is drawn by the content its uikit view's mask covers
+    kNodeFillInMask = 1073741824,
 };
 
 enum class CanvasNoteScale : uint8_t { none, camera, anchor };

@@ -264,6 +264,16 @@ std::optional<peach_core_scene::ControlPlacement> peach::measureControl(
   return peach_core_scene::controlPlacement(node, core->active->root, dialog);
 }
 
+std::array<double, 4> peach::controlInsets(peach_core* core, peach_surface surface, peach_node node) {
+  std::array<double, 4> insets{};
+  const SurfaceScope scope(core, surface);
+  if (!scope) return insets;
+  settleLayout(core);
+  const int slot = surfaceSlot(core, node);
+  if (live(core, slot) && peach_layout::holdsNode(slot)) peach_layout::contentInsets(slot, insets.data(), nullptr);
+  return insets;
+}
+
 std::vector<peach::ControlCover> peach::controlCovers(peach_core* core, peach_surface surface, peach_node node,
     peach_node dialog, const peach_rect& clip, std::span<const peach_node> elsewhere) {
   std::vector<ControlCover> covers;

@@ -1528,8 +1528,9 @@ struct peach_core_impl::LayerStream {
       for (auto box = boxes.rbegin(); box != boxes.rend(); ++box) {
         if (box->inset != inset) continue;
         const auto* color = core->active->device.dark ? box->dark : box->light;
-        paint.insert(paint.end(), {kPaintBoxShadowItem, 9, box->offsetX * scale, box->offsetY * scale,
-          box->blur * scale / 2, box->spread * scale, color[0], color[1], color[2], color[3], double(box->inset)});
+        paint.insert(paint.end(), {kPaintBoxShadowItem, 10, box->offsetX * scale, box->offsetY * scale,
+          box->blur * scale / 2, box->spread * scale, color[0], color[1], color[2], color[3], double(box->inset),
+          double(peach_paint::canvasProps(slot).rimShadowZoom > 0)});
       }
     };
     boxShadows(false);

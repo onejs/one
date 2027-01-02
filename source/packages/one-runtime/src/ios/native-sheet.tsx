@@ -17,6 +17,7 @@ import {
 } from './native-container'
 import { NativeSafeAreaProviderHost as NativeSafeAreaProvider } from './native-safe-area'
 import { nativeSheetRecord } from './sheet-record'
+import { TabBarHeightContext } from './stack-header-contexts'
 import type { ColorValue, ViewProps } from '../../../one-v3/src/style/nativeStyleTypes'
 import type { ContainerRecord } from './container-record'
 
@@ -188,7 +189,7 @@ export const NativeSheetContent = forwardRef<PeachInstance, ViewProps>(
             onFrame={measure}
             onChildFrame={measure}
           >
-            {props.children}
+            <TabBarHeightContext value={0}>{props.children}</TabBarHeightContext>
           </Box>
         </div>
       </NativeSafeAreaProvider>

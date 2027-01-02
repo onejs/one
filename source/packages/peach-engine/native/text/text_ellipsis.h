@@ -26,7 +26,7 @@ std::optional<TruncatingLine> truncatingLine(const std::u16string& text, double 
 TailTruncation truncateTail(const std::u16string& text, double maxWidth, const ShapeStyle& style,
                             std::optional<double> untruncatedWidth = {});
 std::u16string ellipsizeText(const std::u16string& text, double maxWidth, Ellipsis mode,
-                            const ShapeStyle& style, int maxLines, bool evenMiddle,
+                            const ShapeStyle& style, int maxLines, bool coreText,
                             std::optional<double> untruncatedWidth = {}, bool label = false);
 TextRuns tailTruncationRuns(const TailTruncation& truncation, const RunTypography& typography,
                             const RunPersonality& personality);

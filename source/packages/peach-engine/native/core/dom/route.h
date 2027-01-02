@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 extern "C" peach_status peach_txn_dom_listen(peach_txn*, peach_node, peach_node parent,
-    uint32_t flags, const peach_dom_listen*);
+    peach_node owner, peach_node after, uint32_t flags, const peach_dom_listen*);
 
 namespace peach_core_impl {
 
@@ -16,6 +16,8 @@ namespace peach_core_impl {
 struct DomListen {
   peach_dom_listen listen{};
   peach_node parent = 0;
+  // a presented dialog's or popover's DOM parent and the sibling before it
+  peach_node owner = 0, after = 0;
   uint32_t flags = 0;
 };
 using DomListens = std::unordered_map<int32_t, DomListen>;

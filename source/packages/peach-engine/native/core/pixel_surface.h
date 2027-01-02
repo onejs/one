@@ -16,7 +16,8 @@ class SkImage;
 
 namespace peach_pixel_surface {
 
-enum class Format : uint32_t { rgba8, bgra8, alpha8 };
+// encoded names a picture's original file bytes, for one its app has not decoded.
+enum class Format : uint32_t { rgba8, bgra8, alpha8, encoded };
 enum PixelFlags : uint32_t { kOpaque = 1, kDisplayP3 = 2 };
 constexpr uint32_t kReferenceFormat = 2;
 
@@ -43,10 +44,11 @@ struct Pixels {
     if (!offset || !width || !height ||
         width > std::numeric_limits<int>::max() ||
         height > std::numeric_limits<int>::max() ||
-        format > Format::alpha8 || (flags & ~(kOpaque | kDisplayP3)) || reserved ||
+        format > Format::encoded || (flags & ~(kOpaque | kDisplayP3)) || reserved ||
         offset > memoryBytes || length > memoryBytes - offset) {
       return false;
     }
+    if (format == Format::encoded) return length && !stride && !flags;
     const uint32_t bytesPerPixel = format == Format::alpha8 ? 1 : 4;
     const uint64_t row = uint64_t{width} * bytesPerPixel;
     return stride % bytesPerPixel == 0 && row <= stride &&
@@ -166,7 +168,7 @@ class Pin {
   }
 
   Pin(Pin&& other) noexcept
-      : image(std::move(other.image)), rasters(std::move(other.rasters)),
+      : image(std::move(other.image)), fileHash(other.fileHash), rasters(std::move(other.rasters)),
         binding_(std::move(other.binding_)),
         entry_(std::exchange(other.entry_, 0)), ref_(other.ref_), pixels_(other.pixels_) {}
   Pin(const Pin&) = delete;
@@ -185,6 +187,8 @@ class Pin {
   const Pixels& pixels() const { return pixels_; }
   const Reference& reference() const { return ref_; }
   mutable std::shared_ptr<SkImage> image;
+  // of an encoded surface's file, 0 until it is first read
+  mutable uint64_t fileHash = 0;
   struct Rasters;
   mutable std::shared_ptr<Rasters> rasters;
   const void* localData() const {

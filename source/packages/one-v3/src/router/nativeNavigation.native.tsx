@@ -17,6 +17,7 @@ import type { Href } from './routeTypes'
 export const useHeaderHeight: () => number | undefined = readHeaderHeight
 
 export { redirect } from './routeContext'
+export { useTabBarHeight } from '@one/runtime/ios/stack-header-contexts'
 
 export function useLinkTo({
   href,
