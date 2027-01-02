@@ -36,6 +36,10 @@ jobs:
       - name: Install
         run: bun install --ignore-scripts
 
+      # 3.32.1's source imports this without listing it; later releases do not need it
+      - name: Install abort-controller
+        run: bun add --no-save --ignore-scripts abort-controller@3.0.0
+
       - name: Pack the native compiler
         run: bun ../scripts/windows/pack-compiler.ts "$RUNNER_TEMP/compiler"
 
