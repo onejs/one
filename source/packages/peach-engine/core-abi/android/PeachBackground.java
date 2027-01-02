@@ -29,6 +29,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.view.View;
+import dev.onejs.onenative.OneNativeBackdrop;
+import dev.onejs.onenative.OneNativeBackdropEffect;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Objects;
@@ -109,8 +111,8 @@ final class PeachBackground extends LayerDrawable {
   private Path fillClip;
   private final boolean blended;
   private RenderEffect blur;
-  RenderEffect backdropEffect;
-  dev.onejs.onenative.OneNativeBackdrop backdrop;
+  OneNativeBackdropEffect backdropEffect;
+  OneNativeBackdrop backdrop;
 
   private static Path decodePath(double[] values, int offset, int length) {
     Path path = new Path();
@@ -164,7 +166,8 @@ final class PeachBackground extends LayerDrawable {
     Paint lineBorderPaint = null;
     int fillClipFlags = 0;
     float blurSigma = 0;
-    RenderEffect backdropEffect = null;
+    ArrayList<double[]> backdropFilters = null;
+    float backdropSoftness = 0;
     for (int index = 0; layers != null && index < layers.length;) {
       int flags = (int) layers[index++];
       int length = (int) layers[index++];
@@ -200,18 +203,22 @@ final class PeachBackground extends LayerDrawable {
         continue;
       }
       if (flags == BACKDROP) {
-        RenderEffect next;
+        double[] filter = Arrays.copyOfRange(layers, offset, index);
         if (length == 1) {
-          float radius = blurRadius((float) layers[offset] * density);
-          if (radius <= 0) continue;
-          next = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
+          float sigma = (float) filter[0] * density;
+          if (OneNativeBackdropEffect.blurRadius(sigma) <= 0) continue;
+          backdropSoftness = (float) Math.hypot(backdropSoftness, sigma);
         } else {
-          float[] matrix = new float[20];
-          // android color offsets are in bytes, css offsets are normalized.
-          for (int i = 0; i < 20; i++) matrix[i] = (float) layers[offset + i] * (i % 5 == 4 ? 255 : 1);
-          next = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(matrix));
+          float gain = 1, row = 0;
+          for (int i = 0; i < 20; i++) {
+            row = i % 5 == 4 ? 0 : row + Math.abs((float) filter[i]);
+            gain = Math.max(gain, row);
+          }
+          // a soft edge gets steeper by at most what a row of the matrix adds up to
+          backdropSoftness /= gain;
         }
-        backdropEffect = backdropEffect == null ? next : RenderEffect.createChainEffect(next, backdropEffect);
+        if (backdropFilters == null) backdropFilters = new ArrayList<>();
+        backdropFilters.add(filter);
         continue;
       }
       if (flags == CLIP_PATH) {
@@ -307,8 +314,10 @@ final class PeachBackground extends LayerDrawable {
     boolean hasExtras = clipPath != null || maskRect != null || borderImage != null
         || textClipPath != null || lineBorder != null || borderAreaMask != null || borderAreaTextMask != null
         || fillClipFlags != 0;
+    OneNativeBackdropEffect backdropEffect = backdropFilters == null ? null
+        : new BackdropFilters(backdropFilters.toArray(new double[0][]), density, backdropSoftness);
     if (parsedLayers == null && !hasExtras && existing != null && !existing.hasTileLayers()) {
-      if (existing.backdropEffect != backdropEffect) {
+      if (!Objects.equals(existing.backdropEffect, backdropEffect)) {
         existing.backdropEffect = backdropEffect;
         existing.invalidateSelf();
       }
@@ -322,6 +331,43 @@ final class PeachBackground extends LayerDrawable {
         borderAreaTextMask, fillClipFlags, fillInsets, blended);
     result.backdropEffect = backdropEffect;
     return result;
+  }
+
+  private static final class BackdropFilters extends OneNativeBackdropEffect {
+    private final double[][] filters;
+    private final float density;
+
+    BackdropFilters(double[][] filters, float density, float softness) {
+      super(softness);
+      this.filters = filters;
+      this.density = density;
+    }
+
+    @Override public RenderEffect at(float share) {
+      RenderEffect effect = null;
+      for (double[] filter : filters) {
+        RenderEffect next;
+        if (filter.length == 1) {
+          float radius = OneNativeBackdropEffect.blurRadius((float) filter[0] * density * share);
+          if (radius <= 0) continue;
+          next = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
+        } else {
+          float[] matrix = new float[20];
+          // android color offsets are in bytes, css offsets are normalized.
+          for (int i = 0; i < 20; i++) matrix[i] = (float) filter[i] * (i % 5 == 4 ? 255 : 1);
+          next = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(matrix));
+        }
+        effect = effect == null ? next : RenderEffect.createChainEffect(next, effect);
+      }
+      return effect;
+    }
+
+    @Override public boolean equals(Object other) {
+      return other instanceof BackdropFilters && density == ((BackdropFilters) other).density
+          && Arrays.deepEquals(filters, ((BackdropFilters) other).filters);
+    }
+
+    @Override public int hashCode() { return Arrays.deepHashCode(filters); }
   }
 
   private static final class BorderImageLayer {
@@ -541,13 +587,8 @@ final class PeachBackground extends LayerDrawable {
 
   boolean clipsContent() { return clipPath != null || maskRect != null; }
 
-  private static float blurRadius(float sigma) {
-    // hwui maps the blur radius to a sigma of 0.57735 * radius + 0.5
-    return (sigma - 0.5f) / 0.57735f;
-  }
-
   static RenderEffect blurEffect(float sigma) {
-    float radius = blurRadius(sigma);
+    float radius = OneNativeBackdropEffect.blurRadius(sigma);
     return radius > 0 ? RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL) : null;
   }
 

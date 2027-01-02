@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 
 import java.util.ArrayList;
@@ -19,11 +20,11 @@ import java.util.function.BiConsumer;
 
 final class PeachPager extends FrameLayout {
   private static final class PageHolder extends RecyclerView.ViewHolder {
-    final FrameLayout frame;
+    final OneNativeBackdropGroup frame;
 
     PageHolder(ViewGroup parent) {
-      super(new FrameLayout(parent.getContext()));
-      frame = (FrameLayout) itemView;
+      super(new OneNativeBackdropGroup(parent.getContext()));
+      frame = (OneNativeBackdropGroup) itemView;
       frame.setLayoutParams(new ViewGroup.LayoutParams(
           LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }

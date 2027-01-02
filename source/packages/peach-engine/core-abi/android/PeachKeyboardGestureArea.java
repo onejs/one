@@ -16,9 +16,9 @@ import android.view.WindowInsetsAnimationControlListener;
 import android.view.WindowInsetsAnimationController;
 import android.view.WindowInsetsController;
 import android.view.animation.LinearInterpolator;
-import android.widget.FrameLayout;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
-final class PeachKeyboardGestureArea extends FrameLayout {
+final class PeachKeyboardGestureArea extends OneNativeBackdropGroup {
   private final ViewConfiguration touch;
   private boolean showOnSwipeUp;
   private boolean dismissOnSwipeDown;

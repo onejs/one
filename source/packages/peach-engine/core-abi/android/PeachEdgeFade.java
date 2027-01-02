@@ -13,9 +13,9 @@ import android.graphics.Shader;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
-import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 import java.util.Arrays;
 
 // One's EdgeFade: fades the children toward each edge along its curve, either
@@ -25,7 +25,7 @@ import java.util.Arrays;
 // edges across the scroll axis don't fade, as on iOS. a platform scroll view's
 // scroll changes and each frame the core presents for a scroller it draws
 // redraw it, with no script.
-final class PeachEdgeFade extends FrameLayout {
+final class PeachEdgeFade extends OneNativeBackdropGroup {
   // preset curves sample the functions curves.ts samples
   private static final int SAMPLES = 32;
   private static final int TOP = 0, BOTTOM = 1, LEFT = 2, RIGHT = 3;

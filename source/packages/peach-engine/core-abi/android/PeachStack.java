@@ -18,6 +18,7 @@ import androidx.transition.Transition;
 import androidx.transition.TransitionListenerAdapter;
 import com.google.android.material.transition.Hold;
 import com.google.android.material.transition.MaterialSharedAxis;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -61,13 +62,13 @@ final class PeachStack extends FrameLayout {
   public static final class Screen extends Fragment {
     private PeachStack stack;
     private long node;
-    private FrameLayout frame;
+    private OneNativeBackdropGroup frame;
 
     public Screen() {}
 
     @Override public View onCreateView(LayoutInflater inflater, ViewGroup parent, Bundle state) {
       if (stack == null) return null;
-      frame = new FrameLayout(stack.getContext());
+      frame = new OneNativeBackdropGroup(stack.getContext());
       frame.setTransitionGroup(true);
       frame.setTag(this);
       show();

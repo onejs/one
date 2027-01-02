@@ -4,11 +4,11 @@ import android.content.Context;
 import android.graphics.Color;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.FrameLayout;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 final class PeachRefreshLayout extends SwipeRefreshLayout {
-  final FrameLayout content;
+  final OneNativeBackdropGroup content;
   private final Runnable takeTouch;
   private final PeachActivity activity;
   private final long node;
@@ -23,7 +23,7 @@ final class PeachRefreshLayout extends SwipeRefreshLayout {
     this.activity = activity;
     this.node = node;
     this.takeTouch = takeTouch;
-    content = new FrameLayout(context);
+    content = new OneNativeBackdropGroup(context);
     addView(content);
     setOnChildScrollUpCallback((parent, child) -> {
       View scroll = content.getChildAt(0);

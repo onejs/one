@@ -4,7 +4,6 @@ import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
-import android.widget.FrameLayout;
 import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.bridge.WritableArray;
@@ -20,6 +19,7 @@ import com.facebook.react.uimanager.events.EventDispatcher;
 import com.facebook.react.uimanager.events.EventDispatcherListener;
 import com.facebook.react.uimanager.events.RCTEventEmitter;
 import com.facebook.react.uimanager.events.TouchEvent;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -45,7 +45,7 @@ final class PeachReactViews implements EventDispatcher, RCTEventEmitter {
     return new PeachMount.KotlinSourceView(context) {
       private Mounted<?> mounted;
       private JSONObject previous = new JSONObject();
-      private FrameLayout overlay;
+      private OneNativeBackdropGroup overlay;
       private final Map<View, int[]> frames = new IdentityHashMap<>();
       private final int[] anchor = new int[2];
       private final ViewTreeObserver.OnPreDrawListener relayout = () -> {
@@ -65,10 +65,10 @@ final class PeachReactViews implements EventDispatcher, RCTEventEmitter {
         return -1;
       }
 
-      @Override FrameLayout childContainer() {
+      @Override OneNativeBackdropGroup childContainer() {
         if (group() != null) return null;
         if (overlay == null) {
-          overlay = new FrameLayout(getContext());
+          overlay = new OneNativeBackdropGroup(getContext());
           addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
         return overlay;

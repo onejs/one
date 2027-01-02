@@ -15,8 +15,8 @@ import android.view.MotionEvent;
 import android.view.SubMenu;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
 import android.widget.PopupMenu;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 
 
 import java.util.HashMap;
@@ -194,7 +194,7 @@ final class PeachMenu {
     if (state.equals("on") || state.equals("off")) item.setCheckable(true).setChecked(state.equals("on"));
   }
 
-  static final class Trigger extends FrameLayout {
+  static final class Trigger extends OneNativeBackdropGroup {
     private final GestureDetector detector;
     private final BiConsumer<View, MotionEvent> takeTouch;
     private final BooleanSupplier canStartTouch;

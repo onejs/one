@@ -13,11 +13,12 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.customview.widget.ViewDragHelper;
 import com.google.android.material.button.MaterialButton;
+import dev.onejs.onenative.OneNativeBackdropGroup;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 final class PeachSwipeRow extends FrameLayout {
-  final FrameLayout content;
+  final OneNativeBackdropGroup content;
   private final Context materialContext;
   private final LinearLayout leading;
   private final LinearLayout trailing;
@@ -44,7 +45,7 @@ final class PeachSwipeRow extends FrameLayout {
     materialContext = PeachTabs.materialContext(context);
     leading = new LinearLayout(context);
     trailing = new LinearLayout(context);
-    content = new FrameLayout(context) {
+    content = new OneNativeBackdropGroup(context) {
       @Override public boolean onTouchEvent(MotionEvent event) { return true; }
     };
     addView(leading, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT,
