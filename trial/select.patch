@@ -64,10 +64,10 @@ index b32cca09..4c38b025 100644
    void setControlIntrinsicSize(int slot, float width, float height) override {
      peach_layout::setIntrinsicSize(slot, width, height);
 diff --git a/packages/peach-engine/core-abi/windows/Controls.cpp b/packages/peach-engine/core-abi/windows/Controls.cpp
-index 1e373d69..e4a3f220 100644
+index 1e373d69..08375b60 100644
 --- a/packages/peach-engine/core-abi/windows/Controls.cpp
 +++ b/packages/peach-engine/core-abi/windows/Controls.cpp
-@@ -326,6 +326,26 @@ Controls::Element Controls::create(peach_node node, Control& control) {
+@@ -326,6 +326,29 @@ Controls::Element Controls::create(peach_node node, Control& control) {
    }
    if (control.kind == L"checkbox") return CheckBox();
    if (control.kind == L"radio") return RadioButton();
@@ -75,6 +75,9 @@ index 1e373d69..e4a3f220 100644
 +    ComboBox select;
 +    select.MinWidth(0);
 +    select.MinHeight(0);
++    // with winui's 38 for the arrow, the 44 a select's width leaves beside its longest option
++    select.Padding({6, 0, 0, 0});
++    select.VerticalContentAlignment(VerticalAlignment::Center);
 +    select.HorizontalAlignment(HorizontalAlignment::Stretch);
 +    select.VerticalAlignment(VerticalAlignment::Stretch);
 +    select.SelectionChanged([this, node](const auto& sender, const auto&) {
@@ -94,7 +97,7 @@ index 1e373d69..e4a3f220 100644
    if (control.kind == L"toggle") {
      ToggleSwitch toggle;
      toggle.Toggled([this, node](const auto& sender, const auto&) {
-@@ -673,6 +693,34 @@ void Controls::checkable(peach_node node, const peach_container::DomCheckable& f
+@@ -673,6 +696,34 @@ void Controls::checkable(peach_node node, const peach_container::DomCheckable& f
    button.IsChecked(box_value(field.checked).as<winrt::Windows::Foundation::IReference<bool>>());
  }
  
@@ -129,7 +132,7 @@ index 1e373d69..e4a3f220 100644
  void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
    auto [control, created] = mount(node, kind);
    struct Updating {
-@@ -1005,6 +1053,8 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
+@@ -1005,6 +1056,8 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
      resourcesChanged |= applyResourceBrush(resources, {
        L"TextControlForegroundPointerOver",
        L"TextControlForegroundFocused",
@@ -138,7 +141,7 @@ index 1e373d69..e4a3f220 100644
      }, style.color);
    }
    if (!previous || previous->placeholder != style.placeholder) {
-@@ -1058,7 +1108,10 @@ void Controls::layout(peach_core* core, peach_surface surface) {
+@@ -1058,7 +1111,10 @@ void Controls::layout(peach_core* core, peach_surface surface) {
        removed.push_back(node);
        continue;
      }
@@ -150,7 +153,7 @@ index 1e373d69..e4a3f220 100644
        updateFieldStyle(core, node, control, generation);
      if (control.geometry == next) continue;
      control.geometry = next;
-@@ -1107,6 +1160,8 @@ void Controls::testInput(peach_node node, const std::optional<std::string>& valu
+@@ -1107,6 +1163,8 @@ void Controls::testInput(peach_node node, const std::optional<std::string>& valu
      toggle.Toggle();
    else if (auto selection = peer.GetPattern(PatternInterface::SelectionItem).try_as<Automation::Provider::ISelectionItemProvider>())
      selection.Select();

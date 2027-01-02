@@ -16,6 +16,7 @@ export default function Selects() {
   return (
     <main ref={root} onChange={heard} style={{ backgroundColor: 'white', color: 'black', padding: 20, fontSize: 16, height: '100vh', boxSizing: 'border-box' }}>
       <style>{`.reset, .reset * { margin: 0; padding: 0; border: 0 solid }  .tall option { line-height: 60px; padding: 20px }`}</style>
+      <p data-m="seen" style={{ margin: 0 }}>{`Changed: ${seen}`}</p>
       <p><Pick id="short"><option value="a">Off</option><option value="b">On</option></Pick></p>
       <p><Pick id="long" /></p>
       <p><Pick id="wide" style={{ width: 280, height: 40 }} /></p>
@@ -29,7 +30,6 @@ export default function Selects() {
       <p><Pick id="narrow" style={{ width: 120, color: 'crimson', fontSize: 20 }} /></p>
       <p><Pick id="off" disabled /></p>
       <p><Pick id="cleared" ref={(n: any) => { if (n) setTimeout(() => { n.selectedIndex = -1 }, 300) }} /></p>
-      <p data-m="seen">Changed: {seen}</p>
     </main>
   )
 }
