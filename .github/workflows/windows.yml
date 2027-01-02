@@ -42,6 +42,7 @@ jobs:
           git -C .. show HEAD:trial/select.patch | git -C .. apply --cached --directory=source -
           git -C .. checkout-index -f -a
           git diff --cached --stat
+          git -c user.name=ci -c user.email=ci@localhost commit -qm 'trial select'
 
       - name: Look for a host built from this source
         id: built
