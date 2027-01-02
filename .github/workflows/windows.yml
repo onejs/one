@@ -15,10 +15,137 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the build support every platform installs, from this branch's source
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        run: bun install --ignore-scripts
+
+      - name: Pack the native compiler
+        run: bun ../scripts/windows/pack-compiler.ts "$RUNNER_TEMP/compiler"
+
+      - name: Keep the native compiler
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: one-native-compiler
+          path: ${{ runner.temp }}/compiler/*.tgz
+          if-no-files-found: error
+
+  # the one executable a Windows user installs, run without node, bun or this checkout on its path
+  standalone:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        run: bun install --ignore-scripts
+
+      - name: Compile two versions of One
+        run: |
+          $version = (Get-Content -Raw ../release/manifest.json | ConvertFrom-Json).version
+          npm pack ../packages/one --ignore-scripts --pack-destination $env:RUNNER_TEMP
+          bun ../scripts/windows/stage-cli.ts "$env:RUNNER_TEMP/one-cli" (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName 0.0.1 $version
+          "RELEASE=$version" >> $env:GITHUB_ENV
+          "ONE_EXE=$env:RUNNER_TEMP/one-cli/$version/one-windows-x64.exe" >> $env:GITHUB_ENV
+
+      - name: Keep the executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: one-windows-x64
+          path: ${{ env.ONE_EXE }}
+          if-no-files-found: error
+
+      - name: Install and upgrade One
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location ../site
+          bun install --frozen-lockfile
+          $log = "$env:RUNNER_TEMP/site.log"
+          $server = Start-Process $env:ONE_EXE -ArgumentList 'dev', '--port', '8788' -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          Pop-Location
+          $site = 'http://127.0.0.1:8788'
+          try {
+            for ($try = 0; $try -lt 60; $try++) {
+              try { Invoke-WebRequest -UseBasicParsing "$site/install.ps1" | Out-Null; break } catch { if ($server.HasExited) { break }; Start-Sleep -Milliseconds 500 }
+            }
+            ../scripts/windows/install.ps1 -Release "$env:RUNNER_TEMP/one-cli" -Site $site -Old 0.0.1 -New $env:RELEASE
+          } finally {
+            taskkill /T /F /PID $server.Id | Out-Null
+            Get-Content $log, "$log.err" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
+
+      - name: Create, check, develop, build and serve apps
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          bunx playwright install chromium --no-shell
+          # the public source leaves out this test and its routes, and the test imports the
+          # release scripts beside it
+          Copy-Item ../scripts/windows/rehearse-standalone.ts scripts/ops/one-v3-release/
+          Copy-Item -Recurse ../scripts/windows/one-v3-routes examples/
+          bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
+
+      # npm, npx and bun start One through the npm package. Git's sh is taken off the path,
+      # because most Windows machines have none
+      - name: Run One from npm scripts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch '\\Git\\|msys|mingw' }) -join ';'
+          Write-Host "sh on PATH: $([bool](Get-Command sh -ErrorAction SilentlyContinue))"
+          $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
+          python ../scripts/windows/npm-command.py (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName "$env:RUNNER_TEMP/npm-command"
+
+      - name: Check and build an app with Windows line endings
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
+          python ../scripts/windows/app-files.py "$env:RUNNER_TEMP/npm-command/app"
+
   # the app host. it is named by the source it was built from, and built once for it
   host:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 240
     outputs:
       run: ${{ steps.built.outputs.run || github.run_id }}
       name: ${{ steps.built.outputs.name }}
@@ -36,14 +163,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Add the select
-        shell: bash
-        run: |
-          git -C .. show HEAD:trial/select.patch | git -C .. apply --cached --directory=source -
-          git -C .. checkout-index -f -a
-          git diff --cached --stat
-          git -c user.name=ci -c user.email=ci@localhost commit -qm 'trial select'
-
       - name: Look for a host built from this source
         id: built
         env:
@@ -51,7 +170,7 @@ jobs:
         run: |
           $name = "windows-x64-runtime-$(git rev-parse HEAD:source)"
           # a fork's pull request can keep an artifact under any name, so take only this branch's
-          $run = ""
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "windows" and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty'
           "name=$name" >> $env:GITHUB_OUTPUT
           "run=$run" >> $env:GITHUB_OUTPUT
           # everything the core library can be compiled from; only the host itself is left out
@@ -147,18 +266,28 @@ jobs:
         timeout-minutes: 3
         run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App starter -Bundle "$env:RUNNER_TEMP/one-windows-starter/app.js"
 
-      - name: Bundle the select page
-        if: always()
+      - name: Bundle the WebView page
+        if: always() && steps.built.outputs.run == ''
         run: |
-          Copy-Item -Recurse examples/one-v3-starter examples/select-app
-          Copy-Item ../trial/page.tsx examples/select-app/routes/index.tsx
-          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/select-app --routes routes --out "$env:RUNNER_TEMP/one-windows-select"
+          Copy-Item -Recurse examples/one-v3-starter examples/webview-app
+          Copy-Item ../.github/webview-page.tsx examples/webview-app/routes/index.tsx
+          New-Item -ItemType Directory -Force examples/webview-app/components | Out-Null
+          Copy-Item ../.github/Probe.tsx examples/webview-app/components/Probe.tsx
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/webview-app --routes routes --out "$env:RUNNER_TEMP/one-windows-webview"
 
-      - name: Use the select page
-        if: always()
+      - name: Show the WebView page
+        if: always() && steps.built.outputs.run == ''
         shell: powershell
-        timeout-minutes: 4
-        run: ../trial/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App select -Bundle "$env:RUNNER_TEMP/one-windows-select/app.js"
+        timeout-minutes: 3
+        run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App webview -Bundle "$env:RUNNER_TEMP/one-windows-webview/app.js"
+
+      - name: Keep the runtime
+        if: steps.built.outputs.run == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.built.outputs.name }}
+          path: ${{ runner.temp }}/one-windows-runtime
+          if-no-files-found: error
 
       - name: Keep the captures
         if: always() && steps.built.outputs.run == ''
@@ -167,3 +296,119 @@ jobs:
           name: windows-proof
           path: ${{ runner.temp }}/one-windows-proof
           if-no-files-found: ignore
+
+  # an app made, built and used with that executable and that host
+  app:
+    needs: [standalone, compiler, host]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        run: bun install --ignore-scripts
+
+      - name: Fetch One
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: one-windows-x64
+          path: ${{ runner.temp }}/one
+
+      - name: Fetch the native compiler
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: one-native-compiler
+          path: ${{ runner.temp }}/compiler
+
+      - name: Stage the Windows runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ needs.host.outputs.run }} --repo $env:GITHUB_REPOSITORY --name ${{ needs.host.outputs.name }} --dir "$env:RUNNER_TEMP/runtime"
+          # once main holds this same release, prove its published compiler and keep the files
+          git fetch --quiet --depth 1 origin main
+          $parts = 'source', 'packages/one', 'release'
+          $released = -not ($parts | Where-Object { (git rev-parse "HEAD:$_") -ne (git rev-parse "FETCH_HEAD:$_") })
+          $compiler = if (-not $released) { (Get-Item "$env:RUNNER_TEMP/compiler/*.tgz").FullName }
+          Write-Host "Same source as the release on main: $released"
+          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime" @($compiler | Where-Object { $_ })
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/release" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/one/one-windows-x64.exe", "$env:RUNNER_TEMP/native/packed/*.tgz" "$env:RUNNER_TEMP/release"
+          "RELEASED=$released" >> $env:GITHUB_ENV
+          "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
+
+      - name: one test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" create "$env:RUNNER_TEMP/tested"
+          Set-Location "$env:RUNNER_TEMP/tested"
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" test
+
+      - name: Create and build an app
+        id: build_app
+        run: |
+          $one = "$env:RUNNER_TEMP/one/one-windows-x64.exe"
+          & $one create "$env:RUNNER_TEMP/app"
+          Copy-Item "$env:RUNNER_TEMP/app/routes/index.tsx" "$env:RUNNER_TEMP/app/routes/counter.tsx"
+          Copy-Item ../scripts/windows/app.one.test.ts "$env:RUNNER_TEMP/app/tests/home.one.test.ts"
+          Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.windows.tsx"
+          Set-Location "$env:RUNNER_TEMP/app"
+          "export default { app: { name: 'Installed App' }, native: { app: {} }, web: { defaultRenderMode: 'ssg' } }" | Set-Content one.config.ts
+          & $one check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $one build --target windows
+
+      - name: Test the installed Windows app
+        run: |
+          Set-Location "$env:RUNNER_TEMP/app"
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" test --target windows --app .one/native/windows/one-windows-host.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/proof" | Out-Null
+          Copy-Item .one/captures/windows/windows-message.png "$env:RUNNER_TEMP/proof"
+
+      - name: Edit the Windows app in place
+        if: ${{ !cancelled() && steps.build_app.outcome == 'success' }}
+        shell: powershell
+        timeout-minutes: 4
+        run: ../scripts/windows/proof.ps1 -App dev -HostDirectory "$env:RUNNER_TEMP/app" -Bundle "$env:RUNNER_TEMP/one/one-windows-x64.exe" -Output "$env:RUNNER_TEMP/proof"
+
+      - name: Type, scroll and resize
+        if: ${{ !cancelled() && steps.build_app.outcome == 'success' }}
+        shell: powershell
+        timeout-minutes: 4
+        run: ../scripts/windows/proof.ps1 -App installed -HostDirectory "$env:RUNNER_TEMP/app/.one/native/windows" -Bundle "$env:RUNNER_TEMP/app/.one/native/windows/app.js" -Output "$env:RUNNER_TEMP/proof"
+
+      - name: Keep the captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installed-app
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore
+
+      # what publish-windows.ts publishes, kept only when every step above passed
+      - name: Keep the release files
+        if: env.RELEASED == 'True'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          if-no-files-found: error
