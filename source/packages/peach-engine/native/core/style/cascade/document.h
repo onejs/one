@@ -176,6 +176,8 @@ using ConditionTest = bool (*)(void* context, RuleMatch match);
 using MatchConsumer = void (*)(void* context, Node node, std::span<const MatchedBlock> blocks);
 using SheetActivity = void (*)(void* context, const SheetChunk& chunk, bool active);
 
+struct Compound;
+
 class StyleDocument {
 public:
   explicit StyleDocument(SheetActivity activity = nullptr, void* context = nullptr)
@@ -273,10 +275,14 @@ private:
   struct Invalidation {
     Feature subject;
     std::vector<Relation> route;
-    // a sibling or positional change re-matches only elements with this compound and parent
-    Feature self{}, parent{};
+    // a sibling or positional change re-matches only elements with this parent
+    Feature parent{};
+    // a changed state or place re-matches only for an element that holds one of these, or for any where there are none
+    std::vector<Feature> named{};
 
-    bool operator==(const Invalidation&) const = default;
+    bool sharesSearch(const Invalidation& other) const {
+      return subject == other.subject && route == other.route && parent == other.parent;
+    }
   };
 
   struct Sheet {
@@ -428,7 +434,7 @@ private:
   Sheet* sheet(uint32_t id);
   void invalidateSheets();
   void indexSelector(const SheetChunk& chunk, const Selector& selector, Feature subject,
-                     std::vector<Relation> route);
+                     std::vector<Relation> route, const Compound* around = nullptr);
   void populateElementIndex(ElementIndex& added);
   void indexElement(ElementIndex& index, const Element& element, bool add);
   static void indexFeature(ElementIndex& index, Slot slot, Feature feature, bool add);

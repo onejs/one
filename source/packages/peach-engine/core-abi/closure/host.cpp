@@ -191,10 +191,10 @@ static void contract() {
     check(peach_txn_css_element(txn, node, cssRecord.data(), cssRecord.size()) == PEACH_OK);
   };
   const auto cssNode = [&](peach_node_kind kind, peach_node parent, const Styles& declarations,
-      std::string_view tag = "div", std::string_view placeholder = {}) {
+      std::string_view tag = "div", std::string_view placeholder = {}, peach_node before = PEACH_NODE_NONE) {
     peach_node node;
     check(peach_txn_create(txn, kind, &node) == PEACH_OK);
-    if (parent) check(peach_txn_insert(txn, parent, node, PEACH_NODE_NONE) == PEACH_OK);
+    if (parent) check(peach_txn_insert(txn, parent, node, before) == PEACH_OK);
     cssStyle(node, declarations, tag, placeholder);
     return node;
   };
@@ -428,11 +428,37 @@ static void contract() {
     check(peach_txn_css_element(txn, node, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK && framed());
   };
-  // the compiled sheet of `<pseudo> { <property>: <color> }`, a rule of any element, for each entry; `--<name>` is var()'s
-  struct PseudoRule { peach::css::GeneratedPseudo pseudo; std::string_view property, color; };
+  // how a rule names the element its state or its place is asked of: by a class, by one in an `:is(:where(.group):active *)`
+  // as tailwind writes a group, by an attribute, or not at all, which any element answers. `Inner` names the fields themselves
+  // and no element above them, as `.group:is(:active *)` does, and `Either` lets one without the name through,
+  // `:is(.group, :not(:focus)):active`
+  enum class Named { None, Class, Group, Attribute, Any, Inner, Either };
+  // what a rule asks of that element: that it is pressed, its parent's last child, or behind a sibling
+  enum class Asked { Pressed, Last, Behind };
+  const auto names = [&](peach_node node, Named named) {
+    std::string record;
+    const auto word = [&](uint32_t value) { record.append(reinterpret_cast<const char*>(&value), sizeof value); };
+    const auto text = [&](std::string_view value) { word(value.size()); record += value; };
+    const bool attribute = named == Named::Attribute;
+    word(4 | 8);  // classes and attributes alone in the css element record
+    text(named == Named::None || attribute ? "" : "group");
+    word(attribute);
+    if (attribute) { text("group"); text(""); }
+    check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+    check(peach_txn_css_element(txn, node, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
+    check(peach_txn_commit(txn) == PEACH_OK && framed());
+  };
+  // the compiled sheet of `<pseudo> { <property>: <color> }`, a rule of any element, for each entry; `--<name>` is var()'s.
+  // with `below` it is a rule of the elements below the one it names, which has to be as `asked`
+  struct PseudoRule {
+    peach::css::GeneratedPseudo pseudo;
+    std::string_view property, color;
+    Named below = Named::None;
+    Asked asked = Asked::Pressed;
+  };
   const auto sheet = [&](peach_css_sheet_op op, uint32_t id, std::initializer_list<PseudoRule> rules) {
     using Words = std::vector<uint32_t>;
-    Words atoms, tokens, declarations, blocks, code, selectors, order;
+    Words atoms, tokens, declarations, blocks, code, selectors, lists, order;
     uint32_t atomCount = 0;
     const auto atom = [&](std::string_view value) {
       atoms.push_back(value.size());
@@ -454,18 +480,53 @@ static void contract() {
       if (variable) token(peach::css::TokenKind::CloseRound, 0);
       declarations.insert(declarations.end(), {variable ? uint32_t(peach::css::Substitution) : 0u, name, first, variable ? 3u : 1u});
       blocks.insert(blocks.end(), {index, 1});
-      code.insert(code.end(), {uint32_t(peach::css::SelectorOp::PseudoElement), uint32_t(rule.pseudo), 0, 0, 0});
-      const size_t selector = selectors.size();
-      selectors.resize(selector + 16);
-      selectors[selector] = index;
-      selectors[selector + 1] = selectors[selector + 6] = 1;
-      order.insert(order.end(), {index, index, 0, 0, 0, index, 0});
+      using peach::css::SelectorOp;
+      struct Test { SelectorOp op; uint32_t a = 0, b = 0, c = 0; };
+      // writes a selector and answers its number
+      const auto selector = [&](std::initializer_list<Test> tests) -> uint32_t {
+        const size_t at = selectors.size();
+        selectors.resize(at + 16);
+        selectors[at] = code.size() / 5;
+        selectors[at + 1] = tests.size();
+        selectors[at + 6] = 1;
+        for (const auto& test : tests) code.insert(code.end(), {uint32_t(test.op), test.a, test.b, test.c, 0});
+        return at / 16;
+      };
+      const auto is = [&](uint32_t inner) {
+        lists.push_back(inner);
+        return Test{SelectorOp::Logical, uint32_t(lists.size() - 1), 1};
+      };
+      const auto isNot = [&](uint32_t inner) {
+        auto test = is(inner);
+        test.c = 1;
+        return test;
+      };
+      const auto either = [&](uint32_t one, uint32_t other) {
+        lists.insert(lists.end(), {one, other});
+        return Test{SelectorOp::Logical, uint32_t(lists.size() - 2), 2};
+      };
+      const Test pseudo{SelectorOp::PseudoElement, uint32_t(rule.pseudo)}, above{SelectorOp::Ancestor};
+      const Test tested = rule.asked == Asked::Last ? Test{SelectorOp::Edges, 2}
+          : rule.asked == Asked::Behind ? Test{SelectorOp::Previous} : Test{SelectorOp::State, peach::css::Active};
+      const uint32_t group = rule.below == Named::None || rule.below == Named::Any ? 0 : atom("group");
+      const Test grouped{SelectorOp::Class, group};
+      const uint32_t own = rule.below == Named::None ? selector({pseudo})
+          : rule.below == Named::Any ? selector({pseudo, above, tested})
+          : rule.below == Named::Class ? selector({pseudo, above, grouped, tested})
+          : rule.below == Named::Either ? selector({pseudo, above,
+              either(selector({grouped}), selector({isNot(selector({{SelectorOp::State, peach::css::Focus}}))})), tested})
+          : rule.below == Named::Inner ? selector({pseudo, grouped, is(selector({above, tested}))})
+          : rule.below == Named::Attribute ? selector({pseudo, above, {SelectorOp::Attribute, group, atom("")}, tested})
+          : selector({pseudo, is(selector({above, is(selector({grouped})), tested}))});
+      order.insert(order.end(), {own, index, 0, 0, 0, index, 0});
       ++index;
     }
-    const std::pair<uint32_t, const Words&> sections[] = {{1, atoms}, {2, tokens}, {3, declarations},
-        {4, blocks}, {5, code}, {6, selectors}, {9, order}};
-    Words words{0x53534350, 1, 0, uint32_t(std::size(sections))};
-    uint32_t offset = (words.size() + std::size(sections) * 3) * 4;
+    std::vector<std::pair<uint32_t, Words>> sections{{1, atoms}, {2, tokens}, {3, declarations},
+        {4, blocks}, {5, code}, {6, selectors}, {7, lists}, {9, order}};
+    // a sheet names no empty section
+    std::erase_if(sections, [](const auto& section) { return section.second.empty(); });
+    Words words{0x53534350, 1, 0, uint32_t(sections.size())};
+    uint32_t offset = (words.size() + sections.size() * 3) * 4;
     for (const auto& [kind, content] : sections) {
       words.insert(words.end(), {kind, offset, uint32_t(content.size() * 4)});
       offset += content.size() * 4;
@@ -530,6 +591,68 @@ static void contract() {
   const auto tinted = restyled();
   check(tinted && std::ranges::is_permutation(*tinted, std::array{itself[0], other[0]}));
   check(peach_node_css_text_style(core, field, &textStyle) && textStyle.has_placeholder && textStyle.placeholder[1] == 0);
+  // a press reaches what is below the element a rule names, and nothing below another
+  written(root, "height", "240px");
+  check(peach_mount_hit_test(core, surface, 50, 200) == root);
+  const auto pressed = [&](bool down) {
+    const auto phase = down ? PEACH_POINTER_DOWN : PEACH_POINTER_UP;
+    check(peach_input_pointer(core, surface, phase, 1, 50, 200, now) == PEACH_OK && framed());
+    return restyled();
+  };
+  const auto reaches = [&](Named named) {
+    names(root, named);
+    restyled();
+    for (const bool down : {true, false}) {
+      const auto reached = pressed(down);
+      check(reached && std::ranges::is_permutation(*reached, std::array{itself[0], other[0]}));
+      check(placeholder(input) && ((*placeholder(input))[1] > 0.8) == down);
+    }
+    names(root, Named::None);
+    restyled();
+  };
+  const auto below = [](Named named) { return PseudoRule{GeneratedPseudo::Placeholder, "color", "gold", named}; };
+  for (const auto named : {Named::Class, Named::Group, Named::Attribute}) {
+    sheet(PEACH_CSS_SHEET_ADD, 3, {below(named)});
+    check(!restyled());
+    check(pressed(true) == none && pressed(false) == none);
+    reaches(named);
+    sheet(PEACH_CSS_SHEET_REMOVE, 3, {});
+  }
+  // rules that differ by the name alone are asked at once, and one that names nothing is asked of each
+  sheet(PEACH_CSS_SHEET_ADD, 3, {below(Named::Class), below(Named::Attribute)});
+  restyled();
+  check(pressed(true) == none && pressed(false) == none);
+  reaches(Named::Class);
+  reaches(Named::Attribute);
+  sheet(PEACH_CSS_SHEET_REPLACE, 3, {below(Named::Class), below(Named::Any)});
+  reaches(Named::None);
+  sheet(PEACH_CSS_SHEET_REPLACE, 3, {below(Named::Either)});
+  reaches(Named::None);
+  for (const auto node : {field, input}) names(node, Named::Class);
+  sheet(PEACH_CSS_SHEET_REPLACE, 3, {below(Named::Inner)});
+  reaches(Named::None);
+  for (const auto node : {field, input}) names(node, Named::None);
+  // a child that comes takes the last place, or stands before another, which reaches what is below the one a rule names alone
+  for (const auto asked : {Asked::Last, Asked::Behind}) for (const auto named : {Named::None, Named::Class}) {
+    sheet(PEACH_CSS_SHEET_REPLACE, 3, {{GeneratedPseudo::Placeholder, "color", "gold", Named::Class, asked}});
+    check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+    const auto row = cssNode(PEACH_NODE_BOX, root, {{"width", "320px"}, {"height", "10px"}});
+    const auto inner = cssNode(PEACH_NODE_BOX, row, {{"width", "320px"}, {"height", "10px"}}, "input", "Name");
+    check(peach_txn_commit(txn) == PEACH_OK && framed());
+    const std::vector<int> nested{peach_core_impl::slotOf(core, inner)};
+    {
+      const peach_core_impl::SurfaceScope scope(core, field);
+      check(peach_core_impl::cssStyleWatchPlaceholder(core, nested[0]));
+    }
+    names(row, named);
+    restyled();
+    check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+    cssNode(PEACH_NODE_BOX, root, {{"width", "320px"}, {"height", "1px"}}, "div", {}, asked == Asked::Behind ? row : PEACH_NODE_NONE);
+    check(peach_txn_commit(txn) == PEACH_OK && framed());
+    check(restyled() == (named == Named::None ? none : nested));
+    names(row, Named::None);
+  }
+  sheet(PEACH_CSS_SHEET_REMOVE, 3, {});
   sheet(PEACH_CSS_SHEET_REPLACE, 1, {{GeneratedPseudo::Selection, "background-color", "transparent"}});
   check(selected().background == clear);
   generation = peach_css_generation(core);
